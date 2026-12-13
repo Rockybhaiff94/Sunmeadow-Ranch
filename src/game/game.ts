@@ -1,0 +1,5430 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  CONFIG,
+  type ActiveModal,
+  type AnimalHudSummary,
+  type BuildGridMode,
+  type BuildingInfoHud,
+  type BuildPlacementHudState,
+  type BuildToolMode,
+  type Collider,
+  type ConstructionSiteHud,
+  type CropId,
+  type DailySummaryState,
+  type DrivingHudState,
+  type FloatingTextHud,
+  type GameMode,
+  type HoveredAnimalHud,
+  type HudSnapshot,
+  type InteractableEntry,
+  type ItemId,
+  type NotificationFeedItem,
+  type OwnedVehicleHudSummary,
+  type PlacementHudState,
+  type PlotHoverHud,
+  type ScreenAnchor,
+  type ShippingSaleEntry,
+  type ToastMessage,
+  type TrackArrowHud,
+  type UnlockBanner,
+  type WorldPromptState,
+} from './config';
+import { createMaterialLibrary, type MaterialLibrary } from './materials';
+import { RanchWorld, type GroundItemEntity, type SpawnedWorldObject } from './world';
+import { PlayerController } from './player';
+import { InputManager } from './input';
+import {
+  InventorySystem,
+  SlotContainer,
+  transferOrSwapSlots,
+  type ContainerKind,
+} from './inventory';
+import { ITEMS, isSeedItem } from './items';
+import { CROPS } from './crops';
+import { FarmFieldManager, getPlotGrowthPercent } from './farmField';
+import { WeatherSystem } from './weather';
+import { ProgressionSystem, XP_REWARDS } from './progression';
+import { TutorialTracker } from './tutorial';
+import {
+  clearSaveInStorage,
+  hasSavedGameInStorage,
+  readSaveFromStorage,
+  writeSaveToStorage,
+  type RanchSaveData,
+} from './saveSystem';
+import { InteractableManager } from './interactables';
+import { DayNightCycle } from './timeCycle';
+import { AudioEngine } from './audio';
+import { ParticlePool } from './particles';
+import { LandManager, type LandZoneId } from './landManager';
+import {
+  WORLD_CATALOG,
+  WORLD_CATALOG_IDS,
+  resetCatalogLocks,
+  unlockAllCatalogEntries,
+} from './catalog';
+import { parseDevCommand } from './devConsole';
+import { clampToIsland, dampScalar, moveWithSliding, projectMoveToCameraYaw } from './physics';
+import {
+  computeShadowFrustumHalfExtent,
+  disposeUnsharedGeometries,
+  snapShadowTargetToTexel,
+} from './renderOpt';
+import {
+  ATTACHMENTS,
+  VEHICLES,
+  findSafeVehicleExit,
+  getAttachmentIdFromItem,
+  type AttachmentId,
+  type VehicleId,
+} from './vehiclePhysics';
+import { Vehicle, VehicleManager } from './vehicles';
+import {
+  ANIMALS,
+  ANIMAL_STRUCTURES,
+  type AnimalId,
+  type StructureTypeId,
+  computeProductQuality,
+  getFeedRestoreAmount,
+  getQualityProductItemId,
+  isFeedItemForAnimal,
+  isFoodItemForTrough,
+  isPointInPolygon,
+} from './animalLogic';
+import { Animal, AnimalManager, type AnimalUpdateContext } from './animals';
+import { StructureManager } from './ranchStructures';
+import {
+  BUILD_CATALOG,
+  BUILD_CATALOG_LIST,
+  isBuildItemUnlocked,
+} from './buildCatalog';
+import {
+  ALL_BUILDING_MATERIALS,
+  BUILDING_SUPPLY_STOCK,
+  CRAFTING_RECIPES,
+  ROAD_STAGE_LABELS,
+  STAGE_LABELS,
+  computeDemolishRefund,
+  computeMaterialChecklist,
+  computeSkipCoins,
+  computeUpgradeMaterialDiff,
+  planCraftMissingMaterials,
+  scaleMaterials,
+  type MaterialRequirement,
+} from './buildLogic';
+import {
+  ConstructionManager,
+  type BuiltSite,
+  type PlacementContext,
+} from './construction';
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+}
+
+interface FloatingWorldText {
+  id: number;
+  text: string;
+  color: string;
+  wx: number;
+  wy: number;
+  wz: number;
+  age: number;
+  life: number;
+}
+
+/**
+ * Main RanchGame Engine (Stage 3: Core Farming Loop).
+ * Strictly preserves Stage 2 single-clamped-dt update order:
+ *   Input -> Player (once) -> World / Farm / Weather -> Camera (once)
+ * while adding plowing, planting, watering, 6 multi-stage crops, rain weather,
+ * 36-slot inventory + chest + shipping box, seed shop, XP/levels, land purchase & saving.
+ */
+export class RanchGame {
+  private readonly container: HTMLElement;
+  private readonly onHudChange: (snapshot: HudSnapshot) => void;
+  private readonly isSoftwareGl: boolean;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly fog: THREE.Fog;
+  private readonly envRT: THREE.WebGLRenderTarget | null;
+
+  private readonly mats: MaterialLibrary;
+  private readonly world: RanchWorld;
+  private readonly fields: FarmFieldManager;
+  private readonly weather: WeatherSystem;
+  private readonly player: PlayerController;
+  private readonly particles: ParticlePool;
+  private readonly input: InputManager;
+  private readonly inventory: InventorySystem;
+  private readonly chest: SlotContainer;
+  private readonly shippingBox: SlotContainer;
+  private readonly interactables: InteractableManager;
+  private readonly dayNight: DayNightCycle;
+  private readonly landManager: LandManager;
+  private readonly progression: ProgressionSystem;
+  private readonly tutorial: TutorialTracker;
+  private readonly audio: AudioEngine;
+  private readonly vehicleManager: VehicleManager;
+  private readonly animalManager: AnimalManager;
+  private readonly structureManager: StructureManager;
+  private readonly construction: ConstructionManager;
+
+  private mode: GameMode = 'title';
+  private activeModal: ActiveModal = null;
+  private coins: number = CONFIG.economy.startingCoins;
+  private coinDelta = 0;
+  private coinDeltaSeq = 0;
+  private waterLevel: number = CONFIG.farming.maxWaterCan;
+  private showHelp = false;
+  private showDebug = false;
+  private consoleOpen = false;
+  private consoleLog: string[] = [
+    'Dev console ready. Try: materials | unlockbuild | instantbuild | build barn | build small_cabin | money 5000',
+  ];
+
+  // Stage 4: Active driving, smooth 0.4s boarding, vehicle cargo modal & dealer unlocks
+  private drivingVehicle: Vehicle | null = null;
+  private boarding: {
+    vehicle: Vehicle;
+    startX: number;
+    startY: number;
+    startZ: number;
+    elapsed: number;
+    duration: number;
+  } | null = null;
+  private activeCargoVehicle: Vehicle | null = null;
+  private activeCargoKind: 'bed' | 'trailer' = 'trailer';
+  private allVehiclesUnlocked = false;
+  private workSoundCooldown = 0;
+
+  // Stage 5: Animals, shelters, placement mode, notifications & tracking
+  private firstAnimalGiftGiven = false;
+  private allAnimalsUnlocked = false;
+  private activeRenameAnimalId: string | null = null;
+  private trackedAnimalId: string | null = null;
+  private trackedAnimalTimer = 0;
+  private notificationSeq = 0;
+  private notifications: (NotificationFeedItem & { timer: number })[] = [];
+
+  // Stage 6: Build Menu, Construction Sites, Materials & Tools
+  private buildMenuOpen = false;
+  private buildToolMode: BuildToolMode = 'none';
+  private buildWorkerTier = 1;
+  private buildPaintWallColor = 0xc58d52;
+  private buildPaintRoofColor = 0x8f2d28;
+  private selectedBuildingId: string | null = null;
+  private allBuildUnlocked = false;
+  private instantBuild = false;
+  private craftingStationKind: 'sawmill' | 'stonecutter' | 'all' = 'all';
+  private soloWorkSfxTimer = 0;
+  private lastBuildPlacementHud: BuildPlacementHudState | null = null;
+  private elapsedSimSec = 0;
+
+  // Camera state
+  private targetZoom: number = CONFIG.camera.defaultDistance;
+  private currentZoom: number = CONFIG.camera.defaultDistance;
+  private camFollowX: number = CONFIG.player.spawnX;
+  private camFollowZ: number = CONFIG.player.spawnZ;
+  private camLookAheadX = 0;
+  private camLookAheadZ = 0;
+  private readonly cameraYaw = 0;
+  private titleOrbitAngle = 0.72;
+
+  private toastSeq = 0;
+  private activeToast: (ToastMessage & { timer: number }) | null = null;
+  private unlockBannerSeq = 0;
+  private activeUnlockBanner: (UnlockBanner & { timer: number }) | null = null;
+  private dailySummary: DailySummaryState | null = null;
+
+  private floatingTextSeq = 0;
+  private readonly floatingTexts: FloatingWorldText[] = [];
+
+  private frameId = 0;
+  private disposed = false;
+  private lastTickMs = 0;
+  private hudEmitAccum = 0;
+  private autoSaveAccum = 0;
+  private smoothedFps = 60;
+  private activeShadowBounds: number = CONFIG.rendering.shadowBounds;
+  private lastDrawCalls = 0;
+  private lastTriangles = 0;
+  private lastGeometries = 0;
+
+  // Pre-allocated scratch helpers (zero per-frame heap allocations)
+  private readonly _projVec = new THREE.Vector3();
+  private readonly _moveDir = { x: 0, z: 0 };
+  private readonly _dropOut = { x: 0, z: 0 };
+  private readonly _spawnPos = { x: 0, z: 0 };
+  private readonly _snappedShadow = { x: 0, z: 0 };
+  private readonly _colliderScratch: Collider[] = [];
+  private readonly _vehVecA = new THREE.Vector3();
+  private readonly _vehVecB = new THREE.Vector3();
+  private readonly _raycaster = new THREE.Raycaster();
+  private readonly _rayNdc = new THREE.Vector2();
+  private readonly _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly _rayHit = new THREE.Vector3();
+  private readonly _plotCenterScratch: { x: number; z: number }[] = [];
+  private readonly _vehicleAvoidScratch: { x: number; z: number; yaw: number; speed: number; radius: number }[] = [];
+  private readonly _troughCtxScratch: AnimalUpdateContext['troughs'][number][] = [];
+  private readonly _shelterCtxScratch: AnimalUpdateContext['shelters'][number][] = [];
+
+  constructor(container: HTMLElement, onHudChange: (snapshot: HudSnapshot) => void, autostart = false) {
+    this.container = container;
+    this.onHudChange = onHudChange;
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    // 1. Renderer setup
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = CONFIG.rendering.toneMappingExposure;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.dataset.testid = 'ranch-canvas';
+
+    container.innerHTML = '';
+    container.appendChild(this.renderer.domElement);
+
+    // 2. Scene, Environment Reflections & Horizon Fog
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x8acff9);
+    this.fog = new THREE.Fog(0x8acff9, CONFIG.rendering.fogNear, CONFIG.rendering.fogFar);
+    this.scene.fog = this.fog;
+
+    if (!this.isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      this.scene.environment = this.envRT.texture;
+      this.scene.environmentIntensity = 0.28;
+      pmrem.dispose();
+    } else {
+      this.envRT = null;
+    }
+
+    // 3. Camera
+    const width = Math.max(1, container.clientWidth || window.innerWidth);
+    const height = Math.max(1, container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, width / height, 0.5, 340);
+    this.renderer.setSize(width, height, false);
+
+    // 4. Warm Sun Directional Light + Cool Sky/Ground Hemisphere Fill
+    this.hemiLight = new THREE.HemisphereLight(0xa8e0ff, 0x6b8a52, 0.55);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff5db, 1.3);
+    this.sunLight.position.set(24, 38, 20);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.width = CONFIG.rendering.shadowMapSize;
+    this.sunLight.shadow.mapSize.height = CONFIG.rendering.shadowMapSize;
+    this.sunLight.shadow.camera.near = CONFIG.rendering.shadowNear;
+    this.sunLight.shadow.camera.far = CONFIG.rendering.shadowFar;
+    const sb = CONFIG.rendering.shadowBounds;
+    this.activeShadowBounds = sb;
+    this.sunLight.shadow.camera.left = -sb;
+    this.sunLight.shadow.camera.right = sb;
+    this.sunLight.shadow.camera.top = sb;
+    this.sunLight.shadow.camera.bottom = -sb;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // 5. Modular Subsystems
+    this.mats = createMaterialLibrary(this.renderer.capabilities.getMaxAnisotropy());
+    this.landManager = new LandManager();
+    this.world = new RanchWorld(this.mats);
+    this.fields = new FarmFieldManager(this.mats);
+    this.weather = new WeatherSystem(260);
+    this.player = new PlayerController(this.mats);
+    this.particles = new ParticlePool(this.mats, 160);
+    this.inventory = new InventorySystem(
+      CONFIG.economy.totalInventorySlots,
+      CONFIG.economy.hotbarSlots
+    );
+    this.chest = new SlotContainer(CONFIG.economy.chestSlots);
+    this.shippingBox = new SlotContainer(CONFIG.economy.shippingSlots);
+    this.interactables = new InteractableManager();
+    this.dayNight = new DayNightCycle();
+    this.progression = new ProgressionSystem();
+    this.tutorial = new TutorialTracker();
+    this.audio = new AudioEngine();
+    this.vehicleManager = new VehicleManager(this.mats);
+    this.animalManager = new AnimalManager(this.mats);
+    this.structureManager = new StructureManager(this.mats);
+    this.construction = new ConstructionManager(this.mats, this.particles, this.audio, {
+      onSiteCompleted: (site) => {
+        this.assignAnimalHomeAreas();
+        this.pushNotification(`${site.def.name} construction complete!`, 'happy');
+        this.addFloatingText(`${site.def.name} Ready!`, '#ffe478', site.x, Math.max(2.0, site.def.size.height * 0.7), site.z);
+        this.grantXp(Math.max(12, Math.round(site.def.buildTime * 0.8)));
+        this.saveGame(true);
+        this.emitHud();
+      },
+      onSiteDemolished: (site) => {
+        const refund = computeDemolishRefund(site.def.materials, CONFIG.building.defaultRefundPct);
+        for (const r of refund) {
+          this.giveOrDropItem(r.itemId, r.count, site.x, site.z);
+        }
+        if (this.selectedBuildingId === site.instanceId) {
+          this.selectedBuildingId = null;
+        }
+        this.assignAnimalHomeAreas();
+        this.pushNotification(`Demolished ${site.def.name} (materials refunded).`, 'info');
+        this.saveGame(true);
+        this.emitHud();
+      },
+    });
+
+    // Starter 3x3 Farm Field in front of farmhouse + cuttable tall grass patches
+    this.fields.createField(
+      'starter',
+      CONFIG.farming.starterFieldX,
+      CONFIG.farming.starterFieldZ,
+      CONFIG.farming.starterFieldCols,
+      CONFIG.farming.starterFieldRows
+    );
+    this.fields.buildTallGrassPatches();
+
+    this.scene.add(this.world.group);
+    this.scene.add(this.fields.group);
+    this.scene.add(this.structureManager.group);
+    this.scene.add(this.construction.root);
+    this.scene.add(this.vehicleManager.group);
+    this.scene.add(this.animalManager.group);
+    this.scene.add(this.weather.rainLines);
+    this.scene.add(this.player.root);
+    this.scene.add(this.particles.mesh);
+
+    this.inventory.initStarterLoadout();
+    this.registerStarterInteractables();
+    this.spawnStarterGroundProps();
+
+    // Automatically restore saved ranch if present (unless ?fresh=1)
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    if (params?.get('fresh') !== '1') {
+      const existingSave = readSaveFromStorage();
+      if (existingSave) {
+        this.applySaveData(existingSave);
+      }
+    }
+    this.syncHeldVisual();
+
+    this.input = new InputManager(
+      () => this.mode === 'playing',
+      () => this.consoleOpen,
+      () => this.activeModal !== null,
+      () => {
+        if (
+          this.mode === 'playing' &&
+          !this.consoleOpen &&
+          this.activeModal === null &&
+          !this.isAnyBuildModeActive() &&
+          !this.buildMenuOpen &&
+          !this.selectedBuildingId
+        ) {
+          this.pauseGame();
+        }
+      },
+      () => this.isAnyBuildModeActive(),
+      () => this.buildMenuOpen || this.selectedBuildingId !== null
+    );
+    this.input.attach(this.renderer.domElement);
+
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('beforeunload', this.onBeforeUnload);
+    window.addEventListener('pagehide', this.onBeforeUnload);
+
+    this.applyDayNightLighting();
+    if (autostart) {
+      this.mode = 'playing';
+      this.snapCameraToPlayer();
+      document.body.dataset.state = 'playing';
+    } else {
+      this.mode = 'title';
+      this.updateTitleCamera(0);
+      document.body.dataset.state = 'title';
+    }
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.renderFrame();
+    this.emitHud();
+    this.lastTickMs = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  private spawnStarterGroundProps(): void {
+    this.world.spawnGroundItem('crate', 1, -2.8, -2.5, this.interactables, (g) =>
+      this.pickupGroundItem(g)
+    );
+    this.world.spawnGroundItem('bucket', 1, 2.7, -2.6, this.interactables, (g) =>
+      this.pickupGroundItem(g)
+    );
+  }
+
+  private registerStarterInteractables(): void {
+    // 1. Stone Water Well (refills watering can)
+    this.interactables.register({
+      id: 'prop-well',
+      type: 'water',
+      x: this.world.wellPos.x,
+      y: 2.3,
+      z: this.world.wellPos.z,
+      radius: 3.3,
+      label: 'Stone Well',
+      actionHint: 'Click to refill',
+      priority: 2.0,
+      enabled: true,
+      onInteract: () => this.refillWateringCan(this.world.wellPos.x, this.world.wellPos.z),
+    });
+
+    // 2. Small Ranch Pond (refills watering can)
+    this.interactables.register({
+      id: 'prop-pond',
+      type: 'water',
+      x: this.world.pondPos.x,
+      y: 1.3,
+      z: this.world.pondPos.z,
+      radius: 4.5,
+      label: 'Ranch Pond',
+      actionHint: 'Click to refill',
+      priority: 1.6,
+      enabled: true,
+      onInteract: () => this.refillWateringCan(this.world.pondPos.x, this.world.pondPos.z),
+    });
+
+    // 3. Wooden Shipping Box
+    this.interactables.register({
+      id: 'prop-shipping-box',
+      type: 'shipping',
+      x: this.world.shippingBoxPos.x,
+      y: 1.5,
+      z: this.world.shippingBoxPos.z,
+      radius: 3.2,
+      label: 'Shipping Box',
+      actionHint: 'Press E · Ship Crops (Sells at 6 AM)',
+      priority: 2.1,
+      enabled: true,
+      onInteract: () => this.openModal('shipping'),
+    });
+
+    // 4. Storage Chest
+    this.interactables.register({
+      id: 'prop-storage-chest',
+      type: 'chest',
+      x: this.world.storageChestPos.x,
+      y: 1.4,
+      z: this.world.storageChestPos.z,
+      radius: 3.2,
+      label: 'Storage Chest',
+      actionHint: 'Press E · Open Storage',
+      priority: 2.1,
+      enabled: true,
+      onInteract: () => this.openModal('chest'),
+    });
+
+    // 5. Seed Shop Crate
+    this.interactables.register({
+      id: 'prop-seed-shop',
+      type: 'shop',
+      x: this.world.seedShopPos.x,
+      y: 2.5,
+      z: this.world.seedShopPos.z,
+      radius: 3.4,
+      label: 'Seed Shop',
+      actionHint: 'Press E · Buy Seeds',
+      priority: 2.2,
+      enabled: true,
+      onInteract: () => this.openModal('shop'),
+    });
+
+    // 6. Fuel Pump (refuels nearby vehicles for coins)
+    this.interactables.register({
+      id: 'prop-fuel-pump',
+      type: 'fuel',
+      x: this.world.fuelPumpPos.x,
+      y: 2.35,
+      z: this.world.fuelPumpPos.z,
+      radius: 4.2,
+      label: 'Ranch Fuel Pump',
+      actionHint: 'Press E · Refuel Nearby Vehicle',
+      priority: 2.25,
+      enabled: true,
+      onInteract: () => this.refuelNearestVehicle(false),
+    });
+
+    // 7. Vehicle Dealer Stand (buy/sell vehicles, attachments, jerry cans & garage)
+    this.interactables.register({
+      id: 'prop-vehicle-dealer',
+      type: 'dealer',
+      x: this.world.dealerPos.x,
+      y: 2.65,
+      z: this.world.dealerPos.z,
+      radius: 3.8,
+      label: 'Vehicle Dealer',
+      actionHint: 'Press E · Vehicles & Machinery',
+      priority: 2.3,
+      enabled: true,
+      onInteract: () => this.openModal('dealer'),
+    });
+
+    // 7b. Animal Market Stall (buy livestock, shelters, pens, troughs, feed & medicine)
+    this.interactables.register({
+      id: 'prop-animal-market',
+      type: 'animal_market',
+      x: this.world.animalMarketPos.x,
+      y: 2.55,
+      z: this.world.animalMarketPos.z,
+      radius: 3.6,
+      label: 'Animal Market',
+      actionHint: 'Press E · Livestock, Pens & Feed',
+      priority: 2.35,
+      enabled: true,
+      onInteract: () => this.openModal('animals'),
+    });
+
+    // 7c. Stage 6 Construction Stations: Building Supply Stall, Sawmill & Stonecutter
+    this.interactables.register({
+      id: 'prop-building-supply',
+      type: 'building_supply',
+      x: this.world.buildingSupplyPos.x,
+      y: 2.5,
+      z: this.world.buildingSupplyPos.z,
+      radius: 3.6,
+      label: 'Building Supply Stall',
+      actionHint: 'Press E · Buy Lumber, Brick & Materials',
+      priority: 2.38,
+      enabled: true,
+      onInteract: () => this.openModal('building_supply'),
+    });
+
+    this.interactables.register({
+      id: 'prop-sawmill-bench',
+      type: 'sawmill',
+      x: this.world.sawmillPos.x,
+      y: 1.7,
+      z: this.world.sawmillPos.z,
+      radius: 3.3,
+      label: 'Sawmill Workbench',
+      actionHint: 'Press E · Craft Planks & Shingles',
+      priority: 2.32,
+      enabled: true,
+      onInteract: () => {
+        this.craftingStationKind = 'sawmill';
+        this.openModal('crafting');
+      },
+    });
+
+    this.interactables.register({
+      id: 'prop-stonecutter-bench',
+      type: 'stonecutter',
+      x: this.world.stonecutterPos.x,
+      y: 1.7,
+      z: this.world.stonecutterPos.z,
+      radius: 3.3,
+      label: 'Stonecutter Bench',
+      actionHint: 'Press E · Craft Gravel, Brick & Cement',
+      priority: 2.32,
+      enabled: true,
+      onInteract: () => {
+        this.craftingStationKind = 'stonecutter';
+        this.openModal('crafting');
+      },
+    });
+
+    // 8. Purchasable Land Expansion Signs
+    const signR = CONFIG.world.starterPlayableRadius - 0.2;
+    this.interactables.register({
+      id: 'locked-land-sign-south',
+      type: 'sign',
+      x: 0,
+      y: 2.6,
+      z: signR,
+      radius: 4.2,
+      label: `Meadow Expansion (${CONFIG.farming.landExpansionPrice} Coins)`,
+      actionHint: 'Press E · Buy Second Land Zone',
+      priority: 1.8,
+      enabled: true,
+      onInteract: () => this.openModal('land_buy'),
+    });
+    this.interactables.register({
+      id: 'locked-land-sign-east',
+      type: 'sign',
+      x: signR,
+      y: 2.6,
+      z: 2.5,
+      radius: 4.2,
+      label: `Meadow Expansion (${CONFIG.farming.landExpansionPrice} Coins)`,
+      actionHint: 'Press E · Buy Second Land Zone',
+      priority: 1.8,
+      enabled: true,
+      onInteract: () => this.openModal('land_buy'),
+    });
+  }
+
+  // --- Farming Loop Actions ---
+
+  private handlePrimaryLeftClick(): void {
+    const selected = this.inventory.getSelectedStack();
+    const itemId = selected?.itemId ?? null;
+    const facing = this.player.getFacingVector();
+    const nearest = this.interactables.findNearest(
+      this.player.x,
+      this.player.z,
+      facing.x,
+      facing.z
+    );
+
+    // 0a. Stage 6 Build Placement confirmation takes top priority on left-click!
+    if (this.construction.activeBuildId !== null) {
+      this.confirmStage6Placement();
+      return;
+    }
+
+    // 0b. Stage 6 Active Build Tools (Demolish / Move / Rotate / Paint)
+    if (this.buildToolMode !== 'none' && this.buildToolMode !== 'place') {
+      this.handleStage6ToolClick();
+      return;
+    }
+
+    // 0c. Stage 5 Placement Mode confirmation
+    if (this.structureManager.isPlacementActive()) {
+      this.confirmStructurePlacement();
+      return;
+    }
+
+    // 0d. Axe chops small trees -> Logs; Pickaxe mines rocks -> Stone & Gravel
+    if (itemId === 'axe' || itemId === 'pickaxe') {
+      const wantKind = itemId === 'axe' ? 'tree' : 'rock';
+      let hitNode = null;
+      let bestDist = 3.2;
+      for (const n of this.world.resourceNodes) {
+        if (n.depleted || n.kind !== wantKind) continue;
+        const d = Math.hypot(n.x - this.player.x, n.z - this.player.z);
+        if (d < bestDist) {
+          bestDist = d;
+          hitNode = n;
+        }
+      }
+      this.player.triggerToolUse('swing');
+      if (hitNode) {
+        const res = this.world.hitResourceNode(hitNode.id);
+        if (res.hit) {
+          if (wantKind === 'tree') {
+            this.audio.playAxeChop();
+            this.particles.burst(hitNode.x, 1.1, hitNode.z, 10, 0x8a5b32, 2.4, 0.48);
+            const qty = res.depletedNow ? 3 : 1;
+            this.giveOrDropItem('log', qty, hitNode.x, hitNode.z);
+            this.addFloatingText(`+${qty} Log${qty > 1 ? 's' : ''}`, '#e5b878', hitNode.x, 1.65, hitNode.z);
+          } else {
+            this.audio.playPickaxeMine();
+            this.particles.burst(hitNode.x, 0.65, hitNode.z, 10, 0x9ca3af, 2.5, 0.45);
+            const qty = res.depletedNow ? 3 : 1;
+            this.giveOrDropItem('stone', qty, hitNode.x, hitNode.z);
+            if (res.depletedNow) {
+              this.giveOrDropItem('gravel', 2, hitNode.x, hitNode.z);
+              this.addFloatingText('+3 Stone +2 Gravel', '#cbd5e1', hitNode.x, 1.45, hitNode.z);
+            } else {
+              this.addFloatingText('+1 Stone', '#cbd5e1', hitNode.x, 1.35, hitNode.z);
+            }
+          }
+          this.grantXp(XP_REWARDS.gatherResource);
+          this.emitHud();
+          return;
+        }
+      }
+      if (wantKind === 'tree') this.audio.playAxeChop();
+      else this.audio.playPickaxeMine();
+      return;
+    }
+
+    // 0e. Clicking near an active construction site swings hammer to build/help!
+    const nearSite = this.construction.findNearestConstructingSite(this.player.x, this.player.z, 4.6);
+    if (nearSite && !this.buildMenuOpen) {
+      this.player.triggerToolUse('swing');
+      this.audio.playHammerKnock();
+      this.particles.burst(nearSite.x, 1.0, nearSite.z, 8, 0xe5b878, 2.0, 0.42);
+      this.construction.applyPlayerWork(nearSite.instanceId, 0.75, nearSite.workerCount === 0);
+      this.grantXp(XP_REWARDS.buildHelp);
+      this.addFloatingText(
+        nearSite.workerCount === 0 ? 'Building…' : 'Helping Crew +XP',
+        '#fde047',
+        nearSite.x,
+        1.8,
+        nearSite.z
+      );
+      this.emitHud();
+      return;
+    }
+
+    // 1. Watering Can refill takes top priority when standing near Well or Pond
+    if (itemId === 'watering_can' && nearest && nearest.type === 'water') {
+      nearest.onInteract();
+      return;
+    }
+
+    // 1a. Refill nearby Animal Trough / Feeder / Hay Rack / Water Trough
+    const nearTrough = this.structureManager.findNearestTrough(this.player.x, this.player.z, 2.9);
+    if (nearTrough && itemId) {
+      if (nearTrough.type === 'water_trough' && (itemId === 'water_bucket' || itemId === 'watering_can')) {
+        if (itemId === 'watering_can' && this.waterLevel <= 0) {
+          this.showToast('Watering can is empty! Refill at the Well or Pond.', 'info');
+          return;
+        }
+        if (nearTrough.fillLevel >= 98) {
+          this.showToast('Water Trough is already full!', 'info');
+          return;
+        }
+        if (itemId === 'water_bucket') {
+          this.inventory.removeAt(this.inventory.selectedSlot, 1);
+        } else {
+          this.waterLevel = Math.max(0, this.waterLevel - 20);
+        }
+        nearTrough.fillLevel = 100;
+        this.structureManager.syncTroughVisual(nearTrough);
+        this.player.triggerToolUse('pour');
+        this.audio.playWaterSplash();
+        this.particles.burst(nearTrough.x, 0.75, nearTrough.z, 12, 0x5ccdff, 2.2, 0.48);
+        this.addFloatingText('Trough Filled!', '#7cd8ff', nearTrough.x, 1.35, nearTrough.z);
+        this.grantXp(XP_REWARDS.fillTrough);
+        this.syncHeldVisual();
+        this.emitHud();
+        return;
+      }
+      if (
+        (nearTrough.spec.troughKind &&
+          nearTrough.spec.troughKind !== 'water' &&
+          isFoodItemForTrough(itemId, nearTrough.spec.troughKind)) ||
+        (nearTrough.type !== 'water_trough' && itemId === 'feed_bucket')
+      ) {
+        if (nearTrough.fillLevel >= 98) {
+          this.showToast(`${nearTrough.spec.name} is already full!`, 'info');
+          return;
+        }
+        if (itemId !== 'feed_bucket') {
+          this.inventory.removeAt(this.inventory.selectedSlot, 1);
+          nearTrough.fillLevel = 100;
+        } else {
+          nearTrough.fillLevel = Math.min(100, nearTrough.fillLevel + 45);
+        }
+        this.structureManager.syncTroughVisual(nearTrough);
+        this.player.triggerToolUse('scatter');
+        this.audio.playSeedScatter();
+        this.particles.burst(nearTrough.x, 0.75, nearTrough.z, 10, 0xe8c45e, 2.0, 0.45);
+        this.addFloatingText('Refilled Feed!', '#ffe478', nearTrough.x, 1.35, nearTrough.z);
+        this.grantXp(XP_REWARDS.fillTrough);
+        this.syncHeldVisual();
+        this.emitHud();
+        return;
+      }
+    }
+
+    // 1a2. Care / Feed / Shear / Milk / Heal nearest animal on left-click
+    const nearAnimal = this.animalManager.findNearestAnimal(this.player.x, this.player.z, 2.9);
+    if (nearAnimal && itemId) {
+      if (itemId === 'shears' && nearAnimal.species === 'sheep') {
+        this.player.triggerToolUse('slash');
+        if (nearAnimal.ageStage !== 'adult') {
+          this.showToast(`${nearAnimal.name} is too young to shear yet.`, 'info');
+          return;
+        }
+        if (nearAnimal.woolProgress < 0.95) {
+          this.showToast(`${nearAnimal.name}'s wool is still growing (${Math.round(nearAnimal.woolProgress * 100)}%).`, 'info');
+          return;
+        }
+        const q = computeProductQuality(nearAnimal.stats.happiness, nearAnimal.stats.health);
+        const woolItem = getQualityProductItemId('wool', q);
+        nearAnimal.woolProgress = 0;
+        nearAnimal.syncWoolVisual();
+        nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 4);
+        nearAnimal.triggerPetBounce();
+        this.audio.playShearSnip();
+        this.audio.playAnimalSound('sheep', this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.particles.burst(nearAnimal.x, 0.85, nearAnimal.z, 14, 0xf7f2e4, 2.4, 0.55);
+        this.giveOrDropItem(woolItem, 1, nearAnimal.x, nearAnimal.z);
+        this.addFloatingText(`+1 ${ITEMS[woolItem].name}`, '#fff5dc', nearAnimal.x, 1.5, nearAnimal.z);
+        this.pushNotification(`Sheared ${nearAnimal.name} for ${ITEMS[woolItem].name}!`, 'product');
+        this.grantXp(XP_REWARDS.shearWool);
+        this.emitHud();
+        return;
+      }
+
+      if (itemId === 'milking_bucket' && nearAnimal.species === 'cow') {
+        this.player.triggerToolUse('pour');
+        if (nearAnimal.ageStage !== 'adult') {
+          this.showToast(`${nearAnimal.name} is still growing and cannot be milked yet.`, 'info');
+          return;
+        }
+        if (!nearAnimal.milkReady) {
+          this.showToast(`${nearAnimal.name} has already been milked recently.`, 'info');
+          return;
+        }
+        const q = computeProductQuality(nearAnimal.stats.happiness, nearAnimal.stats.health);
+        const milkItem = getQualityProductItemId('milk', q);
+        nearAnimal.milkReady = false;
+        nearAnimal.productTimerMinutes = 0;
+        nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 5);
+        nearAnimal.triggerPetBounce();
+        this.audio.playMilkSplash();
+        this.audio.playAnimalSound('cow', this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.particles.burst(nearAnimal.x, 0.9, nearAnimal.z, 12, 0xffffff, 2.2, 0.48);
+        this.giveOrDropItem(milkItem, 1, nearAnimal.x, nearAnimal.z);
+        this.addFloatingText(`+1 ${ITEMS[milkItem].name}`, '#e6f7ff', nearAnimal.x, 1.65, nearAnimal.z);
+        this.pushNotification(`Milked ${nearAnimal.name} for ${ITEMS[milkItem].name}!`, 'product');
+        this.grantXp(XP_REWARDS.milkCow);
+        this.emitHud();
+        return;
+      }
+
+      if (itemId === 'animal_medicine') {
+        if (!nearAnimal.stats.sick && nearAnimal.stats.health >= nearAnimal.spec.maxHealth - 2) {
+          this.showToast(`${nearAnimal.name} is already healthy!`, 'info');
+          return;
+        }
+        this.inventory.removeAt(this.inventory.selectedSlot, 1);
+        nearAnimal.stats.sick = false;
+        nearAnimal.stats.health = nearAnimal.spec.maxHealth;
+        nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 14);
+        nearAnimal.triggerPetBounce();
+        this.player.triggerToolUse('pour');
+        this.audio.playHeartChime();
+        this.particles.burst(nearAnimal.x, 1.0, nearAnimal.z, 14, 0x7df08d, 2.4, 0.55);
+        this.addFloatingText(`Healed ${nearAnimal.name}!`, '#98f5a6', nearAnimal.x, 1.6, nearAnimal.z);
+        this.pushNotification(`${nearAnimal.name} is feeling healthy again!`, 'happy');
+        this.grantXp(XP_REWARDS.healAnimal);
+        this.syncHeldVisual();
+        this.emitHud();
+        return;
+      }
+
+      if (itemId === 'water_bucket' || itemId === 'watering_can') {
+        if (itemId === 'watering_can' && this.waterLevel <= 0) {
+          this.showToast('Watering can is empty! Refill at the Well or Pond.', 'info');
+          return;
+        }
+        if (itemId === 'water_bucket') {
+          this.inventory.removeAt(this.inventory.selectedSlot, 1);
+        } else {
+          this.waterLevel = Math.max(0, this.waterLevel - 15);
+        }
+        nearAnimal.stats.thirst = Math.min(100, nearAnimal.stats.thirst + 55);
+        nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 6);
+        nearAnimal.triggerPetBounce();
+        this.player.triggerToolUse('pour');
+        this.audio.playWaterSplash();
+        this.particles.burst(nearAnimal.x, 0.85, nearAnimal.z, 10, 0x62ccff, 2.1, 0.45);
+        this.addFloatingText(`Hydrated ${nearAnimal.name}`, '#7cd8ff', nearAnimal.x, 1.5, nearAnimal.z);
+        this.syncHeldVisual();
+        this.emitHud();
+        return;
+      }
+
+      if (isFeedItemForAnimal(itemId, nearAnimal.species) || itemId === 'feed_bucket') {
+        const restore =
+          itemId === 'feed_bucket'
+            ? { hunger: 32, happiness: 8 }
+            : getFeedRestoreAmount(itemId, nearAnimal.spec);
+        const isFav = nearAnimal.spec.favouriteFood.includes(itemId);
+        if (itemId !== 'feed_bucket') {
+          this.inventory.removeAt(this.inventory.selectedSlot, 1);
+        }
+        nearAnimal.stats.hunger = Math.min(100, nearAnimal.stats.hunger + restore.hunger);
+        nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + restore.happiness);
+        nearAnimal.triggerPetBounce();
+        this.player.triggerToolUse('scatter');
+        this.audio.playHeartChime();
+        this.audio.playAnimalSound(nearAnimal.species, this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.particles.burst(nearAnimal.x, 1.0, nearAnimal.z, 10, 0xff7ea8, 2.2, 0.52);
+        this.addFloatingText(
+          isFav ? `Loved it! ♥` : `Fed ${nearAnimal.name}`,
+          '#ff9ec0',
+          nearAnimal.x,
+          1.55,
+          nearAnimal.z
+        );
+        this.grantXp(XP_REWARDS.feedAnimal);
+        this.syncHeldVisual();
+        this.emitHud();
+        return;
+      }
+    }
+
+    // 1b. Jerry Can refuels the nearest motorized vehicle on foot
+    if (itemId === 'jerry_can') {
+      const targetVeh = this.vehicleManager.findNearestVehicle(this.player.x, this.player.z, 3.8);
+      if (!targetVeh) {
+        this.audio.playUiClick();
+        this.showToast('Stand right next to a vehicle to pour the Jerry Can.', 'info');
+        return;
+      }
+      if (targetVeh.spec.isHorseDrawn || targetVeh.spec.fuelTankSize <= 0) {
+        this.showToast(`${targetVeh.spec.name} does not use fuel!`, 'info');
+        return;
+      }
+      if (targetVeh.kinematics.fuel >= targetVeh.spec.fuelTankSize - 0.5) {
+        this.showToast(`${targetVeh.spec.name} tank is already full!`, 'info');
+        return;
+      }
+      this.inventory.removeAt(this.inventory.selectedSlot, 1);
+      const added = Math.min(
+        CONFIG.vehicles.jerryCanLiters,
+        targetVeh.spec.fuelTankSize - targetVeh.kinematics.fuel
+      );
+      targetVeh.kinematics.fuel = Math.min(
+        targetVeh.spec.fuelTankSize,
+        targetVeh.kinematics.fuel + CONFIG.vehicles.jerryCanLiters
+      );
+      this.player.triggerToolUse('pour');
+      this.audio.playRefuelGlug();
+      this.particles.burst(targetVeh.x, 1.35, targetVeh.z, 12, 0xffb648, 2.3, 0.5);
+      this.addFloatingText(`+${Math.round(added)}L Fuel`, '#ffd166', targetVeh.x, 2.0, targetVeh.z);
+      this.showToast(`Refueled ${targetVeh.spec.name} with Jerry Can (+${Math.round(added)}L)`, 'action');
+      this.syncHeldVisual();
+      this.emitHud();
+      return;
+    }
+
+    // 1c. Left-clicking near an attached Farm Trailer opens its cargo inventory
+    const isFarmTool =
+      itemId === 'hoe' ||
+      itemId === 'watering_can' ||
+      itemId === 'sickle' ||
+      (itemId !== null && isSeedItem(itemId));
+    if (!isFarmTool) {
+      const trailerOwner = this.vehicleManager.findNearestTrailer(this.player.x, this.player.z, 3.3);
+      if (trailerOwner) {
+        this.openVehicleCargoModal(trailerOwner, 'trailer');
+        return;
+      }
+      const cargoVeh = this.vehicleManager.findNearestVehicle(this.player.x, this.player.z, 3.3);
+      if (cargoVeh && cargoVeh.spec.cargoSlots > 0) {
+        this.openVehicleCargoModal(cargoVeh, 'bed');
+        return;
+      }
+    }
+
+    // 2. Farming tools & seeds act on the highlighted farm plot
+    const plot = this.fields.getHighlightedPlot();
+
+    if (itemId === 'hoe') {
+      this.player.triggerToolUse('swing');
+      if (!plot) {
+        this.audio.playHoeThud();
+        return;
+      }
+      if (plot.state === 'grass' || plot.state === 'withered') {
+        plot.state = 'plowed';
+        plot.cropId = null;
+        plot.stage = 0;
+        plot.stageProgressMinutes = 0;
+        plot.dryMinutes = 0;
+        this.fields.syncPlotVisual(plot.id);
+        this.fields.triggerPlotBounce(plot.id);
+        this.particles.burst(plot.x, 0.25, plot.z, 12, 0x6b4326, 2.5, 0.45);
+        this.audio.playHoeThud();
+        this.addFloatingText('+5 XP', '#ffe478', plot.x, 1.0, plot.z);
+        this.grantXp(XP_REWARDS.plow);
+        this.tutorial.recordAction('plow');
+        this.emitHud();
+      } else {
+        this.audio.playUiClick();
+        this.showToast('This plot is already plowed!', 'info');
+      }
+      return;
+    }
+
+    if (itemId && isSeedItem(itemId)) {
+      const cropId = ITEMS[itemId].cropId as CropId;
+      this.player.triggerToolUse('scatter');
+      if (!plot) {
+        this.showToast('Stand near a plowed plot to plant seeds', 'info');
+        return;
+      }
+      if (plot.state !== 'plowed') {
+        this.audio.playUiClick();
+        this.showToast(
+          plot.state === 'grass'
+            ? 'Plow this grass plot with your Hoe (Key 1) first!'
+            : 'This plot already has a crop planted.',
+          'info'
+        );
+        return;
+      }
+      const removed = this.inventory.removeAt(this.inventory.selectedSlot, 1);
+      if (!removed) return;
+      plot.state = 'seeded';
+      plot.cropId = cropId;
+      plot.stage = 0;
+      plot.stageProgressMinutes = 0;
+      plot.dryMinutes = 0;
+      this.fields.syncPlotVisual(plot.id);
+      this.fields.triggerPlotBounce(plot.id);
+      this.particles.burst(plot.x, 0.35, plot.z, 10, CROPS[cropId].colors.seedTint, 2.1, 0.44);
+      this.audio.playSeedScatter();
+      this.addFloatingText(`Planted ${CROPS[cropId].name}`, '#a7f3a0', plot.x, 1.15, plot.z);
+      this.grantXp(XP_REWARDS.plant);
+      this.tutorial.recordAction('plant');
+      this.syncHeldVisual();
+      this.emitHud();
+      return;
+    }
+
+    if (itemId === 'watering_can') {
+      if (this.waterLevel <= 0) {
+        this.audio.playUiClick();
+        this.showToast('Watering can is empty! Refill at the Well or Pond.', 'info');
+        return;
+      }
+      this.player.triggerToolUse('pour');
+      if (!plot) {
+        this.audio.playWaterSplash();
+        return;
+      }
+      if (plot.state === 'grass') {
+        this.audio.playUiClick();
+        this.showToast('Plow & plant a plot before watering it.', 'info');
+        return;
+      }
+      this.waterLevel = Math.max(0, this.waterLevel - CONFIG.farming.waterPerPour);
+      plot.water = Math.min(100, plot.water + CONFIG.farming.plotWaterAdd);
+      plot.dryMinutes = 0;
+      this.fields.syncPlotVisual(plot.id);
+      this.fields.triggerPlotBounce(plot.id);
+      this.particles.burst(plot.x, 0.5, plot.z, 14, 0x5bc8fa, 2.4, 0.48);
+      this.audio.playWaterSplash();
+      this.addFloatingText('Watered', '#7cd8ff', plot.x, 1.1, plot.z);
+      this.grantXp(XP_REWARDS.water);
+      this.tutorial.recordAction('water');
+      this.emitHud();
+      return;
+    }
+
+    if (itemId === 'sickle') {
+      this.player.triggerToolUse('slash');
+      if (plot && plot.state === 'ready' && plot.cropId) {
+        this.harvestPlot(plot);
+        return;
+      }
+      if (plot && plot.state === 'withered') {
+        plot.state = 'plowed';
+        plot.cropId = null;
+        plot.stage = 0;
+        plot.dryMinutes = 0;
+        this.fields.syncPlotVisual(plot.id);
+        this.particles.burst(plot.x, 0.3, plot.z, 10, 0x9c8256, 2.3, 0.42);
+        this.audio.playSickleHarvest();
+        this.showToast('Cleared withered stalks', 'info');
+        this.emitHud();
+        return;
+      }
+      // Cut nearby tall grass for hay!
+      const grass = this.fields.findNearestTallGrass(this.player.x, this.player.z);
+      if (grass) {
+        grass.cut = true;
+        grass.mesh.visible = false;
+        this.particles.burst(grass.x, 0.35, grass.z, 12, 0x76c94b, 2.5, 0.48);
+        this.audio.playSickleHarvest();
+        this.giveOrDropItem('hay', 1, grass.x, grass.z);
+        this.addFloatingText('+1 Fresh Hay', '#ffe97d', grass.x, 1.05, grass.z);
+        this.grantXp(XP_REWARDS.cutGrass);
+        this.emitHud();
+        return;
+      }
+      this.audio.playSickleHarvest();
+      return;
+    }
+
+    // 3. Empty Hands or non-tool item: inspect clicked Stage 6 building OR interact with nearby world prop
+    const groundPt = this.raycastPointerToGround();
+    if (groundPt && !this.buildMenuOpen) {
+      const clickedSite = this.construction.findSiteAtPoint(groundPt.x, groundPt.z, 0.35);
+      if (clickedSite && clickedSite.status !== 'demolishing') {
+        this.selectedBuildingId = clickedSite.instanceId;
+        this.audio.playUiClick();
+        this.emitHud();
+        return;
+      }
+    }
+
+    if (nearest && nearest.type !== 'vehicle') {
+      nearest.onInteract();
+    }
+  }
+
+  private harvestPlot(plot: {
+    id: string;
+    x: number;
+    z: number;
+    state: string;
+    cropId: CropId | null;
+    stage: number;
+    stageProgressMinutes: number;
+    dryMinutes: number;
+  }): void {
+    if (!plot.cropId) return;
+    const crop = CROPS[plot.cropId];
+    const qty = crop.harvestYield;
+
+    this.particles.burst(plot.x, 0.55, plot.z, 16, crop.colors.primary, 2.9, 0.55);
+    this.particles.burst(plot.x, 0.4, plot.z, 8, crop.colors.leaf, 2.2, 0.48);
+    this.audio.playSickleHarvest();
+
+    // Multi-harvest crops (like Strawberry) return to regrowStage; others return to plowed soil
+    if (crop.regrowStage !== null) {
+      plot.state = 'growing';
+      plot.stage = crop.regrowStage;
+      plot.stageProgressMinutes = 0;
+    } else {
+      plot.state = 'plowed';
+      plot.cropId = null;
+      plot.stage = 0;
+      plot.stageProgressMinutes = 0;
+    }
+    plot.dryMinutes = 0;
+    this.fields.syncPlotVisual(plot.id);
+    this.fields.triggerPlotBounce(plot.id);
+
+    this.giveOrDropItem(crop.cropItemId, qty, plot.x, plot.z);
+    this.addFloatingText(`+${qty} ${crop.name}`, crop.colors.uiHex, plot.x, 1.3, plot.z);
+    this.grantXp(crop.xpOnHarvest);
+    this.tutorial.recordAction('harvest');
+    this.emitHud();
+  }
+
+  private refillWateringCan(wx: number, wz: number): void {
+    this.waterLevel = CONFIG.farming.maxWaterCan;
+    this.player.triggerToolUse('pour');
+    this.particles.burst(wx, 0.9, wz, 16, 0x5ccdff, 2.8, 0.52);
+    this.audio.playWaterSplash();
+    this.addFloatingText('Water Refilled!', '#7cd8ff', this.player.x, 1.7, this.player.z);
+    this.showToast('Watering can refilled to 100%!', 'action');
+    this.emitHud();
+  }
+
+  private giveOrDropItem(itemId: ItemId, count: number, x: number, z: number): void {
+    const res = this.inventory.addItem(itemId, count);
+    if (res.remainder > 0) {
+      this.world.spawnGroundItem(
+        itemId,
+        res.remainder,
+        x + (Math.random() - 0.5) * 0.5,
+        z + (Math.random() - 0.5) * 0.5,
+        this.interactables,
+        (g) => this.pickupGroundItem(g),
+        0.5
+      );
+      this.showToast('Inventory full — extra items dropped on the ground!', 'info');
+    }
+    this.syncHeldVisual();
+  }
+
+  private grantXp(amount: number): void {
+    const res = this.progression.addXp(amount);
+    if (res.leveledUp) {
+      this.audio.playLevelUpFanfare();
+      this.particles.burst(this.player.x, 1.2, this.player.z, 24, 0xffe066, 3.8, 0.65);
+
+      for (const reward of res.unlockedRewards) {
+        for (const catId of reward.catalogIds) {
+          if (WORLD_CATALOG[catId]) {
+            WORLD_CATALOG[catId].unlocked = true;
+          }
+        }
+        this.unlockBannerSeq += 1;
+        this.activeUnlockBanner = {
+          id: this.unlockBannerSeq,
+          title: reward.headline,
+          subtitle: reward.summary,
+          timer: 5.2,
+        };
+      }
+
+      if (res.unlockedRewards.length === 0) {
+        this.unlockBannerSeq += 1;
+        this.activeUnlockBanner = {
+          id: this.unlockBannerSeq,
+          title: `Level ${res.newLevel} Reached!`,
+          subtitle: 'Keep tending your crops to grow Sunmeadow Ranch!',
+          timer: 4.0,
+        };
+      }
+    }
+  }
+
+  private addCoins(delta: number): void {
+    if (delta === 0) return;
+    this.coins = Math.max(0, Math.round(this.coins + delta));
+    this.coinDelta = delta;
+    this.coinDeltaSeq += 1;
+    if (delta > 0) {
+      this.audio.playCoinChime();
+    }
+  }
+
+  private addFloatingText(text: string, color: string, wx: number, wy: number, wz: number): void {
+    this.floatingTextSeq += 1;
+    this.floatingTexts.push({
+      id: this.floatingTextSeq,
+      text,
+      color,
+      wx,
+      wy,
+      wz,
+      age: 0,
+      life: 1.35,
+    });
+    if (this.floatingTexts.length > 10) {
+      this.floatingTexts.shift();
+    }
+  }
+
+  // --- 6:00 AM Daily Shipping Box Settlement ---
+
+  private processMorningRollover(): void {
+    this.fields.regrowTallGrass();
+    this.world.regrowDailyResources();
+
+    // Daily animal breeding & egg hatching check
+    const shelters = this.structureManager.structures
+      .filter((s) => s.spec.category === 'shelter')
+      .map((s) => ({ id: s.instanceId, kind: s.type, capacity: s.spec.capacity }));
+    this.animalManager.processDailyBreeding(shelters, (baby, message) => {
+      this.particles.burst(baby.x, 0.85, baby.z, 12, 0xff9ec8, 2.3, 0.55);
+      this.audio.playHeartChime();
+      this.pushNotification(message, 'happy');
+    });
+    this.assignAnimalHomeAreas();
+
+    const byItem = new Map<ItemId, number>();
+    for (let i = 0; i < this.shippingBox.length; i++) {
+      const s = this.shippingBox.getSlot(i);
+      if (s && s.count > 0) {
+        byItem.set(s.itemId, (byItem.get(s.itemId) ?? 0) + s.count);
+      }
+    }
+
+    if (byItem.size === 0) {
+      this.showToast(`Good morning! Day ${this.dayNight.getState().day} has begun.`, 'info');
+      return;
+    }
+
+    this.shippingBox.clear();
+    const entries: ShippingSaleEntry[] = [];
+    let totalEarned = 0;
+
+    for (const [itemId, count] of byItem.entries()) {
+      const def = ITEMS[itemId];
+      const unitPrice = Math.max(1, def.sellPrice);
+      const totalPrice = unitPrice * count;
+      totalEarned += totalPrice;
+      entries.push({
+        itemId,
+        name: def.name,
+        count,
+        unitPrice,
+        totalPrice,
+      });
+    }
+
+    this.addCoins(totalEarned);
+    const saleXp = Math.max(5, Math.floor(totalEarned / 10) * XP_REWARDS.shipPerTenCoins);
+    this.grantXp(saleXp);
+
+    this.dailySummary = {
+      day: this.dayNight.getState().day,
+      entries,
+      totalEarned,
+    };
+    this.openModal('summary');
+    this.saveGame(true);
+  }
+
+  // --- Modal, Shop, Chest, Shipping & Land Purchase Public Actions ---
+
+  public openModal(modal: ActiveModal): void {
+    if (this.mode !== 'playing') return;
+    this.activeModal = modal;
+    this.consoleOpen = false;
+    this.input.clearHeldState();
+    this.input.exitPointerLock();
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public closeModal(): void {
+    if (this.activeModal === null) return;
+    if (this.activeModal === 'summary') {
+      this.dailySummary = null;
+    }
+    if (this.activeModal === 'trailer') {
+      this.activeCargoVehicle = null;
+    }
+    if (this.activeModal === 'rename_animal') {
+      this.activeRenameAnimalId = null;
+    }
+    this.activeModal = null;
+    this.input.clearHeldState();
+    this.audio.playUiClick();
+    if (this.mode === 'playing' && !this.structureManager.isPlacementActive()) {
+      this.input.requestPointerLock();
+    }
+    this.emitHud();
+  }
+
+  public toggleInventory(): void {
+    if (this.mode !== 'playing') return;
+    if (this.activeModal === 'inventory') {
+      this.closeModal();
+    } else {
+      this.openModal('inventory');
+    }
+  }
+
+  public toggleRanchBook(): void {
+    if (this.mode !== 'playing') return;
+    if (this.activeModal === 'ranch_book') {
+      this.closeModal();
+    } else {
+      this.openModal('ranch_book');
+    }
+  }
+
+  public openVehicleCargoModal(vehicle: Vehicle, kind: 'bed' | 'trailer'): void {
+    if (this.mode !== 'playing') return;
+    this.activeCargoVehicle = vehicle;
+    this.activeCargoKind = kind;
+    this.openModal('trailer');
+  }
+
+  private getContainer(kind: ContainerKind): SlotContainer {
+    if (kind === 'chest') return this.chest;
+    if (kind === 'shipping') return this.shippingBox;
+    if (kind === 'trailer' && this.activeCargoVehicle) {
+      return this.activeCargoKind === 'trailer'
+        ? this.activeCargoVehicle.trailerCargo
+        : this.activeCargoVehicle.cargo;
+    }
+    return this.inventory;
+  }
+
+  public moveInventorySlot(
+    fromKind: ContainerKind,
+    fromIdx: number,
+    toKind: ContainerKind,
+    toIdx: number
+  ): void {
+    const srcContainer = this.getContainer(fromKind);
+    const dstContainer = this.getContainer(toKind);
+    const srcStack = srcContainer.getSlot(fromIdx);
+    if (!srcStack) return;
+
+    // Prevent shipping core tools
+    if (toKind === 'shipping' && ITEMS[srcStack.itemId].type === 'tool') {
+      this.showToast('Farming tools cannot be placed in the shipping box.', 'info');
+      return;
+    }
+
+    if (transferOrSwapSlots(srcContainer, fromIdx, dstContainer, toIdx)) {
+      this.audio.playUiClick();
+      if (toKind === 'shipping') {
+        this.tutorial.recordAction('ship');
+      }
+      if ((fromKind === 'trailer' || toKind === 'trailer') && this.activeCargoVehicle) {
+        this.activeCargoVehicle.syncCargoVisuals();
+      }
+      this.syncHeldVisual();
+      this.emitHud();
+    }
+  }
+
+  public quickTransferSlot(fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind): void {
+    const src = this.getContainer(fromKind);
+    const dst = this.getContainer(toKind);
+    const stack = src.getSlot(fromIdx);
+    if (!stack) return;
+
+    if (toKind === 'shipping' && ITEMS[stack.itemId].type === 'tool') {
+      this.showToast('Farming tools cannot be shipped.', 'info');
+      return;
+    }
+
+    const res = dst.addItem(stack.itemId, stack.count);
+    if (res.addedCount > 0) {
+      src.removeAt(fromIdx, res.addedCount);
+      this.audio.playPickup();
+      if (toKind === 'shipping') {
+        this.tutorial.recordAction('ship');
+        this.showToast(`Placed ${ITEMS[stack.itemId].name} x${res.addedCount} in Shipping Box`, 'action');
+      }
+      if ((fromKind === 'trailer' || toKind === 'trailer') && this.activeCargoVehicle) {
+        this.activeCargoVehicle.syncCargoVisuals();
+      }
+      this.syncHeldVisual();
+      this.emitHud();
+    } else {
+      this.showToast('Target container is full!', 'info');
+    }
+  }
+
+  public selectSeedCrop(cropId: CropId): void {
+    this.inventory.selectSeedCrop(cropId);
+    this.syncHeldVisual();
+    this.audio.playUiClick();
+    this.tutorial.recordAction('select_seed');
+    this.emitHud();
+  }
+
+  public buySeed(cropId: CropId, quantity = 1): void {
+    const crop = CROPS[cropId];
+    if (!crop) return;
+    if (!this.progression.isCropUnlocked(cropId)) {
+      this.showToast(`Reach Level ${crop.unlockLevel} to unlock ${crop.name} seeds!`, 'info');
+      return;
+    }
+    const cost = crop.seedPrice * quantity;
+    if (this.coins < cost) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      return;
+    }
+    const added = this.inventory.addItem(crop.seedItemId, quantity);
+    if (added.addedCount <= 0) {
+      this.showToast('Inventory is full! Store items in your chest.', 'info');
+      return;
+    }
+    const actualCost = crop.seedPrice * added.addedCount;
+    this.addCoins(-actualCost);
+    this.audio.playCoinChime();
+    this.syncHeldVisual();
+    this.showToast(`Bought ${crop.name} Seeds x${added.addedCount} (-${actualCost} coins)`, 'action');
+    this.emitHud();
+  }
+
+  public confirmLandExpansionPurchase(): void {
+    if (!this.landManager.isStarterBarrierActive()) {
+      this.closeModal();
+      return;
+    }
+    const price = CONFIG.farming.landExpansionPrice;
+    if (this.coins < price) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${price} coins to expand your ranch!`, 'info');
+      return;
+    }
+    this.addCoins(-price);
+    this.unlockZone('meadow_ring');
+    this.audio.playLevelUpFanfare();
+    // Celebratory particle bursts along the old south/east barrier line
+    const r = CONFIG.world.starterPlayableRadius;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      this.particles.burst(Math.cos(a) * r, 1.0, Math.sin(a) * r, 8, 0xffe066, 3.6, 0.7);
+    }
+    this.unlockBannerSeq += 1;
+    this.activeUnlockBanner = {
+      id: this.unlockBannerSeq,
+      title: 'Meadow Ring Unlocked!',
+      subtitle: 'The starter barrier is removed — your ranch is now 38m wide!',
+      timer: 5.0,
+    };
+    this.closeModal();
+    this.saveGame(true);
+  }
+
+  public dismissTutorial(): void {
+    this.tutorial.dismiss();
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public setMasterVolume(vol: number): void {
+    this.audio.setMasterVolume(vol);
+    this.emitHud();
+  }
+
+  // --- Stage 4: Vehicle Dealer, Garage, Fuel Pump & Fleet Actions ---
+
+  private findClearVehicleSpawn(
+    originX: number,
+    originZ: number,
+    radius: number,
+    preferredYaw = 0,
+    preferNearOrigin = false
+  ): { x: number; z: number; yaw: number } {
+    const maxR = Math.max(4, this.landManager.getPlayableRadius() - radius - 0.8);
+    const colliders = this.buildAllColliders(null);
+
+    const isClear = (cx: number, cz: number): boolean => {
+      if (Math.hypot(cx, cz) > maxR) return false;
+      if (Math.hypot(cx - this.player.x, cz - this.player.z) < radius + 0.9) return false;
+      for (const c of colliders) {
+        if (c.kind === 'circle') {
+          if (Math.hypot(cx - c.x, cz - c.z) < radius + c.radius + 0.35) return false;
+        } else {
+          const approx = Math.hypot(c.halfW, c.halfD) * 0.88;
+          if (Math.hypot(cx - c.x, cz - c.z) < radius + approx + 0.3) return false;
+        }
+      }
+      return true;
+    };
+
+    const angleOffsets = [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 2.75, -2.75, Math.PI];
+
+    if (preferNearOrigin) {
+      const nearDists = [radius + 1.15, radius + 2.0, radius + 3.4, radius + 5.4, radius + 8.0];
+      for (const d of nearDists) {
+        for (const a of angleOffsets) {
+          const ang = preferredYaw + a;
+          const cx = originX + Math.sin(ang) * d;
+          const cz = originZ + Math.cos(ang) * d;
+          if (isClear(cx, cz)) return { x: cx, z: cz, yaw: preferredYaw };
+        }
+      }
+    }
+
+    // Preferred ranch delivery spots (garage bay if empty, open yard near dealer, south driveway)
+    const presetSpots: [number, number, number][] = [
+      ...(this.world.isGarageBuilt()
+        ? ([[this.world.garagePos.x, this.world.garagePos.z + 0.2, 0]] as [number, number, number][])
+        : []),
+      [originX + 4.2, originZ - 0.8, 0],
+      [originX - 4.4, originZ - 1.2, 0],
+      [2.8, 9.6, 0],
+      [-8.5, 11.4, 0],
+      [7.8, 10.2, 0],
+      [0, 12.2, 0],
+    ];
+    for (const [px, pz, pyaw] of presetSpots) {
+      if (isClear(px, pz)) return { x: px, z: pz, yaw: pyaw };
+    }
+
+    const dists = [4.2, 6.8, 9.6, 13.0, 16.5];
+    for (const d of dists) {
+      for (const a of angleOffsets) {
+        const ang = preferredYaw + a;
+        const cx = originX + Math.sin(ang) * d;
+        const cz = originZ + Math.cos(ang) * d;
+        if (isClear(cx, cz)) return { x: cx, z: cz, yaw: preferredYaw };
+      }
+    }
+
+    clampToIsland(originX + 3.2, originZ, radius, this.landManager.getPlayableRadius(), this._spawnPos, 0.5);
+    return { x: this._spawnPos.x, z: this._spawnPos.z, yaw: preferredYaw };
+  }
+
+  public buyVehicle(vehicleId: VehicleId): boolean {
+    const spec = VEHICLES[vehicleId];
+    if (!spec) return false;
+    if (!this.allVehiclesUnlocked && this.progression.level < spec.unlockLevel) {
+      this.audio.playUiClick();
+      this.showToast(`Reach Level ${spec.unlockLevel} to unlock ${spec.name}!`, 'info');
+      return false;
+    }
+    if (this.coins < spec.price) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${spec.price} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+    const spot = this.findClearVehicleSpawn(this.world.dealerPos.x, this.world.dealerPos.z, spec.collisionRadius, 0);
+    const v = this.vehicleManager.spawnVehicle(vehicleId, spot.x, spot.z, spot.yaw);
+    v.parkedInGarage = this.world.isInsideGarage(v.x, v.z);
+    this.addCoins(-spec.price);
+    this.audio.playLevelUpFanfare();
+    this.particles.burst(v.x, 1.1, v.z, 18, 0xffe478, 3.4, 0.62);
+    this.addFloatingText(`Delivered ${spec.name}!`, '#ffe478', v.x, 2.2, v.z);
+    this.showToast(`Purchased ${spec.name}! Walk up and press F to drive.`, 'vehicle');
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public sellVehicle(instanceId: string): boolean {
+    const v = this.vehicleManager.vehicles.find((veh) => veh.instanceId === instanceId);
+    if (!v) return false;
+    if (this.drivingVehicle === v || this.boarding?.vehicle === v) {
+      this.showToast('Exit the vehicle before selling it!', 'info');
+      return false;
+    }
+    // Return attached implement to inventory if attached
+    if (v.attachmentId) {
+      const attItem = ATTACHMENTS[v.attachmentId].itemId;
+      this.giveOrDropItem(attItem, 1, v.x, v.z);
+    }
+    const refund = Math.round(v.spec.price * v.spec.sellRefundRatio);
+    this.particles.burst(v.x, 1.0, v.z, 14, 0xffe066, 3.0, 0.52);
+    this.vehicleManager.removeVehicle(v);
+    if (this.activeCargoVehicle === v) {
+      this.activeCargoVehicle = null;
+    }
+    this.addCoins(refund);
+    this.showToast(`Sold ${v.spec.name} for +${refund} coins`, 'action');
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public buyAttachment(attachmentId: AttachmentId): boolean {
+    const att = ATTACHMENTS[attachmentId];
+    if (!att) return false;
+    if (!this.allVehiclesUnlocked && this.progression.level < att.unlockLevel) {
+      this.audio.playUiClick();
+      this.showToast(`Reach Level ${att.unlockLevel} to unlock ${att.name}!`, 'info');
+      return false;
+    }
+    if (this.coins < att.price) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${att.price} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+    const res = this.inventory.addItem(att.itemId, 1);
+    if (res.addedCount <= 0) {
+      this.showToast('Inventory is full! Store items in your chest first.', 'info');
+      return false;
+    }
+    this.addCoins(-att.price);
+    this.audio.playCoinChime();
+    this.syncHeldVisual();
+    this.showToast(`Bought ${att.name}! Drive a tractor and press G to attach.`, 'action');
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public buyJerryCan(): boolean {
+    const price = CONFIG.vehicles.jerryCanPrice;
+    if (this.coins < price) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${price} coins for a Fuel Jerry Can.`, 'info');
+      return false;
+    }
+    const res = this.inventory.addItem('jerry_can', 1);
+    if (res.addedCount <= 0) {
+      this.showToast('Inventory is full!', 'info');
+      return false;
+    }
+    this.addCoins(-price);
+    this.audio.playCoinChime();
+    this.syncHeldVisual();
+    this.showToast('Bought Fuel Jerry Can! Equip it and left-click next to a vehicle.', 'action');
+    this.emitHud();
+    return true;
+  }
+
+  public buildGarage(): boolean {
+    if (this.world.isGarageBuilt()) {
+      this.showToast('Your Ranch Garage is already built!', 'info');
+      return false;
+    }
+    if (!this.allVehiclesUnlocked && this.progression.level < CONFIG.vehicles.garageUnlockLevel) {
+      this.audio.playUiClick();
+      this.showToast(`Reach Level ${CONFIG.vehicles.garageUnlockLevel} to build the Garage!`, 'info');
+      return false;
+    }
+    if (this.coins < CONFIG.vehicles.garagePrice) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${CONFIG.vehicles.garagePrice} coins to build the Garage.`, 'info');
+      return false;
+    }
+    this.addCoins(-CONFIG.vehicles.garagePrice);
+    this.world.setGarageBuilt(true);
+    for (const v of this.vehicleManager.vehicles) {
+      v.parkedInGarage = this.world.isInsideGarage(v.x, v.z);
+    }
+    this.audio.playLevelUpFanfare();
+    this.particles.burst(this.world.garagePos.x, 1.8, this.world.garagePos.z, 26, 0xffe478, 4.4, 0.72);
+    this.unlockBannerSeq += 1;
+    this.activeUnlockBanner = {
+      id: this.unlockBannerSeq,
+      title: 'Ranch Garage Built!',
+      subtitle: 'Drive straight into the open bay west of the farmhouse for protected parking.',
+      timer: 5.0,
+    };
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public refuelNearestVehicle(free = false): boolean {
+    let target: Vehicle | null = this.drivingVehicle;
+    if (!target) {
+      target = this.vehicleManager.findNearestVehicle(
+        this.world.fuelPumpPos.x,
+        this.world.fuelPumpPos.z,
+        7.5
+      );
+    }
+    if (!target) {
+      target = this.vehicleManager.findNearestVehicle(this.player.x, this.player.z, 5.0);
+    }
+    if (!target) {
+      this.audio.playUiClick();
+      this.showToast('Park a vehicle near the Fuel Pump to refuel it.', 'info');
+      return false;
+    }
+    if (target.spec.isHorseDrawn || target.spec.fuelTankSize <= 0) {
+      this.showToast(`${target.spec.name} is horse-drawn and never needs fuel!`, 'info');
+      return false;
+    }
+    const missing = target.spec.fuelTankSize - target.kinematics.fuel;
+    if (missing <= 0.4) {
+      this.showToast(`${target.spec.name} fuel tank is already full!`, 'info');
+      return false;
+    }
+    const cost = free ? 0 : Math.max(2, Math.ceil(missing * CONFIG.vehicles.fuelPricePerLiter));
+    if (!free && this.coins < cost) {
+      // Partial refuel with remaining coins if player has at least 2 coins
+      if (this.coins < 2) {
+        this.audio.playUiClick();
+        this.showToast(`Need ${cost} coins to fill the tank!`, 'info');
+        return false;
+      }
+      const affordableLiters = this.coins / CONFIG.vehicles.fuelPricePerLiter;
+      const spent = this.coins;
+      target.kinematics.fuel = Math.min(target.spec.fuelTankSize, target.kinematics.fuel + affordableLiters);
+      this.addCoins(-spent);
+      this.audio.playRefuelGlug();
+      this.particles.burst(target.x, 1.4, target.z, 14, 0xffb84d, 2.6, 0.5);
+      this.addFloatingText(`+${Math.round(affordableLiters)}L Fuel`, '#ffd166', target.x, 2.2, target.z);
+      this.showToast(`Partially refueled ${target.spec.name} (-${spent} coins)`, 'action');
+      this.emitHud();
+      return true;
+    }
+    target.kinematics.fuel = target.spec.fuelTankSize;
+    if (cost > 0) this.addCoins(-cost);
+    this.audio.playRefuelGlug();
+    this.particles.burst(target.x, 1.4, target.z, 16, 0xffc14d, 2.7, 0.55);
+    this.addFloatingText('Tank Full!', '#ffd166', target.x, 2.2, target.z);
+    this.showToast(
+      cost > 0
+        ? `Refueled ${target.spec.name} to 100% (-${cost} coins)`
+        : `Refueled ${target.spec.name} to 100%!`,
+      'action'
+    );
+    this.emitHud();
+    return true;
+  }
+
+  // --- Stage 5: Animals, Shelters, Pens, Placement Mode & Ranch Book Actions ---
+
+  private pushNotification(text: string, tone: NotificationFeedItem['tone'] = 'info'): void {
+    this.notificationSeq += 1;
+    this.notifications.push({
+      id: this.notificationSeq,
+      text,
+      tone,
+      timer: 7.5,
+    });
+    if (this.notifications.length > 3) {
+      this.notifications.shift();
+    }
+    this.emitHud();
+  }
+
+  private assignAnimalHomeAreas(): void {
+    this.structureManager.recomputePastures(this.construction.getFenceSegments());
+    const shelters = this.structureManager.structures.filter((s) => s.spec.category === 'shelter');
+    const pastures = this.structureManager.pastures;
+
+    for (const a of this.animalManager.animals) {
+      if (a.species === 'dog') {
+        a.unenclosedWarning = false;
+        a.homeArea.enclosed = true;
+        continue;
+      }
+
+      // 1. Check if animal sits inside a closed fence pasture (no open gate)
+      const containingPasture = pastures.find(
+        (p) => !p.hasOpenGate && isPointInPolygon(a.x, a.z, p.polygon)
+      );
+      // 2. Find matching shelter
+      const matchingShelter =
+        shelters.find((s) => s.instanceId === a.homeArea.shelterId) ??
+        shelters.find((s) => a.spec.shelterType !== 'none' && s.spec.shelterKind === a.spec.shelterType) ??
+        null;
+
+      if (containingPasture) {
+        a.homeArea = {
+          x: containingPasture.centerX,
+          z: containingPasture.centerZ,
+          radius: Math.max(4.0, Math.sqrt(containingPasture.area / Math.PI)),
+          shelterId: matchingShelter ? matchingShelter.instanceId : null,
+          enclosed: true,
+          polygon: containingPasture.polygon,
+        };
+        a.unenclosedWarning = false;
+      } else if (matchingShelter) {
+        const door = this.structureManager.getShelterDoorWorld(matchingShelter);
+        a.homeArea = {
+          x: door.x,
+          z: door.z,
+          radius: 6.5,
+          shelterId: matchingShelter.instanceId,
+          enclosed: true,
+        };
+        a.unenclosedWarning = false;
+      } else {
+        a.homeArea.enclosed = false;
+        a.homeArea.polygon = undefined;
+        a.homeArea.shelterId = null;
+        a.unenclosedWarning = true;
+      }
+    }
+  }
+
+  private findClearAnimalSpawn(originX: number, originZ: number, radius: number): { x: number; z: number } {
+    const maxR = Math.max(4, this.landManager.getPlayableRadius() - radius - 0.8);
+    const colliders = this.buildAllColliders(null);
+    const isClear = (cx: number, cz: number): boolean => {
+      if (Math.hypot(cx, cz) > maxR) return false;
+      for (const c of colliders) {
+        const r = c.kind === 'circle' ? c.radius : Math.hypot(c.halfW, c.halfD) * 0.82;
+        if (Math.hypot(cx - c.x, cz - c.z) < radius + r + 0.25) return false;
+      }
+      for (const a of this.animalManager.animals) {
+        if (Math.hypot(cx - a.x, cz - a.z) < radius + a.effectiveRadius + 0.85) return false;
+      }
+      return true;
+    };
+    const angles = [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, Math.PI];
+    for (const dist of [1.8, 3.0, 4.5, 6.5]) {
+      for (const ang of angles) {
+        const cx = originX + Math.cos(ang) * dist;
+        const cz = originZ + Math.sin(ang) * dist;
+        if (isClear(cx, cz)) return { x: cx, z: cz };
+      }
+    }
+    clampToIsland(originX, originZ + 2.2, radius, this.landManager.getPlayableRadius(), this._spawnPos, 0.5);
+    return { x: this._spawnPos.x, z: this._spawnPos.z };
+  }
+
+  private grantFirstAnimalGiftTools(): void {
+    if (this.firstAnimalGiftGiven) return;
+    this.firstAnimalGiftGiven = true;
+    this.giveOrDropItem('feed_bucket', 1, this.player.x, this.player.z);
+    this.giveOrDropItem('shears', 1, this.player.x, this.player.z);
+    this.giveOrDropItem('milking_bucket', 1, this.player.x, this.player.z);
+    this.unlockBannerSeq += 1;
+    this.activeUnlockBanner = {
+      id: this.unlockBannerSeq,
+      title: 'Rancher Starter Kit Gifted!',
+      subtitle: 'Received Feed Bucket, Wool Shears & Milking Bucket for your first animal!',
+      timer: 5.0,
+    };
+  }
+
+  public buyAnimal(species: AnimalId): boolean {
+    const spec = ANIMALS[species];
+    if (!spec) return false;
+    if (!this.allAnimalsUnlocked && this.progression.level < spec.unlockLevel) {
+      this.audio.playUiClick();
+      this.showToast(`Reach Level ${spec.unlockLevel} to unlock ${spec.name}!`, 'info');
+      return false;
+    }
+    if (this.coins < spec.buyPrice) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${spec.buyPrice} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+
+    // Check matching shelters for spawn location & capacity
+    const matchingShelters =
+      spec.shelterType !== 'none'
+        ? this.structureManager.structures.filter(
+            (s) => s.spec.category === 'shelter' && s.spec.shelterKind === spec.shelterType
+          )
+        : [];
+    let spawnOriginX = this.world.animalMarketPos.x;
+    let spawnOriginZ = this.world.animalMarketPos.z + 2.4;
+    let chosenShelterId: string | null = null;
+
+    if (matchingShelters.length > 0) {
+      const totalCap = matchingShelters.reduce((acc, s) => acc + s.spec.capacity, 0);
+      const currentCount = this.animalManager.animals.filter(
+        (a) => a.spec.shelterType === spec.shelterType
+      ).length;
+      if (currentCount >= totalCap) {
+        this.audio.playUiClick();
+        this.showToast(
+          `Your ${matchingShelters[0].spec.name} is at full capacity (${currentCount}/${totalCap})! Build another shelter.`,
+          'info'
+        );
+        return false;
+      }
+      const shelter = matchingShelters[0];
+      const door = this.structureManager.getShelterDoorWorld(shelter);
+      spawnOriginX = door.x;
+      spawnOriginZ = door.z;
+      chosenShelterId = shelter.instanceId;
+    } else if (this.structureManager.pastures.length > 0) {
+      const p = this.structureManager.pastures[0];
+      spawnOriginX = p.centerX;
+      spawnOriginZ = p.centerZ;
+    }
+
+    const spot = this.findClearAnimalSpawn(spawnOriginX, spawnOriginZ, spec.collisionRadius);
+    const animal = this.animalManager.spawnAnimal(species, spot.x, spot.z, {
+      homeArea: {
+        x: spawnOriginX,
+        z: spawnOriginZ,
+        radius: 6.5,
+        shelterId: chosenShelterId,
+        enclosed: Boolean(chosenShelterId || species === 'dog'),
+      },
+    });
+    this.assignAnimalHomeAreas();
+    this.addCoins(-spec.buyPrice);
+    this.grantFirstAnimalGiftTools();
+    this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z);
+    this.particles.burst(animal.x, 0.9, animal.z, 16, 0xffe478, 3.0, 0.58);
+    this.addFloatingText(`Welcome ${animal.name}!`, '#ffe478', animal.x, 1.8, animal.z);
+    this.pushNotification(
+      animal.unenclosedWarning
+        ? `${animal.name} arrived! Build a shelter/fence or hold Shift to herd.`
+        : `${animal.name} the ${spec.name} joined your ranch!`,
+      'happy'
+    );
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public sellAnimal(instanceId: string): boolean {
+    const a = this.animalManager.animals.find((x) => x.instanceId === instanceId);
+    if (!a) return false;
+    const price = a.getSellPrice();
+    this.particles.burst(a.x, 0.9, a.z, 12, 0xffe066, 2.8, 0.5);
+    this.animalManager.removeAnimal(a);
+    if (this.trackedAnimalId === instanceId) {
+      this.trackedAnimalId = null;
+      this.trackedAnimalTimer = 0;
+    }
+    this.addCoins(price);
+    this.showToast(`Sold ${a.name} (${a.spec.name}) for +${price} coins`, 'action');
+    this.saveGame(true);
+    this.emitHud();
+    return true;
+  }
+
+  public startStructurePlacement(type: StructureTypeId): boolean {
+    const spec = ANIMAL_STRUCTURES[type];
+    if (!spec) return false;
+    if (!this.allAnimalsUnlocked && this.progression.level < spec.unlockLevel) {
+      this.audio.playUiClick();
+      this.showToast(`Reach Level ${spec.unlockLevel} to unlock ${spec.name}!`, 'info');
+      return false;
+    }
+    if (this.coins < spec.price) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${spec.price} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+    this.activeModal = null;
+    this.consoleOpen = false;
+    this.input.clearHeldState();
+    this.input.exitPointerLock();
+    const facing = this.player.getFacingVector();
+    this.structureManager.startPlacement(
+      type,
+      this.player.x + facing.x * 5.0,
+      this.player.z + facing.z * 5.0
+    );
+    this.updatePlacementPreviewFromCursor();
+    this.audio.playUiClick();
+    this.emitHud();
+    return true;
+  }
+
+  public cancelStructurePlacement(): void {
+    if (!this.structureManager.isPlacementActive()) return;
+    this.structureManager.cancelPlacement();
+    this.audio.playUiClick();
+    this.showToast('Placement cancelled', 'info');
+    this.emitHud();
+  }
+
+  private updatePlacementPreviewFromCursor(): void {
+    if (!this.structureManager.isPlacementActive()) return;
+    this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
+    this._raycaster.setFromCamera(this._rayNdc, this.camera);
+    let tx = this.player.x;
+    let tz = this.player.z + 4.5;
+    if (this._raycaster.ray.intersectPlane(this._groundPlane, this._rayHit)) {
+      tx = this._rayHit.x;
+      tz = this._rayHit.z;
+    }
+    this._plotCenterScratch.length = 0;
+    for (let i = 0; i < this.fields.plots.length; i++) {
+      const p = this.fields.plots[i].data;
+      this._plotCenterScratch.push({ x: p.x, z: p.z });
+    }
+    const colliders = this.buildAllColliders(null);
+    this.structureManager.updatePlacementPosition(
+      tx,
+      tz,
+      this.landManager.getPlayableRadius(),
+      colliders,
+      this._plotCenterScratch
+    );
+  }
+
+  private confirmStructurePlacement(): void {
+    const active = this.structureManager.activePlacement;
+    if (!active) return;
+    this.updatePlacementPreviewFromCursor();
+    if (!active.valid) {
+      this.audio.playUiClick();
+      this.showToast(active.reason ?? 'Cannot place here!', 'info');
+      return;
+    }
+    if (this.coins < active.spec.price) {
+      this.showToast(`Need ${active.spec.price} coins to place ${active.spec.name}.`, 'info');
+      this.structureManager.cancelPlacement();
+      this.emitHud();
+      return;
+    }
+    const { type, spec, x, z, rotationY } = active;
+    this.structureManager.cancelPlacement();
+    this.structureManager.placeStructure(type, x, z, rotationY);
+    this.addCoins(-spec.price);
+    this.assignAnimalHomeAreas();
+    this.audio.playDrop();
+    this.particles.burst(x, 0.7, z, 18, 0xffe478, 3.2, 0.58);
+    this.addFloatingText(`Built ${spec.name}!`, '#ffe478', x, 2.0, z);
+    this.pushNotification(`Placed ${spec.name} on your ranch!`, 'happy');
+    this.saveGame(true);
+    this.emitHud();
+  }
+
+  public buyAnimalSupply(itemId: ItemId, qty = 1): boolean {
+    const def = ITEMS[itemId];
+    const unitPrice = def?.buyPrice ?? 0;
+    if (!def || unitPrice <= 0) return false;
+    const cost = unitPrice * qty;
+    if (this.coins < cost) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+    const res = this.inventory.addItem(itemId, qty);
+    if (res.addedCount <= 0) {
+      this.showToast('Inventory is full! Store items in your chest first.', 'info');
+      return false;
+    }
+    const actualCost = unitPrice * res.addedCount;
+    this.addCoins(-actualCost);
+    this.audio.playCoinChime();
+    this.syncHeldVisual();
+    this.showToast(`Bought ${def.name} x${res.addedCount} (-${actualCost} coins)`, 'action');
+    this.emitHud();
+    return true;
+  }
+
+  public openRenameAnimal(instanceId: string): void {
+    const a = this.animalManager.animals.find((x) => x.instanceId === instanceId);
+    if (!a) return;
+    this.activeRenameAnimalId = instanceId;
+    this.openModal('rename_animal');
+  }
+
+  public renameAnimal(instanceId: string, newName: string): void {
+    const a = this.animalManager.animals.find((x) => x.instanceId === instanceId);
+    if (!a) return;
+    const cleaned = newName.trim().slice(0, 20);
+    if (cleaned.length > 0) {
+      a.name = cleaned;
+      this.showToast(`Renamed to ${cleaned}!`, 'action');
+      this.saveGame(true);
+    }
+    if (this.activeModal === 'rename_animal') {
+      this.closeModal();
+    } else {
+      this.emitHud();
+    }
+  }
+
+  public toggleDogStay(instanceId: string): void {
+    const a = this.animalManager.animals.find((x) => x.instanceId === instanceId && x.species === 'dog');
+    if (!a) return;
+    a.dogStaying = !a.dogStaying;
+    a.triggerPetBounce();
+    this.audio.playAnimalSound('dog', this.player.x, this.player.z, a.x, a.z);
+    this.showToast(a.dogStaying ? `${a.name} will Stay here.` : `${a.name} is Following you!`, 'action');
+    this.emitHud();
+  }
+
+  public trackAnimal(instanceId: string): void {
+    const a = this.animalManager.animals.find((x) => x.instanceId === instanceId);
+    if (!a) return;
+    this.trackedAnimalId = instanceId;
+    this.trackedAnimalTimer = 9.5;
+    if (this.activeModal !== null) {
+      this.closeModal();
+    }
+    this.showToast(`Tracking ${a.name} — follow the golden arrow!`, 'info');
+    this.emitHud();
+  }
+
+  private petAnimalInWorld(animal: Animal): void {
+    // Second quick E press while already bouncing opens quick Rename / Dog Stay dialog!
+    if (animal.petBounceTimer > 0.05) {
+      this.openRenameAnimal(animal.instanceId);
+      return;
+    }
+    animal.stats.happiness = Math.min(100, animal.stats.happiness + 12);
+    animal.triggerPetBounce();
+    this.audio.playHeartChime();
+    this.audio.playAnimalSound(animal.species, this.player.x, this.player.z, animal.x, animal.z);
+    this.particles.burst(animal.x, 1.05, animal.z, 10, 0xff7aa8, 2.3, 0.56);
+    this.addFloatingText(`${animal.name} ♥`, '#ff94bb', animal.x, 1.6, animal.z);
+    this.grantXp(XP_REWARDS.petAnimal);
+    this.emitHud();
+  }
+
+  // --- Stage 6: Build Menu, Construction, Materials, Crafting & Building Tools ---
+
+  public isAnyBuildModeActive(): boolean {
+    return (
+      this.structureManager.isPlacementActive() ||
+      this.construction.activeBuildId !== null ||
+      (this.buildToolMode !== 'none' && this.buildToolMode !== 'place')
+    );
+  }
+
+  private raycastPointerToGround(): { x: number; z: number } | null {
+    this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
+    this._raycaster.setFromCamera(this._rayNdc, this.camera);
+    if (this._raycaster.ray.intersectPlane(this._groundPlane, this._rayHit)) {
+      return { x: this._rayHit.x, z: this._rayHit.z };
+    }
+    return null;
+  }
+
+  private isWithinAnyStorageChestRange(): boolean {
+    const r = CONFIG.building.chestMaterialRadius;
+    if (Math.hypot(this.player.x - this.world.storageChestPos.x, this.player.z - this.world.storageChestPos.z) <= r) {
+      return true;
+    }
+    for (const s of this.construction.sites) {
+      if (
+        s.status === 'complete' &&
+        (s.def.isUtility === 'storage_chest' || s.buildId === 'storage_chest' || s.buildId === 'storage_shed')
+      ) {
+        if (Math.hypot(this.player.x - s.x, this.player.z - s.z) <= r) return true;
+      }
+    }
+    return false;
+  }
+
+  public getAvailableMaterials(): Record<string, number> {
+    const counts: Record<string, number> = {};
+    const includeChest = this.isWithinAnyStorageChestRange();
+    for (const id of ALL_BUILDING_MATERIALS) {
+      let total = this.inventory.countOf(id);
+      if (includeChest) {
+        total += this.chest.countOf(id);
+      }
+      counts[id] = total;
+    }
+    return counts;
+  }
+
+  private consumeMaterials(reqs: readonly MaterialRequirement[]): void {
+    const includeChest = this.isWithinAnyStorageChestRange();
+    for (const req of reqs) {
+      let remaining = req.count;
+      const inInv = Math.min(remaining, this.inventory.countOf(req.itemId));
+      if (inInv > 0) {
+        this.inventory.removeItem(req.itemId, inInv);
+        remaining -= inInv;
+      }
+      if (remaining > 0 && includeChest) {
+        this.chest.removeItem(req.itemId, remaining);
+      }
+    }
+    this.syncHeldVisual();
+  }
+
+  private getPlacementContext(): PlacementContext {
+    const tier = CONFIG.building.workerTiers[this.buildWorkerTier] ?? CONFIG.building.workerTiers[1];
+    return {
+      playableRadius: this.landManager.getPlayableRadius(),
+      isOnWater: (x, z) => {
+        const dPond = Math.hypot(x - this.world.pondPos.x, z - this.world.pondPos.z);
+        return dPond < 3.4;
+      },
+      isBlockedByWorld: (x, z, halfW, halfD) => {
+        // Check overlap with static world colliders & Stage 5 structures
+        for (const c of this.world.colliders) {
+          const cw = c.kind === 'circle' ? c.radius : c.halfW;
+          const cd = c.kind === 'circle' ? c.radius : c.halfD;
+          if (Math.abs(x - c.x) < halfW + cw - 0.15 && Math.abs(z - c.z) < halfD + cd - 0.15) {
+            return 'Blocked by existing ranch structure';
+          }
+        }
+        for (const st of this.structureManager.structures) {
+          const sw = st.spec.size.width * 0.45;
+          const sd = st.spec.size.depth * 0.45;
+          if (Math.abs(x - st.x) < halfW + sw && Math.abs(z - st.z) < halfD + sd) {
+            return `Overlaps ${st.spec.name}`;
+          }
+        }
+        // Avoid covering active crop plots (except roads/fences edges)
+        const def = this.construction.activeBuildId ? BUILD_CATALOG[this.construction.activeBuildId] : null;
+        if (def && !def.isFence) {
+          for (const p of this.fields.plots) {
+            if (Math.abs(x - p.data.x) < halfW + 0.85 && Math.abs(z - p.data.z) < halfD + 0.85) {
+              return 'Cannot build directly over farm plots';
+            }
+          }
+        }
+        return null;
+      },
+      availableMaterials: this.getAvailableMaterials(),
+      workerFee: this.instantBuild ? 0 : tier.fee,
+      playerCoins: this.coins,
+      instantBuild: this.instantBuild,
+    };
+  }
+
+  private updateStage6PlacementCursor(): void {
+    if (!this.construction.activeBuildId) {
+      this.lastBuildPlacementHud = null;
+      return;
+    }
+    const hit = this.raycastPointerToGround();
+    const tx = hit ? hit.x : this.player.x;
+    const tz = hit ? hit.z : this.player.z + 5.0;
+    this.lastBuildPlacementHud = this.construction.updatePlacementCursor(
+      tx,
+      tz,
+      this.getPlacementContext(),
+      this.input.isShiftHeld()
+    );
+  }
+
+  public toggleBuildMenu(): void {
+    if (this.mode !== 'playing' || this.drivingVehicle || this.boarding) return;
+    if (this.buildMenuOpen) {
+      this.closeBuildMenu();
+    } else {
+      this.activeModal = null;
+      this.consoleOpen = false;
+      this.selectedBuildingId = null;
+      this.structureManager.cancelPlacement();
+      this.buildMenuOpen = true;
+      this.audio.playUiClick();
+      this.emitHud();
+    }
+  }
+
+  public closeBuildMenu(): void {
+    if (!this.buildMenuOpen && !this.construction.activeBuildId && this.buildToolMode === 'none') return;
+    this.buildMenuOpen = false;
+    this.buildToolMode = 'none';
+    this.construction.cancelPlacement();
+    this.lastBuildPlacementHud = null;
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public setBuildToolMode(mode: BuildToolMode): void {
+    if (this.mode !== 'playing') return;
+    this.construction.cancelPlacement();
+    this.lastBuildPlacementHud = null;
+    this.selectedBuildingId = null;
+    this.buildToolMode = this.buildToolMode === mode ? 'none' : mode;
+    if (this.buildToolMode !== 'none') {
+      // Minimize menu dock so player has full view of the ranch when demolishing/moving/painting
+      this.buildMenuOpen = false;
+    }
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public setBuildWorkerTier(tier: number): void {
+    this.buildWorkerTier = Math.max(0, Math.min(3, Math.floor(tier)));
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public setBuildPaintColors(wallHex: number, roofHex: number): void {
+    this.buildPaintWallColor = wallHex;
+    this.buildPaintRoofColor = roofHex;
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public cycleBuildGridMode(): void {
+    const next = this.construction.cycleGridMode();
+    this.audio.playUiClick();
+    this.showToast(`Grid Snap: ${next.toUpperCase()}`, 'info');
+    this.emitHud();
+  }
+
+  public selectBuildBlueprint(buildId: string): boolean {
+    const def = BUILD_CATALOG[buildId];
+    if (!def) return false;
+    if (!isBuildItemUnlocked(def, this.progression.level, this.allBuildUnlocked)) {
+      this.audio.playUiClick();
+      this.showToast(`Unlock ${def.name} at Ranch Level ${def.unlockLevel}!`, 'info');
+      return false;
+    }
+    this.structureManager.cancelPlacement();
+    this.activeModal = null;
+    this.selectedBuildingId = null;
+    this.buildMenuOpen = false;
+    this.buildToolMode = 'place';
+    this.construction.startPlacement(buildId, null);
+    this.updateStage6PlacementCursor();
+    this.audio.playUiClick();
+    this.emitHud();
+    return true;
+  }
+
+  public cancelBuildMode(): void {
+    let changed = false;
+    if (this.construction.activeBuildId !== null) {
+      if (this.construction.lineStart !== null) {
+        // First right-click cancels current line drag, stays in placement mode
+        this.construction.lineStart = null;
+        this.updateStage6PlacementCursor();
+        this.audio.playUiClick();
+        this.emitHud();
+        return;
+      }
+      this.construction.cancelPlacement();
+      this.lastBuildPlacementHud = null;
+      changed = true;
+    }
+    if (this.buildToolMode !== 'none') {
+      this.buildToolMode = 'none';
+      changed = true;
+    }
+    if (changed) {
+      this.audio.playUiClick();
+      this.emitHud();
+    }
+  }
+
+  private confirmStage6Placement(): void {
+    const buildId = this.construction.activeBuildId;
+    if (!buildId) return;
+    const def = BUILD_CATALOG[buildId];
+    if (!def) return;
+
+    this.updateStage6PlacementCursor();
+
+    // Moving an existing building
+    if (this.construction.movingSiteId) {
+      if (!this.construction.placementValid) {
+        this.audio.playUiClick();
+        this.showToast(this.construction.placementReason ?? 'Cannot move building here!', 'info');
+        return;
+      }
+      if (this.coins < CONFIG.building.moveFee) {
+        this.showToast(`Need ${CONFIG.building.moveFee} coins to relocate building.`, 'info');
+        return;
+      }
+      const movingId = this.construction.movingSiteId;
+      const nx = this.construction.cursorX;
+      const nz = this.construction.cursorZ;
+      const nrot = this.construction.rotationY;
+      this.construction.cancelPlacement();
+      this.lastBuildPlacementHud = null;
+      this.buildToolMode = 'none';
+      if (this.construction.relocateSite(movingId, nx, nz, nrot)) {
+        this.addCoins(-CONFIG.building.moveFee);
+        this.assignAnimalHomeAreas();
+        this.audio.playDrop();
+        this.showToast(`Moved ${def.name} (-${CONFIG.building.moveFee}c)`, 'action');
+        this.saveGame(true);
+      }
+      this.emitHud();
+      return;
+    }
+
+    // Road / Fence line-drawing: first click sets start point, second click builds full line!
+    const isLineCapable = def.placementStyle === 'road_line' || def.placementStyle === 'fence_line';
+    if (isLineCapable && !this.construction.lineStart) {
+      if (!this.construction.placementValid) {
+        this.audio.playUiClick();
+        this.showToast(this.construction.placementReason ?? 'Choose a valid start spot!', 'info');
+        return;
+      }
+      this.construction.lineStart = {
+        x: this.construction.cursorX,
+        z: this.construction.cursorZ,
+      };
+      this.audio.playUiClick();
+      this.updateStage6PlacementCursor();
+      this.emitHud();
+      return;
+    }
+
+    if (!this.construction.placementValid) {
+      this.audio.playUiClick();
+      this.showToast(this.construction.placementReason ?? 'Cannot place here!', 'info');
+      return;
+    }
+
+    const segments = [...this.construction.lineSegments];
+    const totalReq = scaleMaterials(def.materials, segments.length);
+    const tier = CONFIG.building.workerTiers[this.buildWorkerTier] ?? CONFIG.building.workerTiers[1];
+    const workerFee = this.instantBuild ? 0 : tier.fee;
+
+    this.consumeMaterials(totalReq);
+    if (workerFee > 0) {
+      this.addCoins(-workerFee);
+    }
+
+    for (const seg of segments) {
+      this.construction.spawnSite(seg.buildId, seg.x, seg.z, seg.rotationY, {
+        workerCount: this.buildWorkerTier,
+        instant: this.instantBuild,
+      });
+    }
+
+    this.audio.playHammerKnock();
+    this.particles.burst(this.construction.cursorX, 0.7, this.construction.cursorZ, 14, 0xd8c39e, 2.4, 0.5);
+    this.showToast(
+      this.instantBuild
+        ? `Built ${def.name}${segments.length > 1 ? ` x${segments.length}` : ''}!`
+        : this.buildWorkerTier === 0
+          ? `Placed ${def.name} site — walk up & hold Left Click to build!`
+          : `Construction started: ${def.name}${segments.length > 1 ? ` x${segments.length}` : ''}!`,
+      'action'
+    );
+
+    if (this.instantBuild) {
+      this.assignAnimalHomeAreas();
+    }
+
+    // Hold Shift to keep placing multiple copies!
+    const keepChaining = this.input.isShiftHeld();
+    if (keepChaining) {
+      this.construction.lineStart = null;
+      this.updateStage6PlacementCursor();
+    } else {
+      this.construction.cancelPlacement();
+      this.lastBuildPlacementHud = null;
+      this.buildToolMode = 'none';
+    }
+    this.saveGame(true);
+    this.emitHud();
+  }
+
+  private handleStage6ToolClick(): void {
+    const hit = this.raycastPointerToGround();
+    if (!hit) return;
+    const site = this.construction.findSiteAtPoint(hit.x, hit.z, 0.9);
+    if (!site || site.status === 'demolishing') {
+      this.audio.playUiClick();
+      this.showToast('Click directly on a player-built structure.', 'info');
+      return;
+    }
+
+    if (this.buildToolMode === 'demolish') {
+      this.construction.startDemolish(site.instanceId);
+      this.showToast(`Demolishing ${site.def.name}…`, 'info');
+      this.emitHud();
+    } else if (this.buildToolMode === 'rotate') {
+      this.construction.rotateSite(site.instanceId, 90);
+      this.assignAnimalHomeAreas();
+      this.showToast(`Rotated ${site.def.name}`, 'action');
+      this.saveGame(true);
+      this.emitHud();
+    } else if (this.buildToolMode === 'paint') {
+      if (!site.def.supportsPaint) {
+        this.showToast(`${site.def.name} cannot be repainted.`, 'info');
+        return;
+      }
+      this.construction.paintSite(site.instanceId, this.buildPaintWallColor, this.buildPaintRoofColor);
+      this.showToast(`Repainted ${site.def.name}!`, 'action');
+      this.saveGame(true);
+      this.emitHud();
+    } else if (this.buildToolMode === 'move') {
+      if (this.coins < CONFIG.building.moveFee) {
+        this.showToast(`Need ${CONFIG.building.moveFee} coins to move ${site.def.name}.`, 'info');
+        return;
+      }
+      this.buildToolMode = 'place';
+      this.construction.rotationY = site.rotationY;
+      this.construction.startPlacement(site.buildId, site.instanceId);
+      this.updateStage6PlacementCursor();
+      this.audio.playUiClick();
+      this.emitHud();
+    }
+  }
+
+  public skipConstructionSite(instanceId: string): boolean {
+    const site = this.construction.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status !== 'constructing') return false;
+    const remainSec = (1 - site.progress) * site.buildTime;
+    const cost = computeSkipCoins(remainSec);
+    if (this.coins < cost) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${cost} coins to finish instantly.`, 'info');
+      return false;
+    }
+    this.addCoins(-cost);
+    this.construction.skipSiteConstruction(instanceId);
+    this.emitHud();
+    return true;
+  }
+
+  public selectBuildingInfo(instanceId: string | null): void {
+    this.selectedBuildingId = instanceId;
+    this.emitHud();
+  }
+
+  public closeBuildingInfo(): void {
+    if (!this.selectedBuildingId) return;
+    this.selectedBuildingId = null;
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public upgradeSelectedBuilding(): boolean {
+    if (!this.selectedBuildingId) return false;
+    const site = this.construction.sites.find((s) => s.instanceId === this.selectedBuildingId);
+    if (!site || site.status !== 'complete' || !site.def.upgradeTo) return false;
+    const targetDef = BUILD_CATALOG[site.def.upgradeTo];
+    if (!targetDef) return false;
+    if (!isBuildItemUnlocked(targetDef, this.progression.level, this.allBuildUnlocked)) {
+      this.showToast(`Reach Level ${targetDef.unlockLevel} to upgrade to ${targetDef.name}!`, 'info');
+      return false;
+    }
+    const diff = computeUpgradeMaterialDiff(site.def.materials, targetDef.materials);
+    const checklist = computeMaterialChecklist(diff, this.getAvailableMaterials());
+    if (!checklist.canAfford) {
+      this.audio.playUiClick();
+      this.showToast('Missing materials needed for this upgrade.', 'info');
+      return false;
+    }
+    this.consumeMaterials(diff);
+    const upgraded = this.construction.upgradeSite(
+      site.instanceId,
+      targetDef.id,
+      Math.max(1, this.buildWorkerTier),
+      this.instantBuild
+    );
+    if (upgraded) {
+      this.selectedBuildingId = upgraded.instanceId;
+      this.audio.playHammerKnock();
+      this.showToast(`Upgrading to ${targetDef.name}!`, 'action');
+      this.saveGame(true);
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public paintSelectedBuilding(wallHex: number, roofHex: number): void {
+    if (!this.selectedBuildingId) return;
+    this.buildPaintWallColor = wallHex;
+    this.buildPaintRoofColor = roofHex;
+    if (this.construction.paintSite(this.selectedBuildingId, wallHex, roofHex)) {
+      this.saveGame(true);
+      this.emitHud();
+    }
+  }
+
+  public moveSelectedBuilding(): void {
+    if (!this.selectedBuildingId) return;
+    const site = this.construction.sites.find((s) => s.instanceId === this.selectedBuildingId);
+    if (!site || site.status === 'demolishing') return;
+    if (this.coins < CONFIG.building.moveFee) {
+      this.showToast(`Need ${CONFIG.building.moveFee} coins to relocate building.`, 'info');
+      return;
+    }
+    this.selectedBuildingId = null;
+    this.buildToolMode = 'place';
+    this.construction.rotationY = site.rotationY;
+    this.construction.startPlacement(site.buildId, site.instanceId);
+    this.updateStage6PlacementCursor();
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public rotateSelectedBuilding(): void {
+    if (!this.selectedBuildingId) return;
+    if (this.construction.rotateSite(this.selectedBuildingId, 90)) {
+      this.assignAnimalHomeAreas();
+      this.saveGame(true);
+      this.emitHud();
+    }
+  }
+
+  public demolishSelectedBuilding(): void {
+    if (!this.selectedBuildingId) return;
+    const id = this.selectedBuildingId;
+    this.selectedBuildingId = null;
+    const started = this.construction.startDemolish(id);
+    if (started) {
+      this.showToast(`Demolishing ${started.def.name}…`, 'info');
+      this.emitHud();
+    }
+  }
+
+  public buyBuildingSupply(itemId: ItemId, qty = 1): boolean {
+    if (!BUILDING_SUPPLY_STOCK.includes(itemId)) return false;
+    const def = ITEMS[itemId];
+    if (!def) return false;
+    const unitPrice = def.buyPrice ?? 10;
+    const cost = unitPrice * qty;
+    if (this.coins < cost) {
+      this.audio.playUiClick();
+      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      return false;
+    }
+    const res = this.inventory.addItem(itemId, qty);
+    if (res.addedCount <= 0) {
+      this.showToast('Inventory is full! Store extra materials in your chest.', 'info');
+      return false;
+    }
+    const actualCost = unitPrice * res.addedCount;
+    this.addCoins(-actualCost);
+    this.audio.playCoinChime();
+    this.syncHeldVisual();
+    this.showToast(`Bought ${def.name} x${res.addedCount} (-${actualCost}c)`, 'action');
+    this.emitHud();
+    return true;
+  }
+
+  public craftRecipe(recipeId: string): boolean {
+    const recipe = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return false;
+    const avail = this.getAvailableMaterials();
+    const check = computeMaterialChecklist(recipe.inputs, avail);
+    if (!check.canAfford) {
+      this.audio.playUiClick();
+      this.showToast('Not enough raw materials to craft this recipe.', 'info');
+      return false;
+    }
+    this.consumeMaterials(recipe.inputs);
+    this.giveOrDropItem(recipe.outputItem, recipe.outputCount, this.player.x, this.player.z);
+    this.audio.playSawRasp();
+    this.grantXp(XP_REWARDS.craftMaterial);
+    this.showToast(`Crafted ${ITEMS[recipe.outputItem].name} x${recipe.outputCount}!`, 'action');
+    this.emitHud();
+    return true;
+  }
+
+  public craftMissingForBlueprint(buildId: string): boolean {
+    const def = BUILD_CATALOG[buildId];
+    if (!def) return false;
+    const plan = planCraftMissingMaterials(def.materials, this.getAvailableMaterials());
+    if (plan.steps.length === 0) {
+      this.audio.playUiClick();
+      this.showToast('No missing materials can be crafted from current stock.', 'info');
+      return false;
+    }
+    let craftedTotal = 0;
+    for (const step of plan.steps) {
+      for (let i = 0; i < step.batches; i++) {
+        const recipe = CRAFTING_RECIPES.find((r) => r.id === step.recipeId);
+        if (!recipe) continue;
+        this.consumeMaterials(recipe.inputs);
+        this.giveOrDropItem(recipe.outputItem, recipe.outputCount, this.player.x, this.player.z);
+        craftedTotal += recipe.outputCount;
+      }
+    }
+    this.audio.playSawRasp();
+    this.grantXp(XP_REWARDS.craftMaterial * Math.min(4, plan.steps.length));
+    this.showToast(`Crafted ${craftedTotal} missing building materials!`, 'action');
+    this.emitHud();
+    return true;
+  }
+
+  private buildSelectedBuildingInfoHud(): BuildingInfoHud | null {
+    if (!this.selectedBuildingId) return null;
+    const site = this.construction.sites.find((s) => s.instanceId === this.selectedBuildingId);
+    if (!site) return null;
+
+    const labels = site.def.isRoad ? ROAD_STAGE_LABELS : STAGE_LABELS;
+    const stageIdx = Math.min(site.stageCount - 1, Math.floor(site.progress * site.stageCount));
+    const stageLabel =
+      site.status === 'complete'
+        ? 'Completed'
+        : site.status === 'demolishing'
+          ? 'Demolishing…'
+          : labels[Math.min(labels.length - 1, stageIdx)] ?? 'Building…';
+    const remainSec = (1 - site.progress) * site.buildTime;
+    const refund = computeDemolishRefund(site.def.materials, CONFIG.building.defaultRefundPct);
+    const avail = this.getAvailableMaterials();
+
+    let upgradeToId: string | null = null;
+    let upgradeToName: string | null = null;
+    let upgradeDiff: { itemId: ItemId; name: string; need: number; have: number }[] = [];
+    let canUpgrade = false;
+    let upgradeReason: string | null = null;
+
+    if (site.status === 'complete' && site.def.upgradeTo && BUILD_CATALOG[site.def.upgradeTo]) {
+      const target = BUILD_CATALOG[site.def.upgradeTo];
+      upgradeToId = target.id;
+      upgradeToName = target.name;
+      const diff = computeUpgradeMaterialDiff(site.def.materials, target.materials);
+      const check = computeMaterialChecklist(diff, avail);
+      upgradeDiff = check.items.map((i) => ({
+        itemId: i.itemId,
+        name: i.name,
+        need: i.need,
+        have: i.have,
+      }));
+      const unlocked = isBuildItemUnlocked(target, this.progression.level, this.allBuildUnlocked);
+      if (!unlocked) {
+        upgradeReason = `Requires Level ${target.unlockLevel}`;
+      } else if (!check.canAfford) {
+        upgradeReason = 'Missing upgrade materials';
+      } else {
+        canUpgrade = true;
+      }
+    }
+
+    const capacityLabel = site.def.shelterCapacity
+      ? `Holds up to ${site.def.shelterCapacity} animals`
+      : site.def.isUtility === 'garage'
+        ? 'Protects parked vehicles'
+        : site.def.isUtility === 'storage_chest'
+          ? 'Expands build material range'
+          : site.def.category === 'houses'
+            ? `Homestead Level ${site.level}`
+            : site.def.description;
+
+    return {
+      instanceId: site.instanceId,
+      buildId: site.buildId,
+      name: site.def.name,
+      category: site.def.category,
+      level: site.level,
+      capacityLabel,
+      conditionPct: Math.round(site.conditionPct),
+      status: site.status,
+      progressPct: Math.round(site.progress * 100),
+      stageLabel,
+      workerCount: site.workerCount,
+      skipCostCoins: computeSkipCoins(remainSec),
+      supportsPaint: Boolean(site.def.supportsPaint),
+      wallColor: site.wallColor,
+      roofColor: site.roofColor,
+      canDemolish: site.status !== 'demolishing',
+      refundSummary: refund.map((r) => ({
+        itemId: r.itemId,
+        name: ITEMS[r.itemId]?.name ?? r.itemId,
+        count: r.count,
+      })),
+      upgradeToId,
+      upgradeToName,
+      upgradeDiff,
+      canUpgrade,
+      upgradeReason,
+      moveFee: CONFIG.building.moveFee,
+    };
+  }
+
+  // --- Saving & Loading (localStorage) ---
+
+  public buildSaveData(): RanchSaveData {
+    return {
+      version: 6,
+      savedAt: Date.now(),
+      coins: this.coins,
+      level: this.progression.level,
+      xp: this.progression.xp,
+      totalMinutes: this.dayNight.totalMinutes,
+      playerX: this.player.x,
+      playerZ: this.player.z,
+      playerYaw: this.player.yaw,
+      waterLevel: this.waterLevel,
+      selectedSlot: this.inventory.selectedSlot,
+      selectedSeedId: this.inventory.selectedSeedId,
+      inventorySlots: this.inventory.cloneSlots(),
+      chestSlots: this.chest.cloneSlots(),
+      shippingSlots: this.shippingBox.cloneSlots(),
+      plots: this.fields.serializePlots(),
+      unlockedZones: this.landManager.getUnlockedZoneIds(),
+      unlockedCatalogIds: WORLD_CATALOG_IDS.filter((id) => WORLD_CATALOG[id].unlocked),
+      tutorialStep: this.tutorial.stepIndex,
+      tutorialDismissed: this.tutorial.dismissed,
+      masterVolume: this.audio.masterVolume,
+      vehicles: this.vehicleManager.serializeAll(),
+      allVehiclesUnlocked: this.allVehiclesUnlocked,
+      garageBuilt: this.world.isGarageBuilt(),
+      animals: this.animalManager.serializeAll(),
+      structures: this.structureManager.serializeAll(),
+      firstAnimalGiftGiven: this.firstAnimalGiftGiven,
+      allAnimalsUnlocked: this.allAnimalsUnlocked,
+      builtSites: this.construction.serialize(),
+      instantBuild: this.instantBuild,
+      allBuildUnlocked: this.allBuildUnlocked,
+    };
+  }
+
+  private applySaveData(data: RanchSaveData): void {
+    this.drivingVehicle = null;
+    this.boarding = null;
+    this.activeCargoVehicle = null;
+    this.structureManager.cancelPlacement();
+    this.construction.cancelPlacement();
+    this.buildMenuOpen = false;
+    this.buildToolMode = 'none';
+    this.selectedBuildingId = null;
+    this.audio.updateEngine(false, 0, 0, 0, false);
+
+    this.coins = data.coins;
+    this.progression.load(data.level, data.xp);
+    this.dayNight.setTotalMinutes(data.totalMinutes);
+    this.player.restoreStandingFromVehicle(data.playerX, data.playerZ, data.playerYaw);
+    this.waterLevel = Math.max(0, Math.min(CONFIG.farming.maxWaterCan, data.waterLevel));
+    this.inventory.loadSlots(data.inventorySlots);
+    this.inventory.selectSlot(data.selectedSlot);
+    this.inventory.selectedSeedId = data.selectedSeedId;
+    this.chest.loadSlots(data.chestSlots);
+    this.shippingBox.loadSlots(data.shippingSlots);
+    this.fields.loadPlots(data.plots);
+
+    this.landManager.loadUnlockedZones(data.unlockedZones);
+    const barrierActive = this.landManager.isStarterBarrierActive();
+    this.world.setStarterBarrierVisible(barrierActive);
+    this.interactables.setEnabled('locked-land-sign-south', barrierActive);
+    this.interactables.setEnabled('locked-land-sign-east', barrierActive);
+
+    this.allVehiclesUnlocked = Boolean(data.allVehiclesUnlocked);
+    this.world.setGarageBuilt(Boolean(data.garageBuilt));
+    this.vehicleManager.loadAll(data.vehicles ?? []);
+
+    this.firstAnimalGiftGiven = Boolean(data.firstAnimalGiftGiven);
+    this.allAnimalsUnlocked = Boolean(data.allAnimalsUnlocked);
+    this.structureManager.loadAll(data.structures ?? []);
+    this.animalManager.loadAll(data.animals ?? []);
+
+    this.instantBuild = Boolean(data.instantBuild);
+    this.allBuildUnlocked = Boolean(data.allBuildUnlocked);
+    this.construction.deserialize(data.builtSites ?? []);
+
+    for (const v of this.vehicleManager.vehicles) {
+      v.parkedInGarage =
+        this.world.isInsideGarage(v.x, v.z) || this.construction.isInsideBuiltGarage(v.x, v.z);
+    }
+    this.assignAnimalHomeAreas();
+
+    resetCatalogLocks();
+    for (const id of data.unlockedCatalogIds) {
+      if (WORLD_CATALOG[id]) WORLD_CATALOG[id].unlocked = true;
+    }
+    for (const id of this.progression.getUnlockedCatalogIds()) {
+      if (WORLD_CATALOG[id]) WORLD_CATALOG[id].unlocked = true;
+    }
+
+    this.tutorial.load(data.tutorialStep, data.tutorialDismissed);
+    this.audio.setMasterVolume(data.masterVolume);
+    this.syncHeldVisual();
+    this.snapCameraToPlayer();
+  }
+
+  public saveGame(silent = false): boolean {
+    const ok = writeSaveToStorage(this.buildSaveData());
+    if (!silent) {
+      this.audio.playUiClick();
+      this.showToast(ok ? 'Ranch progress saved!' : 'Could not save to browser storage.', 'action');
+      this.emitHud();
+    }
+    return ok;
+  }
+
+  public loadGame(): boolean {
+    const saved = readSaveFromStorage();
+    if (!saved) {
+      this.showToast('No saved ranch found yet.', 'info');
+      return false;
+    }
+    this.applySaveData(saved);
+    this.audio.playPickup();
+    this.activeModal = null;
+    this.mode = 'playing';
+    this.input.clearHeldState();
+    document.body.dataset.state = 'playing';
+    this.showToast('Saved ranch loaded!', 'action');
+    this.emitHud();
+    return true;
+  }
+
+  private onBeforeUnload = (): void => {
+    if (this.mode !== 'title') {
+      writeSaveToStorage(this.buildSaveData());
+    }
+  };
+
+  // --- Data-Driven World Spawner & Land Expansion API ---
+
+  public spawnFromCatalog(
+    catalogId: string,
+    position: { x: number; y?: number; z: number },
+    rotationY = 0
+  ): SpawnedWorldObject | null {
+    const obj = this.world.spawnFromCatalog(
+      catalogId,
+      position,
+      rotationY,
+      this.interactables,
+      (spawned, category) => {
+        if (category === 'vehicle') {
+          this.player.triggerHop();
+          this.particles.burst(this.player.x, 0.3, this.player.z, 10, 0xfff0a6, 2.6, 0.48);
+          this.audio.playHop();
+          this.showToast('Driving coming in the next stage', 'vehicle');
+        } else if (category === 'animal') {
+          this.particles.burst(spawned.x, 1.0, spawned.z, 7, 0xffb3c8, 2.0, 0.45);
+          this.audio.playTalk();
+          this.showToast(`${spawned.displayName} seems happy!`, 'action');
+        } else {
+          this.audio.playUiClick();
+          this.showToast(`${spawned.displayName} placed on your ranch`, 'info');
+        }
+      }
+    );
+
+    if (obj) {
+      this.particles.burst(position.x, 0.4, position.z, 12, 0xffe484, 3.0, 0.5);
+      this.audio.playPickup();
+      this.emitHud();
+    }
+    return obj;
+  }
+
+  public removeFromWorld(obj: SpawnedWorldObject): boolean {
+    const removed = this.world.removeFromWorld(obj, this.interactables);
+    if (removed) this.emitHud();
+    return removed;
+  }
+
+  public unlockZone(zoneId: LandZoneId): boolean {
+    const changed = this.landManager.unlockZone(zoneId);
+    const barrierActive = this.landManager.isStarterBarrierActive();
+    this.world.setStarterBarrierVisible(barrierActive);
+    this.interactables.setEnabled('locked-land-sign-south', barrierActive);
+    this.interactables.setEnabled('locked-land-sign-east', barrierActive);
+    if (changed) {
+      this.audio.playPickup();
+      this.emitHud();
+    }
+    return changed;
+  }
+
+  public unlockAllLandAndCatalog(): void {
+    this.landManager.unlockAll();
+    unlockAllCatalogEntries();
+    this.world.setStarterBarrierVisible(false);
+    this.interactables.setEnabled('locked-land-sign-south', false);
+    this.interactables.setEnabled('locked-land-sign-east', false);
+    this.audio.playPickup();
+    this.emitHud();
+  }
+
+  // --- Developer Console Command Runner (Backtick Key) ---
+
+  public executeDevCommand(rawInput: string): void {
+    const action = parseDevCommand(rawInput, WORLD_CATALOG_IDS);
+    const pushLog = (line: string) => {
+      this.consoleLog = [...this.consoleLog.slice(-6), line];
+    };
+
+    if (action.type === 'error') {
+      pushLog(`! ${action.message}`);
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'help') {
+      pushLog('Build: build <id> | materials | instantbuild | unlockbuild');
+      pushLog('Ranch: spawn cow|tractor | hungry | feedall | grow | unlockanimals | unlockvehicles | money <n> | xp <n> | give <item> [n] | rain | water | nextday | unlock | clear');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'materials') {
+      for (const matId of ALL_BUILDING_MATERIALS) {
+        const res = this.inventory.addItem(matId, 500);
+        if (res.remainder > 0) {
+          this.chest.addItem(matId, res.remainder);
+        }
+      }
+      this.syncHeldVisual();
+      this.audio.playLevelUpFanfare();
+      pushLog('> Added +500 of all 14 building materials (inventory + storage chest)!');
+      this.showToast('Added +500 of all building materials!', 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'instantbuild') {
+      this.instantBuild = !this.instantBuild;
+      this.audio.playUiClick();
+      pushLog(`> Instant Build mode ${this.instantBuild ? 'ENABLED' : 'DISABLED'}`);
+      this.showToast(`Instant Build ${this.instantBuild ? 'ON' : 'OFF'}`, 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'unlockbuild') {
+      this.allBuildUnlocked = true;
+      for (const b of BUILD_CATALOG_LIST) {
+        if (WORLD_CATALOG[b.id]) WORLD_CATALOG[b.id].unlocked = true;
+      }
+      this.audio.playLevelUpFanfare();
+      pushLog(`> Unlocked all ${BUILD_CATALOG_LIST.length} Build Menu blueprints!`);
+      this.showToast(`All ${BUILD_CATALOG_LIST.length} Build Menu blueprints unlocked!`, 'unlock');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'build') {
+      const def = BUILD_CATALOG[action.buildId];
+      if (!def) {
+        pushLog(`! Unknown build id "${action.buildId}". Try: build barn, build small_cabin, build paved_road, build windmill`);
+        this.emitHud();
+        return;
+      }
+      const facing = this.player.getFacingVector();
+      const dist = Math.max(4.5, Math.max(def.size.width, def.size.depth) * 0.65 + 2.2);
+      clampToIsland(
+        this.player.x + facing.x * dist,
+        this.player.z + facing.z * dist,
+        Math.max(def.size.width, def.size.depth) * 0.5,
+        this.landManager.getPlayableRadius(),
+        this._spawnPos,
+        0.5
+      );
+      const site = this.construction.spawnSite(def.id, this._spawnPos.x, this._spawnPos.z, this.player.yaw, {
+        workerCount: 1,
+        instant: true,
+      });
+      if (site) {
+        this.assignAnimalHomeAreas();
+        this.audio.playBuildCompleteBell();
+        this.particles.burst(site.x, 1.4, site.z, 18, 0xfde047, 3.0, 0.65);
+        pushLog(`> Built instant ${def.name} at (${site.x.toFixed(1)}, ${site.z.toFixed(1)})`);
+        this.showToast(`Built ${def.name}!`, 'action');
+        this.saveGame(true);
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'unlockvehicles') {
+      this.allVehiclesUnlocked = true;
+      for (const id of WORLD_CATALOG_IDS) {
+        if (WORLD_CATALOG[id].category === 'vehicle' || id === 'garage') {
+          WORLD_CATALOG[id].unlocked = true;
+        }
+      }
+      this.audio.playLevelUpFanfare();
+      pushLog('> All vehicles, attachments & garage unlocked at the Vehicle Dealer!');
+      this.showToast('All vehicles & attachments unlocked!', 'unlock');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'unlockanimals') {
+      this.allAnimalsUnlocked = true;
+      for (const id of WORLD_CATALOG_IDS) {
+        if (WORLD_CATALOG[id].category === 'animal' || id in ANIMAL_STRUCTURES) {
+          WORLD_CATALOG[id].unlocked = true;
+        }
+      }
+      this.audio.playLevelUpFanfare();
+      pushLog('> All livestock, barns, pens, troughs & fences unlocked at the Animal Market!');
+      this.showToast('All farm animals & buildings unlocked!', 'unlock');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'hungry') {
+      const count = this.animalManager.setAllHungry();
+      pushLog(`> Made ${count} animal${count === 1 ? '' : 's'} hungry & thirsty`);
+      this.showToast(count > 0 ? `Made ${count} animal${count === 1 ? '' : 's'} hungry!` : 'Spawn or buy an animal first!', 'info');
+      if (count > 0) {
+        const first = this.animalManager.animals[0];
+        this.pushNotification(`${first.name} the ${first.spec.name} is hungry!`, 'warn');
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'feedall') {
+      const count = this.animalManager.feedAndHydrateAll();
+      this.audio.playHeartChime();
+      pushLog(`> Fed, hydrated & healed ${count} animal${count === 1 ? '' : 's'} to 100%`);
+      this.showToast(count > 0 ? `Fed & hydrated all ${count} animals!` : 'No animals to feed yet!', 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'fuel_full') {
+      let count = 0;
+      for (const v of this.vehicleManager.vehicles) {
+        if (v.spec.fuelTankSize > 0) {
+          v.kinematics.fuel = v.spec.fuelTankSize;
+          count++;
+        }
+        if (v.attachmentId === 'sprayer') {
+          v.sprayerWater = ATTACHMENTS.sprayer.tankCapacity;
+        }
+      }
+      this.audio.playRefuelGlug();
+      pushLog(`> Refilled fuel tanks on ${count} vehicle${count === 1 ? '' : 's'} to 100%`);
+      this.showToast(
+        count > 0 ? `Refilled ${count} vehicle tank${count === 1 ? '' : 's'} to 100%!` : 'Spawn or buy a vehicle first!',
+        'action'
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'grow') {
+      const cropCount = this.fields.growAllPlantedCrops();
+      const animalCount = this.animalManager.growAllAnimals();
+      if (cropCount > 0) {
+        this.tutorial.recordAction('crop_ready');
+      }
+      if (cropCount > 0 || animalCount > 0) {
+        this.audio.playPickup();
+      }
+      pushLog(`> Grew ${cropCount} crop${cropCount === 1 ? '' : 's'} & matured/replenished ${animalCount} animal${animalCount === 1 ? '' : 's'}!`);
+      this.showToast(
+        cropCount + animalCount > 0
+          ? `Grew ${cropCount} crops & ${animalCount} animals!`
+          : 'Plant a crop or raise an animal to grow!',
+        'action'
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'water') {
+      this.waterLevel = CONFIG.farming.maxWaterCan;
+      const n = this.fields.waterAllPlots();
+      this.audio.playWaterSplash();
+      pushLog(`> Refilled watering can & watered ${n} plot${n === 1 ? '' : 's'}`);
+      this.showToast(`Watered ${n} plot${n === 1 ? '' : 's'} & refilled can!`, 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'rain') {
+      const nowRain = this.weather.toggleRain();
+      pushLog(`> Rain weather ${nowRain ? 'STARTED' : 'STOPPED'}`);
+      this.showToast(nowRain ? 'Rain shower started — plots auto-watering!' : 'Skies cleared up!', 'info');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'nextday') {
+      const elapsed = this.dayNight.advanceToNextMorning();
+      this.fields.stepAllPlots(0.016, elapsed, true, this.weather.isRaining);
+      this.applyDayNightLighting();
+      pushLog(`> Advanced to Day ${this.dayNight.getState().day}, 06:01 AM`);
+      this.consoleOpen = false;
+      this.processMorningRollover();
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'xp') {
+      const beforeLv = this.progression.level;
+      this.grantXp(action.amount);
+      pushLog(`> Added +${action.amount} XP (Level ${beforeLv} -> ${this.progression.level}, total ${this.progression.xp} XP)`);
+      this.showToast(`+${action.amount} XP (Level ${this.progression.level})`, 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'give') {
+      const res = this.inventory.addItem(action.itemId, action.count);
+      this.syncHeldVisual();
+      this.audio.playPickup();
+      pushLog(`> Gave ${ITEMS[action.itemId].name} x${res.addedCount}`);
+      this.showToast(`Added ${ITEMS[action.itemId].name} x${res.addedCount}`, 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'money') {
+      this.coins = action.amount;
+      pushLog(`> Coins set to ${this.coins}`);
+      this.showToast(`Coins set to ${this.coins}`, 'action');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'unlock') {
+      if (action.zoneId === 'meadow_ring' || action.zoneId === 'full_island') {
+        this.unlockZone(action.zoneId);
+        pushLog(`> Unlocked land zone "${action.zoneId}" (radius ${this.landManager.getPlayableRadius()}m)`);
+        this.showToast(`Land expanded (${this.landManager.getPlayableRadius()}m radius)!`, 'action');
+      } else {
+        this.unlockAllLandAndCatalog();
+        this.allVehiclesUnlocked = true;
+        this.allAnimalsUnlocked = true;
+        this.allBuildUnlocked = true;
+        pushLog(`> Unlocked all land (${this.landManager.getPlayableRadius()}m), catalog, blueprints, vehicles & animals`);
+        this.showToast('All land, blueprints, vehicles & animals unlocked!', 'action');
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'clear') {
+      if (this.drivingVehicle) {
+        this.forceExitDrivingVehicle();
+      }
+      const removedWorld = this.world.clearSpawnedObjects(this.interactables);
+      const removedVeh = this.vehicleManager.vehicles.length;
+      const removedAnimals = this.animalManager.animals.length;
+      const removedStructs = this.structureManager.structures.length;
+      const removedBuilt = this.construction.sites.length;
+      this.vehicleManager.clearAll();
+      this.animalManager.clearAll();
+      this.structureManager.clearAll();
+      this.construction.clearAll();
+      this.selectedBuildingId = null;
+      const total = removedWorld + removedVeh + removedAnimals + removedStructs + removedBuilt;
+      this.audio.playDrop();
+      pushLog(`> Cleared ${total} spawned objects, vehicles, animals & buildings`);
+      this.showToast(`Cleared ${total} ranch entities`, 'info');
+      this.emitHud();
+      return;
+    }
+
+    if (action.type === 'spawn') {
+      // Special case: garage builds the functional drive-in garage shed
+      if (action.catalogId === 'garage') {
+        this.world.setGarageBuilt(true);
+        this.audio.playLevelUpFanfare();
+        this.particles.burst(this.world.garagePos.x, 1.8, this.world.garagePos.z, 20, 0xffe478, 3.8, 0.65);
+        pushLog(`> Built drive-in Ranch Garage at (${this.world.garagePos.x.toFixed(1)}, ${this.world.garagePos.z.toFixed(1)})`);
+        this.showToast('Ranch Garage built west of the farmhouse!', 'action');
+        this.emitHud();
+        return;
+      }
+
+      // Stage 5: Spawn real living animated Animal instances!
+      if (action.catalogId in ANIMALS) {
+        const species = action.catalogId as AnimalId;
+        const spec = ANIMALS[species];
+        const facing = this.player.getFacingVector();
+        const spot = this.findClearAnimalSpawn(
+          this.player.x + facing.x * 2.8,
+          this.player.z + facing.z * 2.8,
+          spec.collisionRadius
+        );
+        const animal = this.animalManager.spawnAnimal(species, spot.x, spot.z);
+        this.assignAnimalHomeAreas();
+        this.particles.burst(animal.x, 0.85, animal.z, 14, 0xffe484, 2.8, 0.52);
+        this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z);
+        pushLog(`> Spawned ${animal.name} (${spec.name}) at (${animal.x.toFixed(1)}, ${animal.z.toFixed(1)})`);
+        this.showToast(`Spawned ${animal.name} the ${spec.name}!`, 'action');
+        this.emitHud();
+        return;
+      }
+
+      // Stage 5: Spawn real functional Structures (coop, barn, pig_pen, stable, troughs, fences, gates)!
+      if (action.catalogId in ANIMAL_STRUCTURES) {
+        const structType = action.catalogId as StructureTypeId;
+        const spec = ANIMAL_STRUCTURES[structType];
+        const facing = this.player.getFacingVector();
+        const spot = this.findClearAnimalSpawn(
+          this.player.x + facing.x * (spec.colliderRadius + 2.6),
+          this.player.z + facing.z * (spec.colliderRadius + 2.6),
+          spec.colliderRadius
+        );
+        const placed = this.structureManager.placeStructure(structType, spot.x, spot.z, this.player.yaw);
+        this.assignAnimalHomeAreas();
+        this.particles.burst(placed.x, 0.9, placed.z, 16, 0xffe484, 3.0, 0.55);
+        this.audio.playDrop();
+        pushLog(`> Placed functional ${spec.name} at (${placed.x.toFixed(1)}, ${placed.z.toFixed(1)})`);
+        this.showToast(`Placed ${spec.name}!`, 'action');
+        this.emitHud();
+        return;
+      }
+
+      const entry = WORLD_CATALOG[action.catalogId];
+      // Spawn real drivable Vehicle instances for all vehicle catalog entries!
+      if (entry.category === 'vehicle') {
+        const aliasMap: Record<string, VehicleId> = {
+          tractor: 'small_tractor',
+          harvester: 'combine_harvester',
+          truck: 'farm_truck',
+        };
+        const vehId = (aliasMap[action.catalogId] ?? action.catalogId) as VehicleId;
+        if (VEHICLES[vehId]) {
+          const spec = VEHICLES[vehId];
+          const spot = this.findClearVehicleSpawn(
+            this.player.x,
+            this.player.z,
+            spec.collisionRadius,
+            this.player.yaw,
+            true
+          );
+          const v = this.vehicleManager.spawnVehicle(vehId, spot.x, spot.z, spot.yaw);
+          v.parkedInGarage = this.world.isInsideGarage(v.x, v.z);
+          this.particles.burst(v.x, 0.8, v.z, 14, 0xffe484, 3.1, 0.55);
+          this.audio.playPickup();
+          pushLog(`> Spawned drivable ${spec.name} at (${v.x.toFixed(1)}, ${v.z.toFixed(1)}) — press F to drive!`);
+          this.showToast(`Spawned ${spec.name} — press F to drive!`, 'vehicle');
+          this.emitHud();
+          return;
+        }
+      }
+
+      const spawnFootprintRadius = Math.max(entry.size.width, entry.size.depth) * 0.52 + 0.7;
+      const baseDist = Math.max(3.8, spawnFootprintRadius + 1.8);
+      const maxR = Math.max(4, this.landManager.getPlayableRadius() - spawnFootprintRadius - 0.5);
+
+      const isClear = (cx: number, cz: number): boolean => {
+        if (Math.hypot(cx, cz) > maxR) return false;
+        if (Math.hypot(cx - this.player.x, cz - this.player.z) < spawnFootprintRadius + 0.9) return false;
+        for (const col of this.world.colliders) {
+          if (col.kind === 'circle') {
+            if (Math.hypot(cx - col.x, cz - col.z) < spawnFootprintRadius + col.radius) return false;
+          } else {
+            const boxApproxR = Math.hypot(col.halfW, col.halfD) * 0.85;
+            if (Math.hypot(cx - col.x, cz - col.z) < spawnFootprintRadius + boxApproxR) return false;
+          }
+        }
+        return true;
+      };
+
+      const angleOffsets = [0, 0.75, -0.75, 1.45, -1.45, 2.1, -2.1, 2.75, -2.75, Math.PI];
+      const distSteps = [baseDist, baseDist + 4.5, baseDist + 9.0, baseDist + 14.0];
+      let chosenX = this.player.x;
+      let chosenZ = this.player.z;
+      let foundClear = false;
+
+      for (const dist of distSteps) {
+        for (const offset of angleOffsets) {
+          const ang = this.player.yaw + offset;
+          const cx = this.player.x + Math.sin(ang) * dist;
+          const cz = this.player.z + Math.cos(ang) * dist;
+          if (isClear(cx, cz)) {
+            chosenX = cx;
+            chosenZ = cz;
+            foundClear = true;
+            break;
+          }
+        }
+        if (foundClear) break;
+      }
+
+      if (!foundClear) {
+        const facing = this.player.getFacingVector();
+        clampToIsland(
+          this.player.x + facing.x * baseDist,
+          this.player.z + facing.z * baseDist,
+          1.5,
+          this.landManager.getPlayableRadius(),
+          this._spawnPos,
+          0.2
+        );
+        chosenX = this._spawnPos.x;
+        chosenZ = this._spawnPos.z;
+      }
+
+      const spawned = this.spawnFromCatalog(
+        action.catalogId,
+        { x: chosenX, y: 0, z: chosenZ },
+        this.player.yaw
+      );
+      if (spawned) {
+        pushLog(`> Spawned ${entry.displayName} at (${spawned.x.toFixed(1)}, ${spawned.z.toFixed(1)})`);
+        this.showToast(`Spawned ${entry.displayName}`, 'action');
+      }
+      this.emitHud();
+    }
+  }
+
+  public toggleConsole(): void {
+    this.consoleOpen = !this.consoleOpen;
+    if (this.consoleOpen) {
+      this.activeModal = null;
+      this.input.clearHeldState();
+      this.input.exitPointerLock();
+    }
+    this.emitHud();
+  }
+
+  public closeConsole(): void {
+    if (!this.consoleOpen) return;
+    this.consoleOpen = false;
+    this.input.clearHeldState();
+    this.emitHud();
+  }
+
+  public toggleDebug(): void {
+    this.showDebug = !this.showDebug;
+    this.emitHud();
+  }
+
+  // --- World Item Pickup & Drop ---
+
+  private pickupGroundItem(ground: GroundItemEntity): void {
+    if (ground.pickedUp) return;
+    const res = this.inventory.addItem(ground.itemId, ground.count);
+    if (res.addedCount <= 0) {
+      this.showToast('Inventory is full! Open chest (E) or press I to organize.', 'info');
+      return;
+    }
+    const def = ITEMS[ground.itemId];
+    if (res.remainder > 0) {
+      ground.count = res.remainder;
+    } else {
+      this.world.markGroundItemPickedUp(ground, this.interactables);
+    }
+    this.syncHeldVisual();
+    this.particles.burst(ground.x, 0.45, ground.z, 8, 0xffe478, 2.4, 0.45);
+    this.audio.playPickup();
+    this.addFloatingText(`+${res.addedCount} ${def.name}`, '#ffe785', ground.x, 1.0, ground.z);
+    this.emitHud();
+  }
+
+  private dropHeldItem(): void {
+    const selected = this.inventory.getSelectedStack();
+    if (!selected) return;
+    if (ITEMS[selected.itemId].type === 'tool') {
+      this.showToast('Keep your farming tools safe — store extra items in the chest!', 'info');
+      return;
+    }
+    const dropped = this.inventory.dropSelectedOne();
+    if (!dropped) return;
+
+    const facing = this.player.getFacingVector();
+    moveWithSliding(
+      this.player.x,
+      this.player.z,
+      facing.x * CONFIG.player.dropDistance,
+      facing.z * CONFIG.player.dropDistance,
+      0.45,
+      this.world.colliders,
+      this.landManager.getPlayableRadius() - 0.5,
+      this._dropOut
+    );
+
+    this.world.spawnGroundItem(
+      dropped.itemId,
+      dropped.count,
+      this._dropOut.x,
+      this._dropOut.z,
+      this.interactables,
+      (g) => this.pickupGroundItem(g),
+      1.2 // 1.2s cooldown before walking-over auto-pickup grabs it back
+    );
+
+    this.syncHeldVisual();
+    this.particles.burst(this._dropOut.x, 0.25, this._dropOut.z, 7, 0xd8b88a, 2.0, 0.42);
+    this.audio.playDrop();
+    this.showToast(`Dropped ${ITEMS[dropped.itemId].name}`, 'info');
+    this.emitHud();
+  }
+
+  private syncHeldVisual(): void {
+    const held = this.inventory.getSelectedStack();
+    this.player.setHeldItem(held ? held.itemId : null);
+  }
+
+  private showToast(text: string, tone: ToastMessage['tone'] = 'info'): void {
+    this.toastSeq += 1;
+    this.activeToast = {
+      id: this.toastSeq,
+      text,
+      tone,
+      timer: 3.1,
+    };
+    this.emitHud();
+  }
+
+  // --- Public UI Controls ---
+
+  public startGame(): void {
+    this.audio.playUiClick();
+    this.mode = 'playing';
+    this.consoleOpen = false;
+    this.activeModal = null;
+    this.input.clearHeldState();
+    this.snapCameraToPlayer();
+    this.input.requestPointerLock();
+    document.body.dataset.state = 'playing';
+    this.emitHud();
+  }
+
+  public pauseGame(): void {
+    if (this.mode !== 'playing') return;
+    this.mode = 'paused';
+    this.consoleOpen = false;
+    this.activeModal = null;
+    this.input.clearHeldState();
+    this.input.exitPointerLock();
+    this.audio.updateAmbience(false, 0);
+    this.audio.updateEngine(false, 0, 0, 0, false);
+    document.body.dataset.state = 'paused';
+    this.emitHud();
+  }
+
+  public resumeGame(): void {
+    if (this.mode !== 'paused') return;
+    this.audio.playUiClick();
+    this.mode = 'playing';
+    this.input.clearHeldState();
+    this.input.requestPointerLock();
+    document.body.dataset.state = 'playing';
+    this.emitHud();
+  }
+
+  public returnToTitle(): void {
+    this.audio.playUiClick();
+    this.saveGame(true);
+    this.mode = 'title';
+    this.consoleOpen = false;
+    this.activeModal = null;
+    this.input.clearHeldState();
+    this.input.exitPointerLock();
+    this.audio.updateAmbience(false, 0);
+    this.audio.updateEngine(false, 0, 0, 0, false);
+    this.activeToast = null;
+    document.body.dataset.state = 'title';
+    this.emitHud();
+  }
+
+  public restartRanch(): void {
+    this.audio.playUiClick();
+    clearSaveInStorage();
+    this.drivingVehicle = null;
+    this.boarding = null;
+    this.activeCargoVehicle = null;
+    this.allVehiclesUnlocked = false;
+    this.allAnimalsUnlocked = false;
+    this.allBuildUnlocked = false;
+    this.instantBuild = false;
+    this.buildMenuOpen = false;
+    this.buildToolMode = 'none';
+    this.selectedBuildingId = null;
+    this.lastBuildPlacementHud = null;
+    this.firstAnimalGiftGiven = false;
+    this.activeRenameAnimalId = null;
+    this.trackedAnimalId = null;
+    this.trackedAnimalTimer = 0;
+    this.notifications = [];
+    this.audio.updateEngine(false, 0, 0, 0, false);
+    this.vehicleManager.clearAll();
+    this.animalManager.clearAll();
+    this.structureManager.clearAll();
+    this.construction.clearAll();
+    this.world.regrowDailyResources();
+    this.world.setGarageBuilt(false);
+    this.inventory.initStarterLoadout();
+    this.chest.clear();
+    this.shippingBox.clear();
+    this.fields.resetAllPlots();
+    this.weather.reset();
+    this.progression.reset();
+    this.tutorial.reset();
+    this.syncHeldVisual();
+    this.player.restoreStandingFromVehicle(CONFIG.player.spawnX, CONFIG.player.spawnZ, 0);
+    this.dayNight.reset();
+    this.landManager.reset();
+    resetCatalogLocks();
+    this.world.clearSpawnedObjects(this.interactables);
+    this.world.clearGroundItems(this.interactables);
+    this.spawnStarterGroundProps();
+    this.world.setStarterBarrierVisible(true);
+    this.interactables.setEnabled('locked-land-sign-south', true);
+    this.interactables.setEnabled('locked-land-sign-east', true);
+    this.coins = CONFIG.economy.startingCoins;
+    this.waterLevel = CONFIG.farming.maxWaterCan;
+    this.activeToast = null;
+    this.activeUnlockBanner = null;
+    this.dailySummary = null;
+    this.activeModal = null;
+    this.consoleOpen = false;
+
+    this.targetZoom = CONFIG.camera.defaultDistance;
+    this.currentZoom = CONFIG.camera.defaultDistance;
+    this.snapCameraToPlayer();
+    this.mode = 'playing';
+    this.input.clearHeldState();
+    this.input.requestPointerLock();
+    document.body.dataset.state = 'playing';
+    this.emitHud();
+  }
+
+  public selectHotbarSlot(index: number): void {
+    if (this.inventory.selectSlot(index)) {
+      this.syncHeldVisual();
+      this.audio.playUiClick();
+      const stack = this.inventory.getSelectedStack();
+      if (stack?.itemId === 'hoe') this.tutorial.recordAction('select_hoe');
+      if (stack && isSeedItem(stack.itemId)) this.tutorial.recordAction('select_seed');
+      this.emitHud();
+    }
+  }
+
+  public toggleHelp(): void {
+    this.showHelp = !this.showHelp;
+    this.audio.playUiClick();
+    this.emitHud();
+  }
+
+  public toggleMute(): void {
+    this.audio.toggleMute();
+    this.emitHud();
+  }
+
+  // --- Camera Rig (Strict Single-Pass Update After Player) ---
+
+  private snapCameraToPlayer(): void {
+    this.camFollowX = this.player.x;
+    this.camFollowZ = this.player.z;
+    this.camLookAheadX = 0;
+    this.camLookAheadZ = 0;
+    this.applyGameplayCamera();
+  }
+
+  private applyGameplayCamera(): void {
+    const tiltRad = THREE.MathUtils.degToRad(CONFIG.camera.tiltDeg);
+    const camY = Math.sin(tiltRad) * this.currentZoom;
+    const camZOffset = Math.cos(tiltRad) * this.currentZoom;
+
+    const focusX = this.camFollowX + this.camLookAheadX;
+    const focusZ = this.camFollowZ + this.camLookAheadZ;
+
+    this.camera.position.set(focusX, camY, focusZ + camZOffset);
+    this.camera.lookAt(focusX, 0.9, focusZ - 1.2);
+  }
+
+  private updateTitleCamera(dt: number): void {
+    this.titleOrbitAngle += dt * CONFIG.camera.titleOrbitSpeed;
+    const r = CONFIG.camera.titleOrbitRadius;
+    const cx = Math.cos(this.titleOrbitAngle) * r;
+    const cz = Math.sin(this.titleOrbitAngle) * r + 1.5;
+    this.camera.position.set(cx, CONFIG.camera.titleOrbitHeight, cz);
+    this.camera.lookAt(0, 1.8, -4.5);
+  }
+
+  private applyDayNightLighting(): void {
+    const light = this.dayNight.getState();
+    const rain = this.weather.rainBlend;
+
+    // Darken and cool sky/sun slightly during rain showers
+    const skyR = light.skyColor.r * (1 - rain * 0.34) + 0.32 * rain * 0.34;
+    const skyG = light.skyColor.g * (1 - rain * 0.28) + 0.38 * rain * 0.28;
+    const skyB = light.skyColor.b * (1 - rain * 0.2) + 0.48 * rain * 0.2;
+
+    (this.scene.background as THREE.Color).setRGB(skyR, skyG, skyB);
+    this.fog.color.setRGB(skyR, skyG, skyB);
+
+    const desiredBounds = computeShadowFrustumHalfExtent(this.currentZoom, 22, 34);
+    if (Math.abs(desiredBounds - this.activeShadowBounds) > 0.75) {
+      this.activeShadowBounds = desiredBounds;
+      const sc = this.sunLight.shadow.camera;
+      sc.left = -desiredBounds;
+      sc.right = desiredBounds;
+      sc.top = desiredBounds;
+      sc.bottom = -desiredBounds;
+      sc.updateProjectionMatrix();
+    }
+
+    const anchorX = this.mode === 'title' ? 0 : this.player.x;
+    const anchorZ = this.mode === 'title' ? -4 : this.player.z;
+    snapShadowTargetToTexel(
+      anchorX,
+      anchorZ,
+      this.activeShadowBounds,
+      CONFIG.rendering.shadowMapSize,
+      this._snappedShadow
+    );
+
+    const sunRadius = 46;
+    const sunX = Math.cos(light.sunAngle) * sunRadius;
+    const sunY = Math.max(14, Math.abs(Math.sin(light.sunAngle)) * 38 + 14);
+    const sunZ = 20;
+    this.sunLight.position.set(
+      this._snappedShadow.x + sunX * 0.65,
+      sunY,
+      this._snappedShadow.z + sunZ
+    );
+    this.sunLight.target.position.set(this._snappedShadow.x, 0, this._snappedShadow.z);
+    this.sunLight.target.updateMatrixWorld();
+    this.sunLight.color.setRGB(light.sunColor.r, light.sunColor.g, light.sunColor.b);
+    this.sunLight.intensity = light.sunIntensity * (1 - rain * 0.38);
+
+    this.hemiLight.color.setRGB(light.hemiSkyColor.r, light.hemiSkyColor.g, light.hemiSkyColor.b);
+    this.hemiLight.groundColor.setRGB(
+      light.hemiGroundColor.r,
+      light.hemiGroundColor.g,
+      light.hemiGroundColor.b
+    );
+    this.hemiLight.intensity =
+      light.hemiIntensity * (1 - rain * 0.12) * (this.isSoftwareGl ? 1.28 : 1.0);
+  }
+
+  private projectToScreen(wx: number, wy: number, wz: number): ScreenAnchor {
+    this._projVec.set(wx, wy, wz);
+    this._projVec.project(this.camera);
+
+    const visible = this._projVec.z >= -1 && this._projVec.z <= 1;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const sx = (this._projVec.x * 0.5 + 0.5) * w;
+    const sy = (-this._projVec.y * 0.5 + 0.5) * h;
+
+    return {
+      x: Math.max(48, Math.min(w - 48, sx)),
+      y: Math.max(48, Math.min(h - 48, sy)),
+      visible: visible && sx >= -40 && sx <= w + 40 && sy >= -40 && sy <= h + 40,
+    };
+  }
+
+  // --- Stage 4: Vehicle Helpers (Colliders, Boarding, Exiting, Attachments, Combine) ---
+
+  private buildAllColliders(excludeVehicle: Vehicle | null): Collider[] {
+    this._colliderScratch.length = 0;
+    for (let i = 0; i < this.world.colliders.length; i++) {
+      this._colliderScratch.push(this.world.colliders[i]);
+    }
+    const resCols = this.world.getActiveResourceColliders();
+    for (let i = 0; i < resCols.length; i++) {
+      this._colliderScratch.push(resCols[i]);
+    }
+    for (let i = 0; i < this.structureManager.structures.length; i++) {
+      const sCols = this.structureManager.structures[i].colliders;
+      for (let j = 0; j < sCols.length; j++) {
+        this._colliderScratch.push(sCols[j]);
+      }
+    }
+    const builtCols = this.construction.getColliders();
+    for (let i = 0; i < builtCols.length; i++) {
+      this._colliderScratch.push(builtCols[i]);
+    }
+    for (let i = 0; i < this.vehicleManager.vehicles.length; i++) {
+      const v = this.vehicleManager.vehicles[i];
+      if (v === excludeVehicle) continue;
+      this._colliderScratch.push(v.getCollider());
+    }
+    return this._colliderScratch;
+  }
+
+  private startBoardingVehicle(vehicle: Vehicle): void {
+    this.boarding = {
+      vehicle,
+      startX: this.player.x,
+      startY: this.player.y,
+      startZ: this.player.z,
+      elapsed: 0,
+      duration: CONFIG.vehicles.boardDuration,
+    };
+    this.input.clearHeldState();
+    if (vehicle.spec.isHorseDrawn) {
+      this.audio.playHorseHoof();
+    } else if (vehicle.kinematics.fuel > 0.01) {
+      this.audio.playEngineStart(vehicle.spec.engineBasePitch);
+    } else {
+      this.audio.playEngineSputter();
+    }
+    this.showToast(`Boarding ${vehicle.spec.name}…`, 'vehicle');
+    this.emitHud();
+  }
+
+  private forceExitDrivingVehicle(): void {
+    const v = this.drivingVehicle;
+    if (!v) return;
+    const colliders = this.buildAllColliders(null);
+    const exitPos = findSafeVehicleExit(
+      v.x,
+      v.z,
+      v.yaw,
+      v.spec.exitOffset,
+      CONFIG.player.radius,
+      colliders,
+      this.landManager.getPlayableRadius()
+    );
+    v.kinematics.speed = 0;
+    v.kinematics.boosting = false;
+    v.parkedInGarage =
+      this.world.isInsideGarage(v.x, v.z) || this.construction.isInsideBuiltGarage(v.x, v.z);
+    this.drivingVehicle = null;
+    this.vehicleManager.disableHeadlights();
+    this.audio.updateEngine(false, 0, 0, 0, false);
+    if (!v.spec.isHorseDrawn) {
+      this.audio.playEngineStop(v.spec.engineBasePitch);
+    }
+    this.player.restoreStandingFromVehicle(exitPos.x, exitPos.z, v.yaw + Math.PI * 0.5);
+    this.syncHeldVisual();
+    this.showToast(
+      v.parkedInGarage ? `Parked ${v.spec.name} safely in your Garage!` : `Stepped out of ${v.spec.name}`,
+      'vehicle'
+    );
+    this.emitHud();
+  }
+
+  private handleToggleAttachment(v: Vehicle): void {
+    if (v.spec.attachmentSlot === 'none') {
+      this.audio.playUiClick();
+      this.showToast(`${v.spec.name} does not have a rear hitch for attachments.`, 'info');
+      return;
+    }
+
+    // If already attached -> detach and return to inventory (warn if trailer has cargo)
+    if (v.attachmentId) {
+      if (v.attachmentId === 'trailer') {
+        const hasCargo = v.trailerCargo.slots.some((s) => s !== null && s.count > 0);
+        if (hasCargo) {
+          this.audio.playUiClick();
+          this.showToast('Unload the Farm Trailer before detaching it!', 'info');
+          return;
+        }
+      }
+      const prev = v.detachImplement();
+      if (prev) {
+        const item = ATTACHMENTS[prev].itemId;
+        this.giveOrDropItem(item, 1, v.x, v.z);
+        this.audio.playAttachClank();
+        this.showToast(`Detached ${ATTACHMENTS[prev].name}`, 'action');
+        this.emitHud();
+      }
+      return;
+    }
+
+    // Check currently selected hotbar slot first, otherwise scan inventory for an attachment item
+    let foundSlot = -1;
+    let foundAtt: AttachmentId | null = null;
+    const held = this.inventory.getSelectedStack();
+    if (held) {
+      const maybe = getAttachmentIdFromItem(held.itemId);
+      if (maybe) {
+        foundSlot = this.inventory.selectedSlot;
+        foundAtt = maybe;
+      }
+    }
+    if (!foundAtt) {
+      for (let i = 0; i < this.inventory.length; i++) {
+        const s = this.inventory.getSlot(i);
+        if (!s) continue;
+        const maybe = getAttachmentIdFromItem(s.itemId);
+        if (maybe) {
+          foundSlot = i;
+          foundAtt = maybe;
+          break;
+        }
+      }
+    }
+
+    if (!foundAtt || foundSlot < 0) {
+      this.audio.playUiClick();
+      this.showToast('Buy a Plow, Seeder, Sprayer, or Trailer at the Vehicle Dealer first!', 'info');
+      return;
+    }
+
+    this.inventory.removeAt(foundSlot, 1);
+    v.attachImplement(foundAtt);
+    this.audio.playAttachClank();
+    this.particles.burst(v.x, 0.7, v.z, 10, 0xffe07a, 2.3, 0.45);
+    this.showToast(
+      foundAtt === 'trailer'
+        ? `Hitched ${ATTACHMENTS[foundAtt].name}! Step out & left-click it to load cargo.`
+        : `Attached ${ATTACHMENTS[foundAtt].name}! Press R to lower and work.`,
+      'action'
+    );
+    this.syncHeldVisual();
+    this.emitHud();
+  }
+
+  private getCombineUnloadTarget(v: Vehicle): { kind: 'shipping' | 'trailer' | 'bed' | 'inventory'; targetVehicle?: Vehicle } | null {
+    if (v.getCombineTankCount() <= 0) return null;
+    // 1. Shipping Box within 6.2m
+    if (Math.hypot(v.x - this.world.shippingBoxPos.x, v.z - this.world.shippingBoxPos.z) < 6.4) {
+      return { kind: 'shipping' };
+    }
+    // 2. Nearby Trailer within 6.0m
+    const trailerOwner = this.vehicleManager.findNearestTrailer(v.x, v.z, 6.2);
+    if (trailerOwner && trailerOwner !== v) {
+      return { kind: 'trailer', targetVehicle: trailerOwner };
+    }
+    // 3. Nearby Pickup, Farm Truck, or Horse Cart within 6.2m
+    for (const other of this.vehicleManager.vehicles) {
+      if (other === v || other.spec.cargoSlots <= 0) continue;
+      if (Math.hypot(other.x - v.x, other.z - v.z) < 6.4) {
+        return { kind: 'bed', targetVehicle: other };
+      }
+    }
+    return null;
+  }
+
+  private unloadCombineTank(v: Vehicle): boolean {
+    const count = v.getCombineTankCount();
+    if (count <= 0) {
+      this.showToast('Combine grain tank is empty.', 'info');
+      return false;
+    }
+    const target = this.getCombineUnloadTarget(v);
+    if (!target) {
+      this.audio.playUiClick();
+      this.showToast('Drive next to the Shipping Box, a Farm Trailer, or a Truck to unload!', 'info');
+      return false;
+    }
+
+    const dstContainer =
+      target.kind === 'shipping'
+        ? this.shippingBox
+        : target.kind === 'trailer' && target.targetVehicle
+        ? target.targetVehicle.trailerCargo
+        : target.targetVehicle
+        ? target.targetVehicle.cargo
+        : this.inventory;
+
+    let movedTotal = 0;
+    for (const key of Object.keys(v.combineTank) as CropId[]) {
+      const qty = v.combineTank[key] ?? 0;
+      if (qty <= 0) continue;
+      const cropItem = CROPS[key].cropItemId;
+      const res = dstContainer.addItem(cropItem, qty);
+      if (res.addedCount > 0) {
+        movedTotal += res.addedCount;
+        const left = qty - res.addedCount;
+        if (left <= 0) delete v.combineTank[key];
+        else v.combineTank[key] = left;
+      }
+    }
+
+    if (movedTotal <= 0) {
+      this.showToast('Target container is full!', 'info');
+      return false;
+    }
+
+    if (target.targetVehicle) target.targetVehicle.syncCargoVisuals();
+    if (target.kind === 'shipping') this.tutorial.recordAction('ship');
+
+    const destLabel =
+      target.kind === 'shipping'
+        ? 'Shipping Box'
+        : target.kind === 'trailer'
+        ? 'Farm Trailer'
+        : target.targetVehicle?.spec.name ?? 'Cargo Bed';
+
+    this.audio.playPickup();
+    this.particles.burst(v.x, 2.2, v.z, 16, 0xffdc66, 3.2, 0.58);
+    this.addFloatingText(`Unloaded ${movedTotal} crops`, '#ffe478', v.x, 3.1, v.z);
+    this.showToast(`Unloaded ${movedTotal} crops into ${destLabel}!`, 'action');
+    this.emitHud();
+    return true;
+  }
+
+  private getSeedCountForSelected(): number {
+    const seedId = CROPS[this.inventory.selectedSeedId].seedItemId;
+    let total = 0;
+    for (let i = 0; i < this.inventory.length; i++) {
+      const s = this.inventory.getSlot(i);
+      if (s && s.itemId === seedId) total += s.count;
+    }
+    return total;
+  }
+
+  private consumeSeedForSeeder(): CropId | null {
+    const preferredCrop = this.inventory.selectedSeedId;
+    const preferredItem = CROPS[preferredCrop].seedItemId;
+    for (let i = 0; i < this.inventory.length; i++) {
+      const s = this.inventory.getSlot(i);
+      if (s && s.itemId === preferredItem && s.count > 0) {
+        this.inventory.removeAt(i, 1);
+        return preferredCrop;
+      }
+    }
+    return null;
+  }
+
+  private stepVehicleWorkModes(v: Vehicle, dt: number): void {
+    this.workSoundCooldown = Math.max(0, this.workSoundCooldown - dt);
+
+    // 1. Auto-refill Sprayer Tank when driving next to Stone Well or Pond
+    if (v.attachmentId === 'sprayer' && v.sprayerWater < ATTACHMENTS.sprayer.tankCapacity) {
+      const nearWell = Math.hypot(v.x - this.world.wellPos.x, v.z - this.world.wellPos.z) < 5.6;
+      const nearPond = Math.hypot(v.x - this.world.pondPos.x, v.z - this.world.pondPos.z) < 6.4;
+      if (nearWell || nearPond) {
+        const before = v.sprayerWater;
+        v.sprayerWater = Math.min(ATTACHMENTS.sprayer.tankCapacity, v.sprayerWater + 70 * dt);
+        if (Math.floor(before / 25) !== Math.floor(v.sprayerWater / 25)) {
+          this.particles.burst(v.x, 1.2, v.z, 6, 0x5ccdff, 2.0, 0.42);
+        }
+        if (v.sprayerWater >= ATTACHMENTS.sprayer.tankCapacity && before < ATTACHMENTS.sprayer.tankCapacity) {
+          this.audio.playWaterSplash();
+          this.showToast('Sprayer Water Tank refilled to 100%!', 'action');
+        }
+      }
+    }
+
+    // 2. Tractor rear implement work mode (Plow, Seeder, Sprayer) while lowered & moving
+    if (
+      v.attachmentId &&
+      v.attachmentId !== 'trailer' &&
+      v.attachmentLowered &&
+      v.attachmentLift < 0.35 &&
+      Math.abs(v.speed) > 0.25
+    ) {
+      const att = ATTACHMENTS[v.attachmentId];
+      v.localToWorld(0, 0.2, att.workOffsetZ, this._vehVecA);
+      const reach = att.workWidth * 0.52 + 0.52;
+
+      if (v.attachmentId === 'sprayer' && v.sprayerWater > 0.2) {
+        v.mistAccum += dt * 14;
+        if (v.mistAccum >= 1) {
+          v.mistAccum -= 1;
+          for (const bx of [-1.2, 0, 1.2]) {
+            v.localToWorld(bx, 0.65, att.workOffsetZ, this._vehVecB);
+            this.particles.burst(this._vehVecB.x, this._vehVecB.y, this._vehVecB.z, 2, 0x7ad8ff, 1.4, 0.35);
+          }
+        }
+      }
+
+      for (const pv of this.fields.plots) {
+        const p = pv.data;
+        if (Math.hypot(p.x - this._vehVecA.x, p.z - this._vehVecA.z) > reach) continue;
+
+        if (v.attachmentId === 'plow' && (p.state === 'grass' || p.state === 'withered')) {
+          p.state = 'plowed';
+          p.cropId = null;
+          p.stage = 0;
+          p.stageProgressMinutes = 0;
+          p.dryMinutes = 0;
+          this.fields.syncPlotVisual(p.id);
+          this.fields.triggerPlotBounce(p.id);
+          this.particles.burst(p.x, 0.28, p.z, 8, 0x6b4326, 2.2, 0.42);
+          if (this.workSoundCooldown <= 0) {
+            this.audio.playHoeThud();
+            this.workSoundCooldown = 0.22;
+          }
+          this.grantXp(XP_REWARDS.plow);
+          this.tutorial.recordAction('plow');
+        } else if (v.attachmentId === 'seeder' && p.state === 'plowed') {
+          const plantedCrop = this.consumeSeedForSeeder();
+          if (plantedCrop) {
+            p.state = 'seeded';
+            p.cropId = plantedCrop;
+            p.stage = 0;
+            p.stageProgressMinutes = 0;
+            p.dryMinutes = 0;
+            this.fields.syncPlotVisual(p.id);
+            this.fields.triggerPlotBounce(p.id);
+            this.particles.burst(p.x, 0.35, p.z, 7, CROPS[plantedCrop].colors.seedTint, 1.9, 0.4);
+            if (this.workSoundCooldown <= 0) {
+              this.audio.playSeedScatter();
+              this.workSoundCooldown = 0.2;
+            }
+            this.grantXp(XP_REWARDS.plant);
+            this.tutorial.recordAction('plant');
+          }
+        } else if (
+          v.attachmentId === 'sprayer' &&
+          p.state !== 'grass' &&
+          p.water < 86 &&
+          v.sprayerWater > 0.2
+        ) {
+          p.water = Math.min(100, p.water + 75);
+          p.dryMinutes = 0;
+          v.sprayerWater = Math.max(0, v.sprayerWater - 6);
+          this.fields.syncPlotVisual(p.id);
+          this.fields.triggerPlotBounce(p.id);
+          if (this.workSoundCooldown <= 0) {
+            this.audio.playWaterSplash();
+            this.workSoundCooldown = 0.28;
+          }
+          this.grantXp(XP_REWARDS.water);
+          this.tutorial.recordAction('water');
+        }
+      }
+    }
+
+    // 3. Combine Harvester automatic front-header harvesting into built-in grain tank
+    if (v.spec.id === 'combine_harvester' && Math.abs(v.speed) > 0.2) {
+      const currentTank = v.getCombineTankCount();
+      if (currentTank < v.spec.combineTankCapacity) {
+        v.localToWorld(0, 0.4, 2.55, this._vehVecA);
+        for (const pv of this.fields.plots) {
+          const p = pv.data;
+          if (p.state !== 'ready' || !p.cropId) continue;
+          if (Math.hypot(p.x - this._vehVecA.x, p.z - this._vehVecA.z) > 2.45) continue;
+          const crop = CROPS[p.cropId];
+          const space = v.spec.combineTankCapacity - v.getCombineTankCount();
+          if (space <= 0) break;
+          const qty = Math.min(space, crop.harvestYield);
+          v.combineTank[p.cropId] = (v.combineTank[p.cropId] ?? 0) + qty;
+
+          if (crop.regrowStage !== null) {
+            p.state = 'growing';
+            p.stage = crop.regrowStage;
+            p.stageProgressMinutes = 0;
+          } else {
+            p.state = 'plowed';
+            p.cropId = null;
+            p.stage = 0;
+            p.stageProgressMinutes = 0;
+          }
+          p.dryMinutes = 0;
+          this.fields.syncPlotVisual(p.id);
+          this.fields.triggerPlotBounce(p.id);
+          this.particles.burst(p.x, 0.65, p.z, 12, crop.colors.primary, 2.8, 0.52);
+          if (this.workSoundCooldown <= 0) {
+            this.audio.playSickleHarvest();
+            this.workSoundCooldown = 0.2;
+          }
+          this.addFloatingText(`+${qty} ${crop.name} (Tank)`, crop.colors.uiHex, p.x, 1.6, p.z);
+          this.grantXp(crop.xpOnHarvest);
+          this.tutorial.recordAction('harvest');
+        }
+      }
+    }
+  }
+
+  private isOverSoftSoil(x: number, z: number): boolean {
+    if (this.weather.isRaining) return true;
+    // Over starter dirt path or farm plots
+    if (Math.abs(x) < 2.2 && z > -6 && z < 13) return true;
+    for (const pv of this.fields.plots) {
+      if (pv.data.state !== 'grass' && Math.hypot(pv.data.x - x, pv.data.z - z) < 1.45) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private getNearestInteractable(): InteractableEntry | null {
+    if (this.mode !== 'playing' || this.activeModal !== null || this.drivingVehicle || this.boarding) {
+      return null;
+    }
+    const facing = this.player.getFacingVector();
+    return this.interactables.findNearest(this.player.x, this.player.z, facing.x, facing.z);
+  }
+
+  private emitHud(): void {
+    const cycle = this.dayNight.getState();
+    const stick = this.input.getNormalizedStick();
+
+    let activePrompt: WorldPromptState | null = null;
+    const nearest = this.getNearestInteractable();
+    if (nearest) {
+      activePrompt = {
+        id: nearest.id,
+        label: nearest.label,
+        actionHint: nearest.actionHint,
+        type: nearest.type,
+        screen: this.projectToScreen(nearest.x, nearest.y, nearest.z),
+      };
+    }
+
+    // Floating "Press F to drive" prompt above the nearest vehicle's door side when on foot
+    let nearbyVehiclePrompt: WorldPromptState | null = null;
+    if (this.mode === 'playing' && this.activeModal === null && !this.drivingVehicle && !this.boarding) {
+      const nearVeh = this.vehicleManager.findNearestVehicle(
+        this.player.x,
+        this.player.z,
+        CONFIG.vehicles.enterRadius
+      );
+      if (nearVeh) {
+        nearVeh.localToWorld(
+          nearVeh.spec.exitOffset.x * 0.6,
+          2.25,
+          nearVeh.spec.exitOffset.z,
+          this._vehVecA
+        );
+        nearbyVehiclePrompt = {
+          id: nearVeh.instanceId,
+          label: nearVeh.spec.name,
+          actionHint:
+            nearVeh.spec.cargoSlots > 0
+              ? 'Press F to drive · Click bed for cargo'
+              : 'Press F to drive',
+          type: 'vehicle',
+          screen: this.projectToScreen(this._vehVecA.x, this._vehVecA.y, this._vehVecA.z),
+        };
+      }
+    }
+
+    // Driving HUD state (ONLY populated while seated & driving)
+    let driving: DrivingHudState | null = null;
+    if (this.drivingVehicle) {
+      const v = this.drivingVehicle;
+      const absSpeed = Math.abs(v.speed);
+      const maxKmh = Math.round(v.spec.maxSpeed * (v.spec.allowsBoost ? v.spec.boostMultiplier : 1) * 3.6);
+      const gear: DrivingHudState['gear'] =
+        absSpeed < 0.15 ? 'P' : v.speed < -0.15 ? 'R' : 'D';
+      const fuelPct =
+        v.spec.isHorseDrawn || v.spec.fuelTankSize <= 0
+          ? 100
+          : Math.round((v.kinematics.fuel / v.spec.fuelTankSize) * 100);
+      const attSpec = v.attachmentId ? ATTACHMENTS[v.attachmentId] : null;
+      let cargoCount = 0;
+      const cargoContainer = v.attachmentId === 'trailer' ? v.trailerCargo : v.cargo;
+      for (const s of cargoContainer.slots) {
+        if (s && s.count > 0) cargoCount += s.count;
+      }
+
+      driving = {
+        instanceId: v.instanceId,
+        vehicleId: v.spec.id,
+        name: v.spec.name,
+        speedKmh: Math.round(absSpeed * 3.6),
+        maxSpeedKmh: Math.max(20, maxKmh),
+        speedSigned: v.speed,
+        gear,
+        boosting: v.kinematics.boosting,
+        allowsBoost: v.spec.allowsBoost,
+        isHorseDrawn: v.spec.isHorseDrawn,
+        fuel: Math.round(v.kinematics.fuel),
+        maxFuel: v.spec.fuelTankSize,
+        fuelPct,
+        headlightsOn: v.headlightsOn || cycle.isNight,
+        attachmentId: v.attachmentId,
+        attachmentName: attSpec ? attSpec.name : null,
+        attachmentLowered: v.attachmentLowered,
+        canAttach: v.spec.attachmentSlot !== 'none',
+        sprayerWaterPct:
+          v.attachmentId === 'sprayer'
+            ? Math.round((v.sprayerWater / ATTACHMENTS.sprayer.tankCapacity) * 100)
+            : null,
+        seederSeedCount: v.attachmentId === 'seeder' ? this.getSeedCountForSelected() : null,
+        seederCropName: v.attachmentId === 'seeder' ? CROPS[this.inventory.selectedSeedId].name : null,
+        combineTankCount: v.getCombineTankCount(),
+        combineTankCapacity: v.spec.combineTankCapacity,
+        canUnloadCombine: v.spec.id === 'combine_harvester' && this.getCombineUnloadTarget(v) !== null,
+        parkedInGarage: v.parkedInGarage,
+        cargoCount,
+        cargoCapacity: cargoContainer.length,
+        screen: this.projectToScreen(v.x, 2.55, v.z),
+      };
+    }
+
+    const ownedVehicles: OwnedVehicleHudSummary[] = this.vehicleManager.vehicles.map((v) => ({
+      instanceId: v.instanceId,
+      vehicleId: v.spec.id,
+      name: v.spec.name,
+      fuelPct:
+        v.spec.isHorseDrawn || v.spec.fuelTankSize <= 0
+          ? 100
+          : Math.round((v.kinematics.fuel / v.spec.fuelTankSize) * 100),
+      isHorseDrawn: v.spec.isHorseDrawn,
+      parkedInGarage: v.parkedInGarage,
+      sellPrice: Math.round(v.spec.price * v.spec.sellRefundRatio),
+      attachmentName: v.attachmentId ? ATTACHMENTS[v.attachmentId].name : null,
+    }));
+
+    const trailerModalTitle = this.activeCargoVehicle
+      ? this.activeCargoKind === 'trailer'
+        ? `${this.activeCargoVehicle.spec.name} · Farm Trailer`
+        : `${this.activeCargoVehicle.spec.name} · Cargo Bed`
+      : 'Vehicle Cargo';
+    const trailerSlots = this.activeCargoVehicle
+      ? this.activeCargoKind === 'trailer'
+        ? this.activeCargoVehicle.trailerCargo.cloneSlots()
+        : this.activeCargoVehicle.cargo.cloneSlots()
+      : [];
+
+    // Floating growth & water indicator above the highlighted plot when close (on foot)
+    let plotHover: PlotHoverHud | null = null;
+    if (this.mode === 'playing' && this.activeModal === null && !this.drivingVehicle) {
+      const plot = this.fields.getHighlightedPlot();
+      if (plot && plot.state !== 'grass') {
+        plotHover = {
+          plotId: plot.id,
+          state: plot.state,
+          cropName: plot.cropId ? CROPS[plot.cropId].name : null,
+          growthPct: getPlotGrowthPercent(plot),
+          waterPct: Math.round(plot.water),
+          isWet: plot.water > 4,
+          isReady: plot.state === 'ready',
+          isWithered: plot.state === 'withered',
+          screen: this.projectToScreen(plot.x, 1.45, plot.z),
+        };
+      }
+    }
+
+    const floatingHud: FloatingTextHud[] = [];
+    for (const ft of this.floatingTexts) {
+      const t = ft.age / ft.life;
+      const scr = this.projectToScreen(ft.wx, ft.wy + t * 1.15, ft.wz);
+      if (scr.visible) {
+        floatingHud.push({
+          id: ft.id,
+          text: ft.text,
+          color: ft.color,
+          x: scr.x,
+          y: scr.y,
+          opacity: Math.max(0, 1 - t * t),
+        });
+      }
+    }
+
+    // Stage 5: Floating Animal Inspector when walking close on foot
+    let hoveredAnimal: HoveredAnimalHud | null = null;
+    if (
+      this.mode === 'playing' &&
+      this.activeModal === null &&
+      !this.drivingVehicle &&
+      !this.structureManager.isPlacementActive()
+    ) {
+      const nearA = this.animalManager.findNearestAnimal(
+        this.player.x,
+        this.player.z,
+        CONFIG.animals.hoverInspectRadius
+      );
+      if (nearA) {
+        hoveredAnimal = {
+          instanceId: nearA.instanceId,
+          species: nearA.species,
+          speciesName: nearA.spec.name,
+          name: nearA.name,
+          ageStage: nearA.ageStage,
+          hunger: Math.round(nearA.stats.hunger),
+          thirst: Math.round(nearA.stats.thirst),
+          happiness: Math.round(nearA.stats.happiness),
+          health: Math.round(nearA.stats.health),
+          maxHealth: nearA.spec.maxHealth,
+          sick: nearA.stats.sick,
+          unenclosed: nearA.unenclosedWarning,
+          stateLabel: nearA.getStateLabel(),
+          milkReady: nearA.milkReady,
+          woolPct: Math.round(nearA.woolProgress * 100),
+          dogStaying: nearA.dogStaying,
+          screen: this.projectToScreen(nearA.x, 1.75, nearA.z),
+        };
+      }
+    }
+
+    // Stage 5: All owned animals for Ranch Book (K)
+    const animals: AnimalHudSummary[] = this.animalManager.animals.map((a) => ({
+      instanceId: a.instanceId,
+      species: a.species,
+      speciesName: a.spec.name,
+      name: a.name,
+      ageStage: a.ageStage,
+      ageDays: Math.floor(a.ageDays),
+      hunger: Math.round(a.stats.hunger),
+      thirst: Math.round(a.stats.thirst),
+      happiness: Math.round(a.stats.happiness),
+      health: Math.round(a.stats.health),
+      maxHealth: a.spec.maxHealth,
+      sick: a.stats.sick,
+      unenclosed: a.unenclosedWarning,
+      stateLabel: a.getStateLabel(),
+      sellPrice: a.getSellPrice(),
+      dogStaying: a.dogStaying,
+    }));
+
+    // Stage 5 + Stage 6: Shelter counts & capacities for Animal Market
+    const shelterCounts: Record<string, number> = {};
+    const shelterCapacities: Record<string, number> = {};
+    for (const s of this.structureManager.structures) {
+      shelterCounts[s.type] = (shelterCounts[s.type] ?? 0) + 1;
+      if (s.spec.capacity > 0) {
+        shelterCapacities[s.type] = (shelterCapacities[s.type] ?? 0) + s.spec.capacity;
+      }
+    }
+    const builtCaps = this.construction.getShelterCapacities();
+    if (builtCaps.chicken > 0) {
+      shelterCapacities.chicken_coop = (shelterCapacities.chicken_coop ?? 0) + builtCaps.chicken;
+    }
+    if (builtCaps.cow > 0 || builtCaps.sheep > 0) {
+      shelterCapacities.barn = (shelterCapacities.barn ?? 0) + Math.max(builtCaps.cow, builtCaps.sheep);
+    }
+    if (builtCaps.pig > 0) {
+      shelterCapacities.pig_pen = (shelterCapacities.pig_pen ?? 0) + builtCaps.pig;
+    }
+    if (builtCaps.horse > 0) {
+      shelterCapacities.stable = (shelterCapacities.stable ?? 0) + builtCaps.horse;
+    }
+
+    // Stage 5: Placement mode HUD banner
+    const activePlace = this.structureManager.activePlacement;
+    const placement: PlacementHudState | null = activePlace
+      ? {
+          type: activePlace.type,
+          name: activePlace.spec.name,
+          price: activePlace.spec.price,
+          valid: activePlace.valid,
+          reason: activePlace.reason,
+          rotationDeg: Math.round(((activePlace.rotationY * 180) / Math.PI) % 360),
+        }
+      : null;
+
+    // Stage 5: Tracking arrow for Ranch Book "Find" button
+    let trackedAnimalArrow: TrackArrowHud | null = null;
+    if (this.trackedAnimalId && this.trackedAnimalTimer > 0) {
+      const targetA = this.animalManager.animals.find((x) => x.instanceId === this.trackedAnimalId);
+      if (targetA) {
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+        this._projVec.set(targetA.x, 1.3, targetA.z).project(this.camera);
+        let sx = (this._projVec.x * 0.5 + 0.5) * w;
+        let sy = (-this._projVec.y * 0.5 + 0.5) * h;
+        if (this._projVec.z > 1) {
+          sx = w - sx;
+          sy = h - sy;
+        }
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const angleRad = Math.atan2(sy - cy, sx - cx);
+        const pad = 54;
+        const clampedX = Math.max(pad, Math.min(w - pad, sx));
+        const clampedY = Math.max(pad + 36, Math.min(h - pad - 56, sy));
+        trackedAnimalArrow = {
+          animalId: targetA.instanceId,
+          animalName: targetA.name,
+          speciesName: targetA.spec.name,
+          distanceMeters: Math.round(Math.hypot(targetA.x - this.player.x, targetA.z - this.player.z)),
+          screenX: clampedX,
+          screenY: clampedY,
+          angleDeg: (angleRad * 180) / Math.PI,
+        };
+      }
+    }
+
+    const renameAnimalTarget = this.activeRenameAnimalId
+      ? this.animalManager.animals.find((x) => x.instanceId === this.activeRenameAnimalId) ?? null
+      : null;
+
+    document.body.dataset.state = this.mode;
+    document.body.dataset.modal = this.activeModal ?? 'none';
+    document.body.dataset.playerX = this.player.x.toFixed(2);
+    document.body.dataset.playerZ = this.player.z.toFixed(2);
+    const held = this.inventory.getSelectedStack();
+    document.body.dataset.heldItem = held ? held.itemId : 'none';
+    document.body.dataset.coins = String(this.coins);
+    document.body.dataset.level = String(this.progression.level);
+    document.body.dataset.playableRadius = String(this.landManager.getPlayableRadius());
+    document.body.dataset.spawnedCount = String(this.world.spawnedObjects.length);
+    document.body.dataset.driving = this.drivingVehicle ? this.drivingVehicle.spec.id : 'none';
+    document.body.dataset.vehicleCount = String(this.vehicleManager.vehicles.length);
+    document.body.dataset.garageBuilt =
+      this.world.isGarageBuilt() || this.construction.hasCompletedGarage() ? '1' : '0';
+    document.body.dataset.animalCount = String(this.animalManager.animals.length);
+    document.body.dataset.structureCount = String(this.structureManager.structures.length);
+    document.body.dataset.builtCount = String(
+      this.construction.sites.filter((s) => s.status === 'complete').length
+    );
+    document.body.dataset.constructingCount = String(
+      this.construction.sites.filter((s) => s.status === 'constructing').length
+    );
+    document.body.dataset.buildMenuOpen = this.buildMenuOpen ? '1' : '0';
+    document.body.dataset.buildToolMode = this.buildToolMode;
+    document.body.dataset.instantBuild = this.instantBuild ? '1' : '0';
+    document.body.dataset.placementMode =
+      this.construction.activeBuildId ??
+      (this.structureManager.activePlacement ? this.structureManager.activePlacement.type : 'none');
+    document.body.dataset.drawCalls = String(this.lastDrawCalls);
+    document.body.dataset.geometries = String(this.lastGeometries);
+
+    const activeConstructionSites: ConstructionSiteHud[] =
+      this.mode === 'playing'
+        ? this.construction.getConstructionHudList(this.player.x, this.player.z, (v) =>
+            this.projectToScreen(v.x, v.y, v.z)
+          )
+        : [];
+    const selectedBuildingInfo = this.buildSelectedBuildingInfoHud();
+    const availableMaterials = this.getAvailableMaterials();
+
+    this.onHudChange({
+      mode: this.mode,
+      activeModal: this.activeModal,
+      coins: this.coins,
+      coinDelta: this.coinDelta,
+      coinDeltaSeq: this.coinDeltaSeq,
+      day: cycle.day,
+      timeText: cycle.timeText,
+      isNight: cycle.isNight,
+      isRaining: this.weather.isRaining,
+      dayFraction: cycle.dayFraction,
+      level: this.progression.level,
+      xp: this.progression.xp,
+      xpForNextLevel: this.progression.getXpForNextLevel(),
+      xpProgress: this.progression.getProgressToNextLevel(),
+      unlockedCrops: this.progression.getUnlockedCrops(),
+      waterLevel: Math.round(this.waterLevel),
+      maxWaterLevel: CONFIG.farming.maxWaterCan,
+      slots: this.inventory.cloneSlots(),
+      chestSlots: this.chest.cloneSlots(),
+      shippingSlots: this.shippingBox.cloneSlots(),
+      selectedSlot: this.inventory.selectedSlot,
+      selectedSeedId: this.inventory.selectedSeedId,
+      pointerLocked: this.input.pointerLocked,
+      muted: this.audio.muted,
+      masterVolume: this.audio.masterVolume,
+      showHelp: this.showHelp,
+      showDebug: this.showDebug,
+      consoleOpen: this.consoleOpen,
+      consoleLog: this.consoleLog,
+      debug: {
+        fps: Math.round(this.smoothedFps),
+        playerX: this.player.x,
+        playerY: this.player.y,
+        playerZ: this.player.z,
+        playerSpeed: this.drivingVehicle ? Math.abs(this.drivingVehicle.speed) : this.player.speed,
+        cameraX: this.camera.position.x,
+        cameraY: this.camera.position.y,
+        cameraZ: this.camera.position.z,
+        stickX: stick.x,
+        stickY: stick.y,
+        playableRadius: this.landManager.getPlayableRadius(),
+        spawnedCount:
+          this.world.spawnedObjects.length +
+          this.vehicleManager.vehicles.length +
+          this.animalManager.animals.length +
+          this.structureManager.structures.length,
+        drawCalls: this.lastDrawCalls,
+        triangles: this.lastTriangles,
+        geometries: this.lastGeometries,
+        shadowBounds: Math.round(this.activeShadowBounds),
+      },
+      stickX: stick.x,
+      stickY: stick.y,
+      stickActive: stick.active,
+      holdFProgress: this.input.holdFProgress,
+      activePrompt,
+      plotHover,
+      floatingTexts: floatingHud,
+      toast: this.activeToast
+        ? { id: this.activeToast.id, text: this.activeToast.text, tone: this.activeToast.tone }
+        : null,
+      unlockBanner: this.activeUnlockBanner
+        ? {
+            id: this.activeUnlockBanner.id,
+            title: this.activeUnlockBanner.title,
+            subtitle: this.activeUnlockBanner.subtitle,
+          }
+        : null,
+      dailySummary: this.dailySummary,
+      tutorial: this.tutorial.getHudState(),
+      landExpansionPrice: CONFIG.farming.landExpansionPrice,
+      landExpanded: !this.landManager.isStarterBarrierActive(),
+      hasSavedGame: hasSavedGameInStorage(),
+      playerX: this.player.x,
+      playerZ: this.player.z,
+      driving,
+      nearbyVehiclePrompt,
+      ownedVehicles,
+      allVehiclesUnlocked: this.allVehiclesUnlocked,
+      garageBuilt: this.world.isGarageBuilt() || this.construction.hasCompletedGarage(),
+      trailerModalTitle,
+      trailerSlots,
+      animals,
+      hoveredAnimal,
+      placement,
+      notifications: this.notifications.map((n) => ({ id: n.id, text: n.text, tone: n.tone })),
+      trackedAnimalArrow,
+      shelterCounts,
+      shelterCapacities,
+      allAnimalsUnlocked: this.allAnimalsUnlocked,
+      activeRenameAnimalId: renameAnimalTarget ? renameAnimalTarget.instanceId : null,
+      activeRenameAnimalName: renameAnimalTarget ? renameAnimalTarget.name : '',
+      activeRenameAnimalIsDog: renameAnimalTarget ? renameAnimalTarget.species === 'dog' : false,
+      activeRenameAnimalStaying: renameAnimalTarget ? renameAnimalTarget.dogStaying : false,
+      buildMenuOpen: this.buildMenuOpen,
+      buildToolMode: this.buildToolMode,
+      buildGridMode: this.construction.gridMode,
+      buildWorkerTier: this.buildWorkerTier,
+      buildPaintWallColor: this.buildPaintWallColor,
+      buildPaintRoofColor: this.buildPaintRoofColor,
+      buildPlacement: this.lastBuildPlacementHud,
+      activeConstructionSites,
+      selectedBuildingInfo,
+      availableMaterials,
+      allBuildUnlocked: this.allBuildUnlocked,
+      instantBuild: this.instantBuild,
+      craftingStationKind: this.craftingStationKind,
+    });
+  }
+
+  private stepSimulation(dt: number): void {
+    const events = this.input.consumeEvents();
+
+    if (events.toggleDebug) this.toggleDebug();
+    if (events.toggleConsole) this.toggleConsole();
+    if (events.toggleInventory) this.toggleInventory();
+    if (events.toggleRanchBook) this.toggleRanchBook();
+    if (events.toggleBuildMenu) this.toggleBuildMenu();
+    if (events.cycleGridSnap && (this.construction.activeBuildId !== null || this.buildMenuOpen)) {
+      this.cycleBuildGridMode();
+    }
+    if (events.rightClickCancel) {
+      if (this.construction.activeBuildId !== null || this.buildToolMode !== 'none') {
+        this.cancelBuildMode();
+      } else {
+        this.cancelStructurePlacement();
+      }
+    }
+    if (events.closeActiveUi) {
+      if (this.construction.activeBuildId !== null || this.buildToolMode !== 'none') {
+        this.cancelBuildMode();
+      } else if (this.structureManager.isPlacementActive()) {
+        this.cancelStructurePlacement();
+      } else if (this.selectedBuildingId) {
+        this.closeBuildingInfo();
+      } else if (this.buildMenuOpen) {
+        this.closeBuildMenu();
+      } else {
+        this.closeModal();
+      }
+    }
+    if (events.dismissTutorial) this.dismissTutorial();
+    if (events.toggleHelp) this.toggleHelp();
+    if (events.toggleMute) this.toggleMute();
+    if (events.togglePause) {
+      if (this.mode === 'playing') this.pauseGame();
+      else if (this.mode === 'paused') this.resumeGame();
+    }
+
+    if (this.mode === 'title') {
+      const light = this.dayNight.getState();
+      this.world.update(dt, light.lanternGlow);
+      this.updateTitleCamera(dt);
+      return;
+    }
+
+    if (this.mode === 'paused') {
+      return;
+    }
+
+    // 1. Update input smoothing, day/night cycle, weather & ambience
+    this.input.update(dt);
+    const { dtGameMinutes, crossedSixAm } = this.dayNight.advance(dt);
+    const weatherRes = this.weather.update(dt, dtGameMinutes, this.player.x, this.player.z);
+    if (weatherRes.weatherChanged) {
+      this.showToast(
+        this.weather.isRaining
+          ? 'Rain started! All farm plots are getting watered.'
+          : 'The rain has cleared.',
+        'info'
+      );
+    }
+    this.applyDayNightLighting();
+    const light = this.dayNight.getState();
+    this.audio.updateAmbience(true, this.weather.rainBlend);
+
+    if (crossedSixAm) {
+      this.processMorningRollover();
+    }
+
+    // 2. Placement rotation OR camera zoom & Ctrl+Wheel hotbar cycling
+    if (events.wheelDelta !== 0) {
+      if (this.construction.activeBuildId !== null) {
+        this.construction.rotatePlacement(
+          events.wheelDelta > 0 ? 1 : -1,
+          this.input.isAltOrCtrlHeld()
+        );
+        this.updateStage6PlacementCursor();
+        this.emitHud();
+      } else if (this.structureManager.isPlacementActive()) {
+        this.structureManager.rotatePlacementStep(events.wheelDelta);
+        this.updatePlacementPreviewFromCursor();
+        this.emitHud();
+      } else {
+        this.targetZoom = THREE.MathUtils.clamp(
+          this.targetZoom + events.wheelDelta * CONFIG.camera.zoomStep,
+          CONFIG.camera.minDistance,
+          CONFIG.camera.maxDistance
+        );
+      }
+    }
+    if (events.raiseLowerR && this.construction.activeBuildId !== null && !this.drivingVehicle) {
+      this.construction.rotatePlacement(1, this.input.isAltOrCtrlHeld());
+      this.updateStage6PlacementCursor();
+      this.emitHud();
+    }
+    if (events.slotWheelDelta !== 0) {
+      this.inventory.cycleHotbarSlot(events.slotWheelDelta);
+      this.syncHeldVisual();
+      this.audio.playUiClick();
+      this.emitHud();
+    }
+    if (events.slotSelect !== null) {
+      this.selectHotbarSlot(events.slotSelect);
+    }
+
+    // 3 & 4. Update Player OR Boarding OR Driven Vehicle FIRST (single clamped dt, zero W-key stutter!)
+    let focusTargetX = this.player.x;
+    let focusTargetZ = this.player.z;
+    let focusVelX = 0;
+    let focusVelZ = 0;
+    let desiredCameraZoom = this.targetZoom;
+    let desiredLookAheadFactor: number = CONFIG.camera.lookAheadFactor;
+
+    if (this.boarding) {
+      const b = this.boarding;
+      b.elapsed += dt;
+      const t = Math.min(1, b.elapsed / b.duration);
+      const ease = 1 - (1 - t) * (1 - t);
+      const s = b.vehicle.spec.seatOffset;
+      b.vehicle.localToWorld(s.x, s.y, s.z, this._vehVecA);
+      const bx = b.startX + (this._vehVecA.x - b.startX) * ease;
+      const by = b.startY + (this._vehVecA.y - b.startY) * ease + Math.sin(t * Math.PI) * 0.35;
+      const bz = b.startZ + (this._vehVecA.z - b.startZ) * ease;
+      this.player.setBoardingPose(dt, bx, by, bz, b.vehicle.yaw, ease);
+
+      focusTargetX = b.vehicle.x;
+      focusTargetZ = b.vehicle.z;
+      desiredCameraZoom = this.targetZoom + CONFIG.vehicles.drivingZoomOffset * ease;
+
+      if (t >= 1) {
+        this.drivingVehicle = b.vehicle;
+        this.boarding = null;
+        this.player.setSeatedInVehicle(
+          dt,
+          this._vehVecA.x,
+          this._vehVecA.y,
+          this._vehVecA.z,
+          b.vehicle.yaw,
+          b.vehicle.kinematics.steerAngle,
+          b.vehicle.kinematics.bodyRoll,
+          b.vehicle.spec.openCab
+        );
+        this.emitHud();
+      }
+    } else if (this.drivingVehicle) {
+      const v = this.drivingVehicle;
+      const controls = this.input.getVehicleControls();
+      const vehicleColliders = this.buildAllColliders(v);
+      const effectiveHeadlights = v.headlightsOn || light.isNight;
+
+      const res = v.step(
+        dt,
+        controls,
+        vehicleColliders,
+        this.landManager.getPlayableRadius(),
+        effectiveHeadlights
+      );
+      v.parkedInGarage =
+        this.world.isInsideGarage(v.x, v.z) || this.construction.isInsideBuiltGarage(v.x, v.z);
+
+      // Keep farmer seated cleanly in cab with arms following steering wheel
+      const seat = v.spec.seatOffset;
+      v.localToWorld(seat.x, seat.y, seat.z, this._vehVecA);
+      this.player.setSeatedInVehicle(
+        dt,
+        this._vehVecA.x,
+        this._vehVecA.y,
+        this._vehVecA.z,
+        v.yaw,
+        v.kinematics.steerAngle,
+        v.kinematics.bodyRoll,
+        v.spec.openCab
+      );
+
+      // Shared dynamic headlights strictly on the driven vehicle
+      this.vehicleManager.updateActiveHeadlights(v, light.isNight);
+
+      // Engine / Horse audio
+      if (v.spec.isHorseDrawn) {
+        this.audio.updateEngine(false, 0, 0, 0, false);
+        if (v.hoofStepAccum >= 1.15) {
+          v.hoofStepAccum -= 1.15;
+          this.audio.playHorseHoof();
+        }
+      } else {
+        const hasFuel = v.spec.fuelTankSize <= 0 || v.kinematics.fuel > 0.01;
+        this.audio.updateEngine(
+          true,
+          Math.abs(v.speed) / Math.max(1, v.spec.maxSpeed),
+          res.throttleIntensity,
+          v.spec.engineBasePitch,
+          hasFuel
+        );
+        if (res.outOfFuelSputter) {
+          this.audio.playEngineSputter();
+          this.showToast('Out of fuel! Refuel at the Fuel Pump or carry a Jerry Can.', 'vehicle');
+        }
+      }
+
+      // Exhaust smoke puffs
+      if (v.spec.exhaustPosition && v.kinematics.fuel > 0.01) {
+        v.exhaustAccum += dt * (1.6 + res.throttleIntensity * 5.0);
+        if (v.exhaustAccum >= 1) {
+          v.exhaustAccum -= 1;
+          const ex = v.spec.exhaustPosition;
+          v.localToWorld(ex.x, ex.y, ex.z, this._vehVecB);
+          this.particles.burst(this._vehVecB.x, this._vehVecB.y, this._vehVecB.z, 2, 0xc7ced4, 1.15, 0.55);
+        }
+      }
+
+      // Wheel dust puffs at speed
+      const absSpeed = Math.abs(v.speed);
+      if (absSpeed > 2.2) {
+        v.dustAccum += dt * absSpeed * 0.45;
+        if (v.dustAccum >= 1) {
+          v.dustAccum -= 1;
+          v.localToWorld(0, 0.2, -v.spec.halfD * 0.85, this._vehVecB);
+          this.particles.burst(this._vehVecB.x, 0.2, this._vehVecB.z, 2, 0xd8c39b, 1.5, 0.42);
+        }
+      }
+
+      // Muddy tire tracks on soil / dirt / rain
+      if (absSpeed > 0.4) {
+        v.trackAccum += res.distanceMoved;
+        if (v.trackAccum >= 0.68) {
+          v.trackAccum -= 0.68;
+          if (this.isOverSoftSoil(v.x, v.z)) {
+            const halfTrack = Math.max(0.55, v.spec.halfW * 0.78);
+            const tw = v.spec.id === 'large_tractor' || v.spec.id === 'combine_harvester' ? 0.52 : 0.36;
+            v.localToWorld(-halfTrack, 0, -v.spec.halfD * 0.55, this._vehVecB);
+            this.vehicleManager.tracks.stamp(this._vehVecB.x, this._vehVecB.z, v.yaw, tw);
+            v.localToWorld(halfTrack, 0, -v.spec.halfD * 0.55, this._vehVecB);
+            this.vehicleManager.tracks.stamp(this._vehVecB.x, this._vehVecB.z, v.yaw, tw);
+          }
+        }
+      }
+
+      // Attachments (Plow / Seeder / Sprayer) & Combine auto-harvesting
+      this.stepVehicleWorkModes(v, dt);
+
+      // Driving one-shot keys
+      if (this.activeModal === null && !this.consoleOpen) {
+        if (events.hornQ) {
+          if (v.spec.isHorseDrawn) {
+            this.audio.playTalk();
+            this.addFloatingText('NEIGH!', '#ffe478', v.x, 2.5, v.z);
+          } else {
+            const pitch =
+              v.spec.id === 'farm_truck' || v.spec.id === 'combine_harvester'
+                ? 0.72
+                : v.spec.id === 'quad_bike'
+                ? 1.38
+                : 1.0;
+            this.audio.playHorn(pitch);
+            this.addFloatingText('HONK!', '#ffe478', v.x, 2.5, v.z);
+          }
+        }
+        if (events.headlightsL) {
+          v.headlightsOn = !v.headlightsOn;
+          this.audio.playUiClick();
+          this.showToast(`Headlights ${v.headlightsOn ? 'ON' : 'OFF'}`, 'info');
+          this.emitHud();
+        }
+        if (events.attachG) {
+          this.handleToggleAttachment(v);
+        }
+        if (events.raiseLowerR) {
+          if (v.attachmentId && v.attachmentId !== 'trailer') {
+            const lowered = v.toggleAttachmentLowered();
+            this.audio.playAttachClank();
+            this.showToast(
+              `${lowered ? 'Lowered' : 'Raised'} ${ATTACHMENTS[v.attachmentId].name}`,
+              'action'
+            );
+            this.emitHud();
+          } else {
+            this.audio.playUiClick();
+            this.showToast('Attach a Plow, Seeder, or Sprayer (G) first to lower it.', 'info');
+          }
+        }
+        if (events.interactE) {
+          if (v.spec.id === 'combine_harvester' && v.getCombineTankCount() > 0) {
+            this.unloadCombineTank(v);
+          } else if (Math.hypot(v.x - this.world.fuelPumpPos.x, v.z - this.world.fuelPumpPos.z) < 6.4) {
+            this.refuelNearestVehicle(false);
+          } else if (
+            v.attachmentId === 'sprayer' &&
+            (Math.hypot(v.x - this.world.wellPos.x, v.z - this.world.wellPos.z) < 6.2 ||
+              Math.hypot(v.x - this.world.pondPos.x, v.z - this.world.pondPos.z) < 7.0)
+          ) {
+            v.sprayerWater = ATTACHMENTS.sprayer.tankCapacity;
+            this.audio.playWaterSplash();
+            this.showToast('Sprayer Tank refilled to 100%!', 'action');
+            this.emitHud();
+          }
+        }
+        // Long press F (0.6s) exits vehicle safely; short tap F while driving does nothing!
+        if (events.longPressF) {
+          this.forceExitDrivingVehicle();
+        }
+      }
+
+      focusTargetX = this.drivingVehicle ? this.drivingVehicle.x : this.player.x;
+      focusTargetZ = this.drivingVehicle ? this.drivingVehicle.z : this.player.z;
+      if (this.drivingVehicle) {
+        focusVelX = Math.sin(this.drivingVehicle.yaw) * this.drivingVehicle.speed;
+        focusVelZ = Math.cos(this.drivingVehicle.yaw) * this.drivingVehicle.speed;
+        desiredCameraZoom =
+          this.targetZoom +
+          CONFIG.vehicles.drivingZoomOffset +
+          Math.abs(this.drivingVehicle.speed) * CONFIG.vehicles.speedZoomFactor;
+        desiredLookAheadFactor = CONFIG.vehicles.drivingLookAhead;
+      }
+    } else {
+      // On-foot walking
+      this.audio.updateEngine(false, 0, 0, 0, false);
+      this.vehicleManager.disableHeadlights();
+
+      const intent = this.input.getMovementIntent();
+      let moveInX = intent.x;
+      let moveInZ = intent.z;
+      let moveMag = intent.magnitude;
+
+      // Stage 6: Hold LMB near a construction site -> Solo DIY / Player-Help hammering!
+      // Otherwise, optional LMB click-and-hold on open ground walks smoothly toward cursor!
+      const canWorldHold =
+        this.activeModal === null &&
+        !this.consoleOpen &&
+        !this.buildMenuOpen &&
+        !this.isAnyBuildModeActive() &&
+        this.input.leftMouseHeldOnWorld &&
+        this.input.leftMouseHoldDuration > 0.16;
+
+      if (canWorldHold) {
+        const nearConstruct = this.construction.findNearestConstructingSite(this.player.x, this.player.z, 4.6);
+        if (nearConstruct) {
+          this.construction.applyPlayerWork(nearConstruct.instanceId, dt, nearConstruct.workerCount === 0);
+          this.soloWorkSfxTimer -= dt;
+          if (this.soloWorkSfxTimer <= 0) {
+            this.soloWorkSfxTimer = 0.42;
+            this.player.triggerToolUse('swing');
+            this.audio.playHammerKnock();
+            this.particles.burst(nearConstruct.x, 1.0, nearConstruct.z, 5, 0xe5b878, 1.8, 0.38);
+          }
+        } else if (CONFIG.controls.clickAndHoldMove && moveMag < 0.05) {
+          const hit = this.raycastPointerToGround();
+          if (hit) {
+            const dx = hit.x - this.player.x;
+            const dz = hit.z - this.player.z;
+            const d = Math.hypot(dx, dz);
+            if (d > CONFIG.controls.clickMoveStopRadius) {
+              moveInX = dx / d;
+              moveInZ = dz / d;
+              moveMag = Math.min(1, (d - CONFIG.controls.clickMoveStopRadius) / 1.4);
+            }
+          }
+        }
+      } else {
+        this.soloWorkSfxTimer = 0;
+      }
+
+      projectMoveToCameraYaw(moveInX, moveInZ, this.cameraYaw, this._moveDir);
+
+      const walkColliders = this.buildAllColliders(null);
+      const stepped = this.player.update(
+        dt,
+        this._moveDir.x,
+        this._moveDir.z,
+        moveMag,
+        intent.sprinting,
+        walkColliders,
+        this.landManager.getPlayableRadius()
+      );
+      if (stepped) {
+        this.audio.playFootstep(intent.sprinting);
+      }
+
+      const facing = this.player.getFacingVector();
+      const highlighted = this.fields.updateHighlightedPlot(this.player.x, this.player.z, facing.x, facing.z);
+      if (highlighted && this.inventory.getSelectedStack()?.itemId === 'hoe') {
+        this.tutorial.recordAction('select_hoe');
+      }
+
+      // Walk-close auto-pickup for bobbing world items
+      if (this.activeModal === null) {
+        for (const g of this.world.groundItems) {
+          if (g.pickedUp || g.dropCooldown > 0) continue;
+          const d = Math.hypot(g.x - this.player.x, g.z - this.player.z);
+          if (d <= CONFIG.player.autoPickupRadius) {
+            this.pickupGroundItem(g);
+          }
+        }
+      }
+
+      // On-foot one-shot actions
+      if (this.activeModal === null && !this.consoleOpen) {
+        if (events.leftClick) {
+          this.handlePrimaryLeftClick();
+        }
+        if (events.quickRightDrop) {
+          this.dropHeldItem();
+        }
+        if (events.interactE) {
+          const nearGate = this.structureManager.findNearestGate(this.player.x, this.player.z, 2.9);
+          // Check nearby built Stage 6 interactive gate or utility building
+          const nearBuiltSite = this.construction.sites.find(
+            (s) =>
+              s.status === 'complete' &&
+              (s.def.isGate || Boolean(s.def.isUtility)) &&
+              Math.hypot(s.x - this.player.x, s.z - this.player.z) <
+                Math.max(s.def.size.width, s.def.size.depth) * 0.55 + 2.2
+          );
+          const target = this.interactables.findNearest(
+            this.player.x,
+            this.player.z,
+            facing.x,
+            facing.z
+          );
+          if (nearGate) {
+            const isOpen = this.structureManager.toggleGate(nearGate);
+            this.audio.playGateCreak();
+            this.assignAnimalHomeAreas();
+            this.showToast(isOpen ? 'Fence Gate opened' : 'Fence Gate closed', 'info');
+            this.emitHud();
+          } else if (nearBuiltSite && nearBuiltSite.def.isGate) {
+            const isOpen = this.construction.toggleGate(nearBuiltSite.instanceId);
+            this.assignAnimalHomeAreas();
+            this.showToast(isOpen ? `${nearBuiltSite.def.name} opened` : `${nearBuiltSite.def.name} closed`, 'info');
+            this.emitHud();
+          } else if (target) {
+            target.onInteract();
+          } else if (nearBuiltSite && nearBuiltSite.def.isUtility) {
+            const u = nearBuiltSite.def.isUtility;
+            if (u === 'storage_chest') this.openModal('chest');
+            else if (u === 'shipping_box') this.openModal('shipping');
+            else if (u === 'workbench') {
+              this.craftingStationKind = 'sawmill';
+              this.openModal('crafting');
+            } else if (u === 'crafting_table') {
+              this.craftingStationKind = 'stonecutter';
+              this.openModal('crafting');
+            } else if (u === 'fuel_pump') this.refuelNearestVehicle(false);
+            else if (u === 'well') this.refillWateringCan(nearBuiltSite.x, nearBuiltSite.z);
+          } else {
+            const nearA = this.animalManager.findNearestAnimal(this.player.x, this.player.z, 2.9);
+            if (nearA) {
+              this.petAnimalInWorld(nearA);
+            } else {
+              const trailerOwner = this.vehicleManager.findNearestTrailer(this.player.x, this.player.z, 3.3);
+              if (trailerOwner) {
+                this.openVehicleCargoModal(trailerOwner, 'trailer');
+              } else {
+                const cargoVeh = this.vehicleManager.findNearestVehicle(this.player.x, this.player.z, 3.3);
+                if (cargoVeh && cargoVeh.spec.cargoSlots > 0) {
+                  this.openVehicleCargoModal(cargoVeh, 'bed');
+                }
+              }
+            }
+          }
+        }
+        if (events.tapF) {
+          const nearVeh = this.vehicleManager.findNearestVehicle(
+            this.player.x,
+            this.player.z,
+            CONFIG.vehicles.enterRadius
+          );
+          if (nearVeh) {
+            this.startBoardingVehicle(nearVeh);
+          } else {
+            this.showToast('No vehicle nearby — visit the Vehicle Dealer south of the field!', 'info');
+          }
+        }
+      }
+
+      focusTargetX = this.player.x;
+      focusTargetZ = this.player.z;
+      focusVelX = this.player.vx;
+      focusVelZ = this.player.vz;
+    }
+
+    // 5. Update farm plots, placed structures, living animals, tire tracks, world props & particles
+    const farmStep = this.fields.stepAllPlots(dt, dtGameMinutes, light.isNight, this.weather.isRaining);
+    if (farmStep.readyCount > 0) {
+      this.tutorial.recordAction('crop_ready');
+    }
+
+    this.elapsedSimSec += dt;
+    if (this.structureManager.isPlacementActive()) {
+      this.updatePlacementPreviewFromCursor();
+    }
+    this.structureManager.update(dt);
+
+    // Stage 6 Construction Sites, Locked Land Ring, Placement Ghost & Build Tool Hover
+    this.construction.setLockedRingVisible(
+      this.buildMenuOpen || this.construction.activeBuildId !== null || this.buildToolMode !== 'none',
+      this.landManager.getPlayableRadius()
+    );
+    if (this.construction.activeBuildId !== null) {
+      this.updateStage6PlacementCursor();
+    }
+    if (this.buildToolMode !== 'none' && this.buildToolMode !== 'place') {
+      const hit = this.raycastPointerToGround();
+      if (hit) {
+        this.construction.updateToolHover(this.buildToolMode, hit.x, hit.z);
+      }
+    } else {
+      this.construction.updateToolHover('none', 0, 0);
+    }
+    this.construction.update(dt, this.elapsedSimSec, this.player.x, this.player.z);
+
+    // Build zero-allocation animal AI context
+    this._vehicleAvoidScratch.length = 0;
+    for (let i = 0; i < this.vehicleManager.vehicles.length; i++) {
+      const v = this.vehicleManager.vehicles[i];
+      this._vehicleAvoidScratch.push({
+        x: v.x,
+        z: v.z,
+        yaw: v.yaw,
+        speed: v.speed,
+        radius: v.spec.collisionRadius,
+      });
+    }
+    this._troughCtxScratch.length = 0;
+    this._shelterCtxScratch.length = 0;
+    for (let i = 0; i < this.structureManager.structures.length; i++) {
+      const s = this.structureManager.structures[i];
+      if (s.spec.category === 'trough') {
+        const kind =
+          s.type === 'water_trough'
+            ? 'water'
+            : s.type === 'chicken_feeder'
+              ? 'chicken_food'
+              : s.type === 'hay_rack'
+                ? 'hay'
+                : 'food';
+        this._troughCtxScratch.push({
+          id: s.instanceId,
+          kind,
+          x: s.x,
+          z: s.z,
+          fillLevel: s.fillLevel,
+          consume: (amount: number) => {
+            const actual = Math.min(s.fillLevel, Math.max(0, amount));
+            s.fillLevel = Math.max(0, s.fillLevel - actual);
+            this.structureManager.syncTroughVisual(s);
+            return actual;
+          },
+        });
+      } else if (s.spec.category === 'shelter') {
+        const door = this.structureManager.getShelterDoorWorld(s);
+        this._shelterCtxScratch.push({
+          id: s.instanceId,
+          kind: s.type as 'chicken_coop' | 'barn' | 'stable' | 'pig_pen',
+          x: s.x,
+          z: s.z,
+          doorX: door.x,
+          doorZ: door.z,
+          capacity: s.spec.capacity,
+          nestPositions: s.nestPositions,
+        });
+      }
+    }
+
+    const animalColliders = this.buildAllColliders(null);
+    this.animalManager.updateAll({
+      dt,
+      dtGameMinutes,
+      dayFraction: light.dayFraction,
+      isNight: light.isNight,
+      playerX: this.player.x,
+      playerZ: this.player.z,
+      playerHerding: !this.drivingVehicle && !this.boarding && this.input.isShiftHeld(),
+      colliders: animalColliders,
+      playableRadius: this.landManager.getPlayableRadius(),
+      vehicles: this._vehicleAvoidScratch,
+      troughs: this._troughCtxScratch,
+      shelters: this._shelterCtxScratch,
+      onPlaySound: (species, ax, az) => {
+        this.audio.playAnimalSound(species, this.player.x, this.player.z, ax, az);
+      },
+      onDropProduct: (itemId, px, pz, animalName) => {
+        this.world.spawnGroundItem(
+          itemId,
+          1,
+          px,
+          pz,
+          this.interactables,
+          (g) => this.pickupGroundItem(g),
+          0.35
+        );
+        const def = ITEMS[itemId];
+        this.pushNotification(
+          itemId.startsWith('egg_')
+            ? `${animalName} laid a ${def.name}!`
+            : `${animalName} dug up a ${def.name}!`,
+          'product'
+        );
+      },
+      onNotify: (text, tone) => this.pushNotification(text, tone),
+      onHeartBurst: (hx, hy, hz) => this.particles.burst(hx, hy, hz, 7, 0xff7ea8, 2.0, 0.5),
+    });
+
+    this.vehicleManager.tracks.update(dt);
+    this.world.update(dt, light.lanternGlow);
+    this.particles.update(dt);
+
+    // 7. Timers (toasts, unlock banners, notifications, tracking arrow, floating texts, 60-second auto-save)
+    if (this.activeToast) {
+      this.activeToast.timer -= dt;
+      if (this.activeToast.timer <= 0) this.activeToast = null;
+    }
+    if (this.activeUnlockBanner) {
+      this.activeUnlockBanner.timer -= dt;
+      if (this.activeUnlockBanner.timer <= 0) this.activeUnlockBanner = null;
+    }
+    for (let i = this.notifications.length - 1; i >= 0; i--) {
+      this.notifications[i].timer -= dt;
+      if (this.notifications[i].timer <= 0) {
+        this.notifications.splice(i, 1);
+      }
+    }
+    if (this.trackedAnimalTimer > 0) {
+      this.trackedAnimalTimer -= dt;
+      if (this.trackedAnimalTimer <= 0) {
+        this.trackedAnimalTimer = 0;
+        this.trackedAnimalId = null;
+      }
+    }
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      this.floatingTexts[i].age += dt;
+      if (this.floatingTexts[i].age >= this.floatingTexts[i].life) {
+        this.floatingTexts.splice(i, 1);
+      }
+    }
+    this.autoSaveAccum += dt;
+    if (this.autoSaveAccum >= 60) {
+      this.autoSaveAccum = 0;
+      this.saveGame(true);
+    }
+
+    // 8. Update camera ONCE per frame immediately AFTER player/vehicle position is finalized
+    this.camFollowX = dampScalar(this.camFollowX, focusTargetX, CONFIG.camera.followDamping, dt);
+    this.camFollowZ = dampScalar(this.camFollowZ, focusTargetZ, CONFIG.camera.followDamping, dt);
+    this.camLookAheadX = dampScalar(
+      this.camLookAheadX,
+      focusVelX * desiredLookAheadFactor,
+      CONFIG.camera.lookAheadDamping,
+      dt
+    );
+    this.camLookAheadZ = dampScalar(
+      this.camLookAheadZ,
+      focusVelZ * desiredLookAheadFactor,
+      CONFIG.camera.lookAheadDamping,
+      dt
+    );
+    const clampedDesiredZoom = THREE.MathUtils.clamp(
+      desiredCameraZoom,
+      CONFIG.camera.minDistance,
+      CONFIG.camera.maxDistance + 9
+    );
+    this.currentZoom = dampScalar(this.currentZoom, clampedDesiredZoom, CONFIG.camera.zoomDamping, dt);
+    this.applyGameplayCamera();
+
+    // 9. Throttled HUD updates (~15Hz)
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.066) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 16);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (status === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 4);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 16);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 4);
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private renderFrame(): void {
+    this.renderer.render(this.scene, this.camera);
+    this.lastDrawCalls = this.renderer.info.render.calls;
+    this.lastTriangles = this.renderer.info.render.triangles;
+    this.lastGeometries = this.renderer.info.memory.geometries;
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+    const now = performance.now();
+    const rawDt = Math.max(0.0001, (now - this.lastTickMs) / 1000);
+    this.lastTickMs = now;
+
+    const instFps = Math.min(240, 1 / rawDt);
+    this.smoothedFps = this.smoothedFps * 0.9 + instFps * 0.1;
+
+    const dt = Math.min(rawDt, CONFIG.input.maxDeltaSeconds);
+    this.stepSimulation(dt);
+    this.renderFrame();
+    this.scheduleNextFrame();
+  };
+
+  private onResize = (): void => {
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.renderFrame();
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
+    window.removeEventListener('pagehide', this.onBeforeUnload);
+    this.audio.updateAmbience(false, 0);
+    this.audio.updateEngine(false, 0, 0, 0, false);
+    this.input.detach();
+    this.construction.dispose();
+    this.vehicleManager.dispose();
+    this.particles.dispose();
+    this.weather.dispose();
+
+    disposeUnsharedGeometries(this.scene);
+    this.mats.geo.dispose();
+    for (const d of this.mats.disposables) {
+      d.dispose();
+    }
+    this.envRT?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

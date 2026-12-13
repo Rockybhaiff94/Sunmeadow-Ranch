@@ -1,0 +1,1308 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Backpack, BookOpen, Hammer, HelpCircle, Pause, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import type { CropId, HudSnapshot } from '../game/config';
+import { CROP_IDS, CROPS } from '../game/crops';
+import { ITEMS, isSeedItem } from '../game/items';
+import { AnimalIcon, CoinIcon, ItemIcon, RainIcon, SunMoonIcon, WaterDropIcon } from './Icons';
+import { ControlsHelpPanel } from './ControlsHelpPanel';
+
+interface GameHudProps {
+  hud: HudSnapshot;
+  onSelectSlot: (index: number) => void;
+  onSelectSeedCrop: (cropId: CropId) => void;
+  onToggleInventory: () => void;
+  onToggleRanchBook: () => void;
+  onToggleBuildMenu: () => void;
+  onCancelStructurePlacement: () => void;
+  onCancelBuildMode: () => void;
+  onCycleBuildGridMode: () => void;
+  onSkipConstructionSite: (instanceId: string) => void;
+  onDismissTutorial: () => void;
+  onToggleHelp: () => void;
+  onToggleMute: () => void;
+  onPause: () => void;
+  onExecuteCommand: (command: string) => void;
+  onCloseConsole: () => void;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  hud,
+  onSelectSlot,
+  onSelectSeedCrop,
+  onToggleInventory,
+  onToggleRanchBook,
+  onToggleBuildMenu,
+  onCancelStructurePlacement,
+  onCancelBuildMode,
+  onCycleBuildGridMode,
+  onSkipConstructionSite,
+  onDismissTutorial,
+  onToggleHelp,
+  onToggleMute,
+  onPause,
+  onExecuteCommand,
+  onCloseConsole,
+}) => {
+  const [cmdText, setCmdText] = useState('');
+  const [showCoinDelta, setShowCoinDelta] = useState(false);
+  const consoleInputRef = useRef<HTMLInputElement | null>(null);
+  const consoleLogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (hud.consoleOpen) {
+      setTimeout(() => consoleInputRef.current?.focus(), 10);
+    }
+  }, [hud.consoleOpen]);
+
+  useEffect(() => {
+    if (hud.consoleOpen && consoleLogRef.current) {
+      consoleLogRef.current.scrollTop = consoleLogRef.current.scrollHeight;
+    }
+  }, [hud.consoleOpen, hud.consoleLog.length]);
+
+  useEffect(() => {
+    if (hud.coinDeltaSeq === 0 || hud.coinDelta === 0) return;
+    setShowCoinDelta(true);
+    const id = window.setTimeout(() => setShowCoinDelta(false), 1600);
+    return () => window.clearTimeout(id);
+  }, [hud.coinDeltaSeq, hud.coinDelta]);
+
+  if (hud.mode !== 'playing') return null;
+
+  const heldStack = hud.slots[hud.selectedSlot];
+  const heldDef = heldStack ? ITEMS[heldStack.itemId] : null;
+  const holdingSeed = Boolean(heldStack && isSeedItem(heldStack.itemId));
+  const holdingWaterCan = heldStack?.itemId === 'watering_can';
+  const waterPct = Math.round((hud.waterLevel / Math.max(1, hud.maxWaterLevel)) * 100);
+
+  // Owned seed types for quick switching when holding seeds
+  const ownedSeedTypes: { cropId: CropId; count: number }[] = [];
+  if (holdingSeed) {
+    for (const cropId of CROP_IDS) {
+      const seedId = CROPS[cropId].seedItemId;
+      let total = 0;
+      for (const s of hud.slots) {
+        if (s && s.itemId === seedId) total += s.count;
+      }
+      if (total > 0) ownedSeedTypes.push({ cropId, count: total });
+    }
+  }
+
+  const ringRadius = 24;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - Math.min(1, Math.max(0, hud.holdFProgress)));
+
+  const handleConsoleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cmdText.trim()) return;
+    onExecuteCommand(cmdText);
+    setCmdText('');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 pointer-events-none select-none overflow-hidden z-20"
+      aria-label="Game HUD"
+    >
+      {/* Floating World +1 / Harvest / XP Texts */}
+      {hud.floatingTexts.map((ft) => (
+        <div
+          key={ft.id}
+          style={{
+            transform: `translate(${Math.round(ft.x)}px, ${Math.round(ft.y)}px) translate(-50%, -50%)`,
+            opacity: ft.opacity,
+            color: ft.color,
+          }}
+          className="fixed left-0 top-0 pointer-events-none font-['Fredoka'] text-base font-bold drop-shadow-[0_2px_3px_rgba(20,10,4,0.92)] whitespace-nowrap will-change-transform"
+        >
+          {ft.text}
+        </div>
+      ))}
+
+      {/* Stage 6: Floating Construction Site Progress Badges */}
+      {hud.activeModal === null &&
+        hud.activeConstructionSites.map((site) => {
+          if (!site.screen.visible) return null;
+          const isDemo = site.status === 'demolishing';
+          return (
+            <div
+              key={site.instanceId}
+              data-testid={`construction-site-${site.instanceId}`}
+              style={{
+                transform: `translate(${Math.round(site.screen.x)}px, ${Math.round(
+                  site.screen.y
+                )}px) translate(-50%, -115%)`,
+              }}
+              className="fixed left-0 top-0 pointer-events-none will-change-transform z-10"
+            >
+              <div className="px-3 py-2 rounded-2xl border-2 border-[#f4d48c]/90 bg-[#281a10]/94 text-[#fff7e7] shadow-[0_8px_20px_rgba(14,7,2,0.55)] min-w-[186px]">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-['Fredoka'] text-xs font-bold text-[#ffe599] truncate">
+                    {isDemo ? `Clearing ${site.name}` : site.name}
+                  </span>
+                  <span className="text-[10px] font-extrabold tabular-nums text-[#f7c948]">
+                    {site.progressPct}%
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[#170f09] overflow-hidden border border-[#e6c484]/25 mb-1">
+                  <div
+                    style={{ width: `${site.progressPct}%` }}
+                    className={`h-full transition-all ${isDemo ? 'bg-[#e35f48]' : 'bg-[#63c754]'}`}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-[#d8c19a]">
+                  <span className="truncate">
+                    {isDemo
+                      ? 'Reclaiming materials...'
+                      : `Stage ${site.stageIndex + 1}/${site.stageCount} · ${site.stageLabel}`}
+                  </span>
+                </div>
+                {!isDemo && (
+                  <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                    {site.playerNear ? (
+                      <span className="px-1.5 py-0.5 rounded bg-[#2a542d] text-[#a7f5ab] text-[9.5px] font-extrabold">
+                        {site.workerCount === 0 ? 'Hold Click: DIY Build' : 'Hold Click: Help (+2×)'}
+                      </span>
+                    ) : (
+                      <span className="text-[9.5px] font-bold text-[#bfa782]">
+                        {site.workerCount === 0
+                          ? 'Walk near & Hold Click'
+                          : `${site.workerCount} worker${site.workerCount > 1 ? 's' : ''} active`}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-ui-interactive="true"
+                      data-testid={`btn-skip-site-${site.instanceId}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        e.currentTarget.blur();
+                        onSkipConstructionSite(site.instanceId);
+                      }}
+                      className="pointer-events-auto px-2 py-0.5 rounded-lg bg-[#d98524] hover:bg-[#ea9532] text-[#fff8eb] text-[10px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      Skip ({site.skipCostCoins}c)
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+      {/* Floating Plot Growth Bar & Water Indicator */}
+      {hud.activeModal === null && hud.plotHover && hud.plotHover.screen.visible && (
+        <div
+          data-testid="plot-hover-hud"
+          style={{
+            transform: `translate(${Math.round(hud.plotHover.screen.x)}px, ${Math.round(
+              hud.plotHover.screen.y
+            )}px) translate(-50%, -110%)`,
+          }}
+          className="fixed left-0 top-0 pointer-events-none will-change-transform"
+        >
+          <div className="px-3 py-1.5 rounded-xl border-2 border-[#e8c682]/85 bg-[#281a10]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.48)] min-w-[138px]">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#f7d06b] leading-none">
+                {hud.plotHover.isWithered
+                  ? 'Withered'
+                  : hud.plotHover.cropName ?? 'Tilled Soil'}
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums">
+                <WaterDropIcon className="w-3.5 h-3.5" wet={hud.plotHover.isWet} />
+                <span className={hud.plotHover.isWet ? 'text-[#8ad9ff]' : 'text-[#bda78c]'}>
+                  {hud.plotHover.waterPct}%
+                </span>
+              </span>
+            </div>
+
+            {hud.plotHover.cropName && !hud.plotHover.isWithered && (
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 h-2 rounded-full bg-[#19100a] overflow-hidden border border-[#e6c484]/25">
+                  <div
+                    style={{ width: `${hud.plotHover.growthPct}%` }}
+                    className={`h-full transition-all ${
+                      hud.plotHover.isReady ? 'bg-[#f7c948]' : 'bg-[#63c754]'
+                    }`}
+                  />
+                </div>
+                <span className="text-[10px] font-extrabold tabular-nums text-[#fff3d2]">
+                  {hud.plotHover.isReady ? 'READY' : `${hud.plotHover.growthPct}%`}
+                </span>
+              </div>
+            )}
+            {hud.plotHover.isWithered && (
+              <div className="text-[10.5px] font-bold text-[#e69a82]">Clear with Hoe or Sickle</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Stage 5: Floating Animal Inspector (when walking near an animal on foot) */}
+      {hud.activeModal === null && hud.hoveredAnimal && hud.hoveredAnimal.screen.visible && (() => {
+        const a = hud.hoveredAnimal;
+        const hpPct = Math.round((a.health / Math.max(1, a.maxHealth)) * 100);
+        const bars = [
+          { label: 'Food', val: a.hunger, color: a.hunger < 30 ? 'bg-[#e34b3b]' : 'bg-[#63c754]' },
+          { label: 'Water', val: a.thirst, color: a.thirst < 30 ? 'bg-[#e34b3b]' : 'bg-[#4fc3f7]' },
+          { label: 'Happy', val: a.happiness, color: 'bg-[#f7c948]' },
+          { label: 'Health', val: hpPct, color: a.sick ? 'bg-[#e34b3b]' : 'bg-[#e86d78]' },
+        ];
+        return (
+          <div
+            data-testid="animal-inspector"
+            style={{
+              transform: `translate(${Math.round(a.screen.x)}px, ${Math.round(
+                a.screen.y
+              )}px) translate(-50%, -112%)`,
+            }}
+            className="fixed left-0 top-0 pointer-events-none will-change-transform"
+          >
+            <div className="px-3 py-2 rounded-2xl border-2 border-[#e8c682] bg-[#281a10]/94 text-[#fff7e7] shadow-[0_8px_22px_rgba(14,7,2,0.58)] min-w-[196px]">
+              <div className="flex items-center gap-2 mb-1.5">
+                <div className="w-7 h-7 rounded-lg bg-[#3c2718] border border-[#e6c484]/40 flex items-center justify-center shrink-0">
+                  <AnimalIcon species={a.species} className="w-6 h-6" />
+                </div>
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-['Fredoka'] text-sm font-bold text-[#fff6df] truncate">
+                      {a.name}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-[#462f1d] text-[9.5px] font-extrabold uppercase text-[#f7d06b] shrink-0">
+                      {a.ageStage}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] font-bold text-[#d5bd95] truncate">
+                    {a.speciesName} · {a.stateLabel}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 mb-1.5">
+                {bars.map((b) => (
+                  <div key={b.label} className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[9.5px] font-extrabold text-[#e4cda5]">
+                      <span>{b.label}</span>
+                      <span className="tabular-nums">{b.val}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#170f09] overflow-hidden border border-[#e6c484]/20">
+                      <div style={{ width: `${b.val}%` }} className={`h-full ${b.color}`} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 mb-1">
+                {a.sick && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#6b2019] text-[#ffd4cf] text-[9.5px] font-extrabold uppercase">
+                    Sick · Use Medicine
+                  </span>
+                )}
+                {a.unenclosed && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#5e3d14] text-[#ffe19c] text-[9.5px] font-extrabold uppercase">
+                    Unenclosed · Shift Herd
+                  </span>
+                )}
+                {a.species === 'cow' && a.milkReady && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#234a5c] text-[#bceaff] text-[9.5px] font-extrabold uppercase">
+                    Milk Ready
+                  </span>
+                )}
+                {a.species === 'sheep' && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#42382b] text-[#f6ead3] text-[9.5px] font-extrabold uppercase">
+                    Wool {a.woolPct}%
+                  </span>
+                )}
+                {a.species === 'dog' && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#294a2b] text-[#bdf5be] text-[9.5px] font-extrabold uppercase">
+                    {a.dogStaying ? 'Staying' : 'Following'}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-[10px] font-bold text-[#c7b08a] border-t border-[#e6c484]/20 pt-1 text-center">
+                <strong className="text-[#ffe38e]">E</strong> Pet ·{' '}
+                <strong className="text-[#ffe38e]">2×E</strong> Rename · Left-Click Care
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Stage 5: Screen-Edge Tracking Arrow from Ranch Book "Find" */}
+      {hud.activeModal === null && hud.trackedAnimalArrow && (
+        <div
+          data-testid="track-arrow"
+          style={{
+            transform: `translate(${Math.round(hud.trackedAnimalArrow.screenX)}px, ${Math.round(
+              hud.trackedAnimalArrow.screenY
+            )}px) translate(-50%, -50%)`,
+          }}
+          className="fixed left-0 top-0 pointer-events-none will-change-transform z-20"
+        >
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border-2 border-[#f7c948] bg-[#2d1e13]/95 text-[#fff6df] shadow-[0_8px_20px_rgba(12,6,2,0.6)]">
+            <span
+              style={{ transform: `rotate(${Math.round(hud.trackedAnimalArrow.angleDeg)}deg)` }}
+              className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#f7c948] text-[#2d1e13] font-black text-xs shrink-0"
+            >
+              ➜
+            </span>
+            <div className="leading-none whitespace-nowrap">
+              <div className="font-['Fredoka'] text-xs font-bold text-[#ffe699]">
+                {hud.trackedAnimalArrow.animalName}
+              </div>
+              <div className="text-[10px] font-extrabold text-[#d8c19a] tabular-nums">
+                {hud.trackedAnimalArrow.speciesName} · {hud.trackedAnimalArrow.distanceMeters}m
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating World Interactable Prompt */}
+      {hud.activeModal === null && hud.activePrompt && hud.activePrompt.screen.visible && (
+        <div
+          style={{
+            transform: `translate(${Math.round(hud.activePrompt.screen.x)}px, ${Math.round(
+              hud.activePrompt.screen.y
+            )}px) translate(-50%, -115%)`,
+          }}
+          className="fixed left-0 top-0 pointer-events-none will-change-transform"
+        >
+          <div className="px-3.5 py-1.5 rounded-xl border-2 border-[#f4d48c] bg-[#2f1f13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.48)] text-center whitespace-nowrap">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#f7cb5e] leading-none mb-0.5">
+              {hud.activePrompt.label}
+            </div>
+            <div className="text-[13px] font-bold leading-tight">{hud.activePrompt.actionHint}</div>
+          </div>
+          <div className="w-2.5 h-2.5 bg-[#2f1f13] border-r-2 border-b-2 border-[#f4d48c] rotate-45 mx-auto -mt-1.5" />
+        </div>
+      )}
+
+      {/* Floating "Press F to drive" Vehicle Boarding Prompt */}
+      {hud.activeModal === null &&
+        !hud.driving &&
+        hud.nearbyVehiclePrompt &&
+        hud.nearbyVehiclePrompt.screen.visible && (
+          <div
+            data-testid="vehicle-enter-prompt"
+            style={{
+              transform: `translate(${Math.round(hud.nearbyVehiclePrompt.screen.x)}px, ${Math.round(
+                hud.nearbyVehiclePrompt.screen.y
+              )}px) translate(-50%, -115%)`,
+            }}
+            className="fixed left-0 top-0 pointer-events-none will-change-transform"
+          >
+            <div className="px-3.5 py-1.5 rounded-xl border-2 border-[#7ee081] bg-[#1f2c1b]/94 text-[#f5ffef] shadow-[0_6px_18px_rgba(12,18,8,0.52)] text-center whitespace-nowrap">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#9cf29e] leading-none mb-0.5">
+                {hud.nearbyVehiclePrompt.label}
+              </div>
+              <div className="text-[13px] font-bold leading-tight">
+                {hud.nearbyVehiclePrompt.actionHint}
+              </div>
+            </div>
+            <div className="w-2.5 h-2.5 bg-[#1f2c1b] border-r-2 border-b-2 border-[#7ee081] rotate-45 mx-auto -mt-1.5" />
+          </div>
+        )}
+
+      {/* Long-Press F Circular Progress Ring (Exit Vehicle) */}
+      {hud.driving && hud.holdFProgress > 0.02 && (
+        <div
+          data-testid="hold-f-ring"
+          aria-label="Vehicle dismount hold progress"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5"
+        >
+          <div className="relative w-16 h-16 flex items-center justify-center rounded-full bg-[#2b1c11]/92 border-2 border-[#e8c682]/70 shadow-lg">
+            <svg viewBox="0 0 60 60" className="w-14 h-14 -rotate-90">
+              <circle
+                cx="30"
+                cy="30"
+                r={ringRadius}
+                fill="none"
+                stroke="rgba(255,244,218,0.22)"
+                strokeWidth="5"
+              />
+              <circle
+                cx="30"
+                cy="30"
+                r={ringRadius}
+                fill="none"
+                stroke="#f7c948"
+                strokeWidth="5"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+              />
+            </svg>
+            <span className="absolute font-['Fredoka'] text-lg font-bold text-[#fff6df]">F</span>
+          </div>
+          <span className="px-2.5 py-0.5 rounded-lg bg-[#2b1c11]/92 text-[#f7d586] text-[11px] font-extrabold uppercase tracking-wider">
+            Hold F to get off
+          </span>
+        </div>
+      )}
+
+      {/* TOP CENTER: Build Placement / Tool Banner, Legacy Placement Banner, Tutorial & Level-Up Banner */}
+      <div className="fixed top-[70px] left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[min(640px,calc(100vw-48px))] z-20">
+        {/* Stage 6: Build Placement Banner */}
+        {hud.buildPlacement && hud.activeModal === null && (
+          <div
+            data-testid="build-placement-banner"
+            data-ui-interactive="true"
+            className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl border-2 border-[#f7c948] bg-[#2b1d12]/96 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.62)]"
+          >
+            <div className="flex flex-col leading-tight min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-['Fredoka'] text-sm font-bold text-[#ffe494]">
+                  {hud.buildPlacement.isMoving ? 'Moving: ' : 'Building: '}
+                  {hud.buildPlacement.name}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${
+                    hud.buildPlacement.valid
+                      ? 'bg-[#264f2a] text-[#a6f5ab]'
+                      : 'bg-[#6b2019] text-[#ffc4bc]'
+                  }`}
+                >
+                  {hud.buildPlacement.valid ? 'Ready to Place' : hud.buildPlacement.reason ?? 'Blocked'}
+                </span>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="btn-cycle-grid"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleBuildGridMode();
+                  }}
+                  className="px-2 py-0.5 rounded-md bg-[#462f1e] hover:bg-[#5c3e27] border border-[#e6c484]/40 text-[#ffe3a3] text-[10px] font-extrabold uppercase cursor-pointer"
+                >
+                  Grid [X]: {hud.buildPlacement.gridMode}
+                </button>
+                <span className="text-[10.5px] font-bold text-[#d5bd95] tabular-nums">
+                  {hud.buildPlacement.rotationDeg}°
+                </span>
+              </div>
+
+              {hud.buildPlacement.isLineMode && hud.buildPlacement.linePieceCount > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                  <span className="px-1.5 py-0.5 rounded bg-[#462f1e] text-[#f7c948] text-[10px] font-extrabold tabular-nums">
+                    Line: {hud.buildPlacement.linePieceCount} piece{hud.buildPlacement.linePieceCount > 1 ? 's' : ''}
+                  </span>
+                  {hud.buildPlacement.lineTotalMaterials.map((m) => (
+                    <span
+                      key={m.itemId}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold tabular-nums ${
+                        m.have >= m.need
+                          ? 'bg-[#234525] text-[#a6f5ab]'
+                          : 'bg-[#63221a] text-[#ffc4bc]'
+                      }`}
+                    >
+                      {m.name}: {m.have}/{m.need}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="text-[11px] font-bold text-[#e6cca1] mt-0.5">
+                {hud.buildPlacement.isLineMode
+                  ? hud.buildPlacement.lineStarted
+                    ? 'Click End Point to Place Line · Right-Click / Esc Cancel'
+                    : 'Click Start Point (or Hold Shift) · Wheel/R Rotate · Right-Click Cancel'
+                  : 'Click Place · Hold Shift Multi-Place · Wheel/R Rotate · Right-Click / Esc Cancel'}
+              </div>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="btn-cancel-build"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCancelBuildMode();
+              }}
+              className="px-2.5 py-1 rounded-xl bg-[#5e2920] hover:bg-[#783428] text-[#ffe9e3] text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* Stage 6: Active Build Tool Mode Banner (Demolish / Move / Rotate / Paint) */}
+        {!hud.buildPlacement && hud.buildToolMode !== 'none' && hud.activeModal === null && (
+          <div
+            data-testid="build-tool-banner"
+            data-ui-interactive="true"
+            className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl border-2 border-[#f7c948] bg-[#2b1d12]/96 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.58)]"
+          >
+            <div className="flex flex-col leading-tight">
+              <span className="font-['Fredoka'] text-sm font-bold text-[#ffe494] capitalize">
+                Build Tool: {hud.buildToolMode}
+              </span>
+              <span className="text-[11px] font-bold text-[#e6cca1]">
+                {hud.buildToolMode === 'demolish' && 'Click a built structure to demolish (65% material refund)'}
+                {hud.buildToolMode === 'move' && 'Click a built structure to pick it up and relocate it'}
+                {hud.buildToolMode === 'rotate' && 'Click a built structure to rotate it 90°'}
+                {hud.buildToolMode === 'paint' && 'Click a painted building to apply your selected wall & roof colors'}
+              </span>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="btn-cancel-build-tool"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCancelBuildMode();
+              }}
+              className="px-2.5 py-1 rounded-xl bg-[#5e2920] hover:bg-[#783428] text-[#ffe9e3] text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              Done (RMB / Esc)
+            </button>
+          </div>
+        )}
+
+        {hud.placement && hud.activeModal === null && (
+          <div
+            data-testid="placement-banner"
+            data-ui-interactive="true"
+            className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl border-2 border-[#f7c948] bg-[#2b1d12]/96 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.58)]"
+          >
+            <div className="flex flex-col leading-tight">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-['Fredoka'] text-sm font-bold text-[#ffe494]">
+                  Placing: {hud.placement.name} ({hud.placement.price}c)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${
+                    hud.placement.valid
+                      ? 'bg-[#264f2a] text-[#a6f5ab]'
+                      : 'bg-[#6b2019] text-[#ffc4bc]'
+                  }`}
+                >
+                  {hud.placement.valid ? 'Ready to Place' : hud.placement.reason ?? 'Blocked'}
+                </span>
+                <span className="text-[10.5px] font-bold text-[#d5bd95] tabular-nums">
+                  {hud.placement.rotationDeg}°
+                </span>
+              </div>
+              <div className="text-[11px] font-bold text-[#e6cca1] mt-0.5">
+                Wheel Rotate 15° · Left-Click Place · Right-Click / Esc Cancel
+              </div>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="btn-cancel-placement"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCancelStructurePlacement();
+              }}
+              className="px-2.5 py-1 rounded-xl bg-[#5e2920] hover:bg-[#783428] text-[#ffe9e3] text-xs font-extrabold cursor-pointer shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {!hud.placement &&
+          !hud.buildPlacement &&
+          hud.buildToolMode === 'none' &&
+          !hud.buildMenuOpen &&
+          !hud.tutorial.dismissed &&
+          !hud.tutorial.completed && (
+          <div
+            data-testid="tutorial-bar"
+            data-ui-interactive="true"
+            className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border-2 border-[#f4d48c]/85 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_8px_20px_rgba(16,9,3,0.42)]"
+          >
+            <span className="px-2 py-0.5 rounded-lg bg-[#523721] border border-[#f7c948]/55 text-[#ffe18c] text-[10px] font-extrabold uppercase tracking-wider shrink-0 tabular-nums">
+              {hud.tutorial.stepIndex + 1}/{hud.tutorial.totalSteps}
+            </span>
+            <span className="text-[12.5px] font-bold leading-snug text-[#fff6e3]">
+              {hud.tutorial.text}
+            </span>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onDismissTutorial();
+              }}
+              aria-label="Dismiss Tutorial"
+              title="Dismiss Tutorial (T)"
+              className="w-6 h-6 rounded-lg bg-[#462f1e] hover:bg-[#5c3e27] text-[#e6c484] flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {hud.unlockBanner && (
+          <div
+            data-testid="unlock-banner"
+            className="px-4 py-2.5 rounded-2xl border-2 border-[#ffe28a] bg-[#3b2612]/96 text-[#fff8e6] shadow-[0_12px_28px_rgba(12,6,2,0.58)] flex items-center gap-2.5"
+          >
+            <Sparkles className="w-5 h-5 text-[#ffd24d] shrink-0" />
+            <div className="leading-tight">
+              <div className="font-['Fredoka'] text-base font-bold text-[#ffe28a]">
+                {hud.unlockBanner.title}
+              </div>
+              <div className="text-xs font-semibold text-[#f7e8ca]">{hud.unlockBanner.subtitle}</div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* TOP LEFT: Coins + Level/XP Bar + F3 Debug */}
+      <div className="fixed top-4 left-4 flex flex-col items-start gap-2">
+        <div className="flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.38)] min-w-[178px]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CoinIcon className="w-7 h-7 text-[14px]" />
+              <div className="flex flex-col leading-none">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484]">
+                  Coins
+                </span>
+                <span
+                  data-testid="hud-coins"
+                  className="font-['Fredoka'] text-[22px] font-bold tabular-nums text-[#fff6df] mt-0.5"
+                >
+                  {Math.round(hud.coins)}
+                </span>
+              </div>
+            </div>
+            {showCoinDelta && hud.coinDelta !== 0 && (
+              <span
+                key={hud.coinDeltaSeq}
+                className={`font-['Fredoka'] text-sm font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
+                  hud.coinDelta > 0
+                    ? 'bg-[#2a4d2c] text-[#98f29b]'
+                    : 'bg-[#542820] text-[#ffb0a2]'
+                }`}
+              >
+                {hud.coinDelta > 0 ? `+${hud.coinDelta}` : hud.coinDelta}
+              </span>
+            )}
+          </div>
+
+          {/* Farmer Level & XP Bar */}
+          <div className="pt-1 border-t border-[#e6c484]/20">
+            <div className="flex items-center justify-between text-[10.5px] font-extrabold mb-1">
+              <span data-testid="hud-level" className="text-[#f7c948] uppercase tracking-wider">
+                Lv. {hud.level}
+              </span>
+              <span className="text-[#d6be96] tabular-nums">
+                {hud.xp} / {hud.xpForNextLevel} XP
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-[#1a110a] overflow-hidden border border-[#e6c484]/25">
+              <div
+                style={{ width: `${Math.round(hud.xpProgress * 100)}%` }}
+                className="h-full bg-[#5ec756] transition-all duration-300"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Stage 5: Compact Ranch Event Notification Feed (max 3 items) */}
+        {hud.notifications.length > 0 && (
+          <div
+            data-testid="notification-feed"
+            aria-label="Ranch Notifications"
+            className="flex flex-col gap-1.5 max-w-[270px]"
+          >
+            {hud.notifications.slice(0, 3).map((n) => {
+              const accent =
+                n.tone === 'warn'
+                  ? 'border-l-[#e86048] text-[#ffd7ce]'
+                  : n.tone === 'happy'
+                    ? 'border-l-[#63c754] text-[#d6fad4]'
+                    : n.tone === 'product'
+                      ? 'border-l-[#f7c948] text-[#fff0bf]'
+                      : 'border-l-[#e6c484] text-[#f5e7cc]';
+              return (
+                <div
+                  key={n.id}
+                  className={`px-3 py-1.5 rounded-xl border border-[#e6c484]/40 border-l-4 bg-[#261910]/92 text-[11.5px] font-bold leading-snug shadow-md ${accent}`}
+                >
+                  {n.text}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* F3 Debug Overlay (Hidden by default) */}
+        {hud.showDebug && (
+          <aside
+            data-testid="debug-overlay"
+            aria-label="Debug Telemetry Overlay"
+            className="px-3.5 py-2.5 rounded-xl border border-[#e6c484]/65 bg-[#1e150e]/92 text-[#f6e8cc] font-mono text-[11.5px] leading-relaxed shadow-lg tabular-nums min-w-[235px]"
+          >
+            <div className="text-[#f7c948] font-bold text-[10px] uppercase tracking-widest mb-1">
+              F3 Debug Telemetry
+            </div>
+            <div>FPS: {hud.debug.fps}</div>
+            <div>
+              Player: ({hud.debug.playerX.toFixed(2)}, {hud.debug.playerY.toFixed(2)},{' '}
+              {hud.debug.playerZ.toFixed(2)}) · {hud.debug.playerSpeed.toFixed(1)} m/s
+            </div>
+            <div>
+              Camera: ({hud.debug.cameraX.toFixed(2)}, {hud.debug.cameraY.toFixed(2)},{' '}
+              {hud.debug.cameraZ.toFixed(2)})
+            </div>
+            <div>
+              Land Radius: {hud.debug.playableRadius}m · Spawned: {hud.debug.spawnedCount}
+            </div>
+            <div className="text-[#c8b28e] border-t border-[#e6c484]/25 mt-1 pt-1">
+              Draws: {hud.debug.drawCalls} · Tris: {hud.debug.triangles} · Geos: {hud.debug.geometries} · Shadow: ±{hud.debug.shadowBounds}m
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* TOP RIGHT: Day/Night + Rain Clock + Utility Controls */}
+      <div className="fixed top-4 right-4 flex items-center gap-2">
+        <div
+          data-testid="hud-clock"
+          className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.38)]"
+        >
+          {hud.isRaining ? <RainIcon className="w-5 h-5" /> : <SunMoonIcon isNight={hud.isNight} />}
+          <div className="flex flex-col leading-none">
+            <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484]">
+              Day {hud.day}
+              {hud.isRaining ? ' · Rain' : ''}
+            </span>
+            <span className="font-['Fredoka'] text-[18px] font-bold tabular-nums text-[#fff6df] mt-0.5">
+              {hud.timeText}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 pointer-events-auto">
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            data-testid="btn-build-menu"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleBuildMenu();
+            }}
+            aria-label="Open Build Menu"
+            title="Build Menu (B)"
+            className={`relative h-10 px-2.5 rounded-xl border-2 flex items-center gap-1.5 shadow-md transition-colors cursor-pointer ${
+              hud.buildMenuOpen || hud.buildPlacement || hud.buildToolMode !== 'none'
+                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
+                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+            }`}
+          >
+            <Hammer className="w-4 h-4 text-[#f7c948]" />
+            <span className="font-['Fredoka'] text-xs font-bold tracking-wide">Build</span>
+            <span className="px-1 py-0.2 rounded bg-[#1e130b] text-[9.5px] font-extrabold text-[#e6c484]">
+              B
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            data-testid="btn-ranch-book"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleRanchBook();
+            }}
+            aria-label="Open Ranch Book"
+            title="Ranch Book — Animals (K)"
+            className={`relative w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+              hud.activeModal === 'ranch_book'
+                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
+                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+            }`}
+          >
+            <BookOpen className="w-5 h-5" />
+            {hud.animals.length > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f7c948] border border-[#3d250f] text-[#2b1a0c] text-[10px] font-extrabold leading-[16px] text-center tabular-nums">
+                {hud.animals.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            data-testid="btn-inventory"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleInventory();
+            }}
+            aria-label="Open Inventory"
+            title="Inventory (I / Tab)"
+            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+              hud.activeModal === 'inventory'
+                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
+                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+            }`}
+          >
+            <Backpack className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleHelp();
+            }}
+            aria-label="Toggle Controls Help"
+            title="Controls Help (H)"
+            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+              hud.showHelp
+                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
+                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+            }`}
+          >
+            <HelpCircle className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
+            aria-label={hud.muted ? 'Unmute Audio' : 'Mute Audio'}
+            title="Mute / Unmute (M)"
+            className="w-10 h-10 rounded-xl border-2 border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2] flex items-center justify-center shadow-md transition-colors cursor-pointer"
+          >
+            {hud.muted ? <VolumeX className="w-5 h-5 text-[#eb7c6c]" /> : <Volume2 className="w-5 h-5" />}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPause();
+            }}
+            aria-label="Pause Game"
+            title="Pause (Esc)"
+            className="w-10 h-10 rounded-xl border-2 border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2] flex items-center justify-center shadow-md transition-colors cursor-pointer"
+          >
+            <Pause className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible In-Game Controls Help Panel (Toggle with H) */}
+      {hud.showHelp && (
+        <div className="fixed top-[74px] right-4">
+          <ControlsHelpPanel compact onClose={onToggleHelp} />
+        </div>
+      )}
+
+      {/* Action / Status Toast */}
+      {hud.toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="hud-toast"
+          className={`fixed left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl border-2 border-[#f4d48c] bg-[#2d1e13]/94 text-[#fff7e6] font-['Fredoka'] text-[15px] font-semibold tracking-wide shadow-[0_8px_20px_rgba(16,9,3,0.42)] whitespace-nowrap z-30 ${
+            hud.buildMenuOpen ? 'bottom-[388px]' : 'bottom-[134px]'
+          }`}
+        >
+          {hud.toast.text}
+        </div>
+      )}
+
+      {/* Developer Console Command Box (Backtick Key) */}
+      {hud.consoleOpen && (
+        <div
+          data-ui-interactive="true"
+          data-testid="dev-console"
+          className="pointer-events-auto fixed bottom-[122px] left-4 w-[min(470px,calc(100vw-32px))] rounded-2xl border-2 border-[#f4d48c]/85 bg-[#1b130d]/95 text-[#f6ead3] p-3 shadow-[0_14px_32px_rgba(10,5,1,0.65)] z-40"
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#f7c948]">
+              Dev Console (` to close)
+            </span>
+            <button
+              type="button"
+              onClick={onCloseConsole}
+              aria-label="Close Developer Console"
+              className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#3b291a] hover:bg-[#4f3825] text-[#f3dfb8] cursor-pointer"
+            >
+              Esc
+            </button>
+          </div>
+          <div
+            ref={consoleLogRef}
+            className="font-mono text-[11px] text-[#d8c4a0] space-y-0.5 max-h-[86px] overflow-y-auto mb-2 pr-1 select-text"
+          >
+            {hud.consoleLog.map((line, idx) => (
+              <div key={idx} className="break-words">
+                {line}
+              </div>
+            ))}
+          </div>
+          <form onSubmit={handleConsoleSubmit} className="flex items-center gap-1.5">
+            <label htmlFor="dev-console-input" className="sr-only">
+              Developer Console Command
+            </label>
+            <input
+              id="dev-console-input"
+              ref={consoleInputRef}
+              type="text"
+              value={cmdText}
+              onChange={(e) => setCmdText(e.target.value)}
+              placeholder="materials | unlockbuild | instantbuild | build barn | build small_cabin | money 5000"
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#2d1f14] border border-[#e6c484]/45 text-[#fff6e3] font-mono text-xs placeholder-[#9d8565] focus:outline-none focus:border-[#f7c948]"
+            />
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-lg bg-[#d95b2b] hover:bg-[#e56838] text-[#fff8eb] font-mono text-xs font-bold cursor-pointer"
+            >
+              Run
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* BOTTOM RIGHT: Stage 4 Vehicle Dashboard HUD (Appears ONLY while driving!) */}
+      {hud.driving && (() => {
+        const d = hud.driving;
+        const speedFrac = Math.min(1, d.speedKmh / Math.max(1, d.maxSpeedKmh));
+        const needleDeg = -125 + speedFrac * 250;
+        const lowFuel = !d.isHorseDrawn && d.fuelPct <= 20;
+        const fuelColor = d.isHorseDrawn
+          ? 'bg-[#63c754]'
+          : d.fuelPct <= 15
+            ? 'bg-[#e34b3b]'
+            : d.fuelPct <= 40
+              ? 'bg-[#f5a623]'
+              : 'bg-[#5ec756]';
+
+        return (
+          <section
+            data-testid="vehicle-hud"
+            aria-label="Vehicle Dashboard"
+            className="fixed bottom-4 right-4 flex flex-col items-end gap-2 max-w-[300px]"
+          >
+            {/* Status Chips: Attachment / Combine / Garage */}
+            {(d.attachmentName || d.combineTankCapacity > 0 || d.parkedInGarage) && (
+              <div className="flex flex-col items-end gap-1.5 w-full">
+                {d.parkedInGarage && (
+                  <div className="px-2.5 py-1 rounded-xl border border-[#8ce388]/80 bg-[#213820]/94 text-[#c2f7bd] text-[11px] font-extrabold uppercase tracking-wider">
+                    Parked in Garage · Protected
+                  </div>
+                )}
+
+                {d.attachmentName && (
+                  <div
+                    data-testid="vehicle-attachment-hud"
+                    className="w-full px-3 py-2 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/94 text-[#fff7e7] shadow-md"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+                      <span className="text-[#f7c948] truncate">{d.attachmentName}</span>
+                      {d.attachmentId !== 'trailer' ? (
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider ${
+                            d.attachmentLowered
+                              ? 'bg-[#2c5c2e] text-[#a7f5aa]'
+                              : 'bg-[#4f3925] text-[#e6cca1]'
+                          }`}
+                        >
+                          {d.attachmentLowered ? 'Working (R)' : 'Raised (R)'}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-[#d9c19c] tabular-nums">
+                          Cargo: {d.cargoCount} items
+                        </span>
+                      )}
+                    </div>
+
+                    {d.sprayerWaterPct !== null && (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <WaterDropIcon className="w-3.5 h-3.5" wet={d.sprayerWaterPct > 0} />
+                        <div className="flex-1 h-2 rounded-full bg-[#16222c] overflow-hidden border border-[#72c6f5]/30">
+                          <div
+                            style={{ width: `${d.sprayerWaterPct}%` }}
+                            className="h-full bg-[#4fc3f7]"
+                          />
+                        </div>
+                        <span className="text-[10.5px] font-extrabold text-[#9ee0ff] tabular-nums">
+                          {d.sprayerWaterPct}%
+                        </span>
+                      </div>
+                    )}
+
+                    {d.seederSeedCount !== null && (
+                      <div className="mt-1 flex items-center justify-between text-[11px] font-bold text-[#e6d1ab]">
+                        <span>Seed: {d.seederCropName}</span>
+                        <span
+                          className={`tabular-nums font-extrabold ${
+                            d.seederSeedCount > 0 ? 'text-[#9cf29e]' : 'text-[#f29183]'
+                          }`}
+                        >
+                          {d.seederSeedCount} left
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {d.combineTankCapacity > 0 && (
+                  <div
+                    data-testid="combine-tank-hud"
+                    className="w-full px-3 py-2 rounded-2xl border-2 border-[#f7c948]/85 bg-[#2d1e13]/94 text-[#fff7e7] shadow-md"
+                  >
+                    <div className="flex items-center justify-between text-xs font-extrabold mb-1">
+                      <span className="text-[#f7c948]">Grain Tank</span>
+                      <span className="tabular-nums text-[#fff5df]">
+                        {d.combineTankCount} / {d.combineTankCapacity}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#1a110a] overflow-hidden border border-[#e6c484]/25">
+                      <div
+                        style={{
+                          width: `${Math.round(
+                            (d.combineTankCount / Math.max(1, d.combineTankCapacity)) * 100
+                          )}%`,
+                        }}
+                        className="h-full bg-[#f7c948] transition-all"
+                      />
+                    </div>
+                    {d.canUnloadCombine && (
+                      <div className="mt-1 text-[11px] font-extrabold text-[#9cf29e]">
+                        Press E to Unload Harvest!
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Main Speedometer + Fuel Card */}
+            <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border-2 border-[#e6c484]/85 bg-[#2d1e13]/94 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.52)]">
+              {/* Round Analog SVG Speedometer */}
+              <div className="relative w-[76px] h-[76px] shrink-0">
+                <svg viewBox="0 0 80 80" className="w-full h-full">
+                  <circle cx="40" cy="40" r="36" fill="#1b120b" stroke="#e6c484" strokeWidth="2.5" />
+                  <path
+                    d="M 16 58 A 28 28 0 1 1 64 58"
+                    fill="none"
+                    stroke="rgba(230,196,132,0.22)"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 16 58 A 28 28 0 1 1 64 58"
+                    fill="none"
+                    stroke={d.boosting ? '#ff8b3d' : '#f7c948'}
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray="134"
+                    strokeDashoffset={134 * (1 - speedFrac)}
+                  />
+                  {/* Needle */}
+                  <g transform={`rotate(${needleDeg.toFixed(1)} 40 40)`}>
+                    <line
+                      x1="40"
+                      y1="40"
+                      x2="40"
+                      y2="15"
+                      stroke="#ff6b4a"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                    />
+                  </g>
+                  <circle cx="40" cy="40" r="4" fill="#f7c948" stroke="#2d1e13" strokeWidth="1.4" />
+                </svg>
+                <div className="absolute inset-x-0 bottom-1.5 flex flex-col items-center leading-none">
+                  <span
+                    data-testid="vehicle-speed"
+                    className="font-['Fredoka'] text-base font-bold tabular-nums text-[#fff6df]"
+                  >
+                    {d.speedKmh}
+                  </span>
+                  <span className="text-[8.5px] font-extrabold uppercase tracking-wider text-[#d9bc8e]">
+                    km/h
+                  </span>
+                </div>
+              </div>
+
+              {/* Right Column: Name, Gear, Fuel Bar, Headlight/Boost Flags */}
+              <div className="flex flex-col gap-1.5 min-w-[148px]">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-['Fredoka'] text-sm font-bold text-[#fff5df] truncate">
+                    {d.name}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#47301e] border border-[#e6c484]/40 text-[10px] font-extrabold text-[#ffe18c] tabular-nums">
+                    {d.gear}
+                  </span>
+                </div>
+
+                {/* Fuel Gauge */}
+                <div>
+                  <div className="flex items-center justify-between text-[10px] font-extrabold mb-0.5">
+                    <span className={lowFuel ? 'text-[#ff8b7d]' : 'text-[#e6c484]'}>
+                      {d.isHorseDrawn ? 'STAMINA' : lowFuel ? 'LOW FUEL' : 'FUEL'}
+                    </span>
+                    <span data-testid="vehicle-fuel" className="tabular-nums text-[#fff4dc]">
+                      {d.isHorseDrawn ? 'No Fuel' : `${d.fuelPct}%`}
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-[#19100a] overflow-hidden border border-[#e6c484]/30">
+                    <div
+                      style={{ width: `${d.fuelPct}%` }}
+                      className={`h-full transition-all ${fuelColor}`}
+                    />
+                  </div>
+                </div>
+
+                {/* Compact Badges: Lights / Boost / Hold F */}
+                <div className="flex items-center justify-between gap-1 text-[9.5px] font-extrabold uppercase tracking-wider">
+                  <span className={d.headlightsOn ? 'text-[#ffe68a]' : 'text-[#9d8768]'}>
+                    L · Lights {d.headlightsOn ? 'ON' : 'OFF'}
+                  </span>
+                  {d.allowsBoost && (
+                    <span className={d.boosting ? 'text-[#ff9c54]' : 'text-[#b59c79]'}>
+                      Shift · Boost
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Key Hints Strip */}
+            <div className="px-2.5 py-1 rounded-xl bg-[#24170e]/90 border border-[#e6c484]/45 text-[10px] font-bold text-[#ead3ae] text-right">
+              Hold <strong className="text-[#ffe28a]">F</strong> Exit ·{' '}
+              <strong className="text-[#ffe28a]">Q</strong> Horn ·{' '}
+              <strong className="text-[#ffe28a]">Space</strong> Brake
+              {d.canAttach && (
+                <>
+                  {' '}
+                  · <strong className="text-[#ffe28a]">G</strong> Hitch ·{' '}
+                  <strong className="text-[#ffe28a]">R</strong> Lift
+                </>
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* BOTTOM CENTER: Held Item / Water Gauge / Seed Switcher + 9-Slot Hotbar (hidden while Build Menu is open) */}
+      {!hud.buildMenuOpen && (
+      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
+        <div className="flex items-center gap-2 flex-wrap justify-center">
+          {!hud.driving && heldDef && (
+            <div className="px-3 py-0.5 rounded-lg bg-[#2d1e13]/92 border border-[#e6c484]/55 text-[#ffe6a7] text-xs font-bold tracking-wide">
+              {heldDef.name}
+              {heldStack && heldStack.count > 1 ? ` (x${heldStack.count})` : ''} · Left-Click to Use
+            </div>
+          )}
+
+          {/* Watering Can Gauge */}
+          {holdingWaterCan && (
+            <div
+              data-testid="water-can-bar"
+              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#203342]/92 border border-[#72c6f5]/70 text-[#dff5ff] text-xs font-bold"
+            >
+              <WaterDropIcon className="w-3.5 h-3.5" wet={hud.waterLevel > 0} />
+              <div className="w-16 h-2 rounded-full bg-[#101c26] overflow-hidden">
+                <div
+                  style={{ width: `${waterPct}%` }}
+                  className="h-full bg-[#4fc3f7] transition-all"
+                />
+              </div>
+              <span className="tabular-nums text-[11px]">{waterPct}%</span>
+            </div>
+          )}
+
+          {/* Quick Seed Selector when player owns multiple seed types */}
+          {holdingSeed && ownedSeedTypes.length > 1 && (
+            <div className="pointer-events-auto flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#2d1e13]/92 border border-[#e6c484]/50">
+              {ownedSeedTypes.map(({ cropId }) => (
+                <button
+                  key={cropId}
+                  type="button"
+                  tabIndex={-1}
+                  data-ui-interactive="true"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSelectSeedCrop(cropId);
+                  }}
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-bold transition-colors cursor-pointer ${
+                    hud.selectedSeedId === cropId
+                      ? 'bg-[#f7c948] text-[#2d1e13]'
+                      : 'text-[#e8d5b5] hover:bg-[#49301e]'
+                  }`}
+                >
+                  {CROPS[cropId].name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 9-Slot Hotbar */}
+        <div
+          role="toolbar"
+          aria-label="Inventory Hotbar"
+          className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 shadow-[0_8px_22px_rgba(16,9,3,0.45)]"
+        >
+          {hud.slots.slice(0, 9).map((slot, idx) => {
+            const active = idx === hud.selectedSlot;
+            const def = slot ? ITEMS[slot.itemId] : null;
+            const isWaterCanSlot = slot?.itemId === 'watering_can';
+
+            return (
+              <button
+                key={idx}
+                type="button"
+                tabIndex={-1}
+                data-ui-interactive="true"
+                data-testid={`hotbar-slot-${idx}`}
+                aria-label={def && slot ? `Slot ${idx + 1}: ${def.name} x${slot.count}` : `Slot ${idx + 1}: Empty`}
+                aria-pressed={active}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSelectSlot(idx);
+                }}
+                className={`relative w-[50px] h-[50px] rounded-xl border-2 flex items-center justify-center transition-transform cursor-pointer ${
+                  active
+                    ? 'border-[#f7c948] bg-[#523721] -translate-y-0.5 shadow-[inset_0_0_0_1px_rgba(255,235,165,0.45)]'
+                    : 'border-[#7a583a] bg-[#3a2618] hover:bg-[#472f1e]'
+                }`}
+              >
+                <span className="absolute top-0.5 left-1 text-[9.5px] font-extrabold text-[#e6c484]/80 leading-none tabular-nums">
+                  {idx + 1}
+                </span>
+                {slot && <ItemIcon kind={slot.itemId} className="w-7 h-7 mt-0.5" />}
+                {slot && slot.count > 1 && (
+                  <span className="absolute bottom-0.5 right-1 px-1 rounded bg-[#1d120a]/90 text-[#fff6df] text-[9.5px] font-extrabold leading-tight tabular-nums">
+                    {slot.count}
+                  </span>
+                )}
+                {isWaterCanSlot && (
+                  <span className="absolute bottom-1 left-1.5 right-1.5 h-1 rounded-full bg-[#13222e] overflow-hidden">
+                    <span
+                      style={{ width: `${waterPct}%` }}
+                      className="block h-full bg-[#4fc3f7]"
+                    />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      )}
+    </div>
+  );
+};

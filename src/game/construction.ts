@@ -1,0 +1,1376 @@
+import * as THREE from 'three';
+import type {
+  BuildGridMode,
+  BuildPlacementHudState,
+  BuildToolMode,
+  Collider,
+  ConstructionSiteHud,
+  ItemId,
+} from './config';
+import { CONFIG } from './config';
+import type { MaterialLibrary } from './materials';
+import { BUILD_CATALOG, type BuildCatalogItem } from './buildCatalog';
+import {
+  computeLinePlacementSegments,
+  computeMaterialChecklist,
+  computeSkipCoins,
+  evaluateStageTransform,
+  normalizeAngleRad,
+  ROAD_STAGE_LABELS,
+  scaleMaterials,
+  snapWorldPosition,
+  STAGE_LABELS,
+  type LineSegmentPlacement,
+  type StageAnimStyle,
+} from './buildLogic';
+import {
+  applyBuildingColors,
+  buildConstructionSiteProps,
+  buildNpcBuilderRig,
+  buildRoadRollerModel,
+  type ConstructionSiteProps,
+  type NpcBuilderRig,
+  type RoadRollerRig,
+} from './buildMeshes';
+import type { ParticlePool } from './particles';
+import type { AudioEngine } from './audio';
+import type { FenceSegment2D } from './animalLogic';
+
+export interface SerializedBuiltSite {
+  instanceId: string;
+  buildId: string;
+  x: number;
+  z: number;
+  rotationY: number;
+  status: 'constructing' | 'complete' | 'demolishing';
+  progress: number;
+  workerCount: number;
+  wallColor?: number;
+  roofColor?: number;
+  level: number;
+  conditionPct: number;
+  gateOpen?: boolean;
+  fill?: number;
+}
+
+interface StagedPart {
+  mesh: THREE.Mesh;
+  basePosY: number;
+  baseScale: THREE.Vector3;
+  stage: number;
+  anim: StageAnimStyle;
+}
+
+interface ActiveWorker {
+  rig: NpcBuilderRig;
+  angle: number;
+  speed: number;
+  state: 'walk_to_pile' | 'carry_to_site' | 'hammer' | 'saw';
+  timer: number;
+  targetX: number;
+  targetZ: number;
+  pileIdx: number;
+}
+
+export interface BuiltSite {
+  instanceId: string;
+  buildId: string;
+  def: BuildCatalogItem;
+  x: number;
+  z: number;
+  rotationY: number;
+  status: 'constructing' | 'complete' | 'demolishing';
+  progress: number; // 0..1
+  buildTime: number;
+  workerCount: number; // 0..3
+  wallColor: number;
+  roofColor: number;
+  level: number;
+  conditionPct: number;
+  gateOpen: boolean;
+  fill: number;
+  root: THREE.Group;
+  modelGroup: THREE.Group;
+  stagedParts: StagedPart[];
+  stageCount: number;
+  siteProps: ConstructionSiteProps | null;
+  workers: ActiveWorker[];
+  roller: RoadRollerRig | null;
+  sfxTimer: number;
+  particleTimer: number;
+  completionBounce: number;
+  gateAnim: number;
+}
+
+export interface PlacementContext {
+  playableRadius: number;
+  isOnWater: (x: number, z: number) => boolean;
+  isBlockedByWorld: (x: number, z: number, halfW: number, halfD: number) => string | null;
+  availableMaterials: Record<string, number>;
+  workerFee: number;
+  playerCoins: number;
+  instantBuild: boolean;
+}
+
+export interface ConstructionCallbacks {
+  onSiteCompleted: (site: BuiltSite) => void;
+  onSiteDemolished: (site: BuiltSite) => void;
+  onSound?: (kind: 'hammer' | 'saw' | 'complete' | 'demolish') => void;
+}
+
+function createHatchedLockedTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.16)';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(-16, 48);
+    ctx.lineTo(48, -16);
+    ctx.moveTo(0, 64);
+    ctx.lineTo(64, 0);
+    ctx.moveTo(16, 80);
+    ctx.lineTo(80, 16);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(22, 22);
+  return tex;
+}
+
+export class ConstructionManager {
+  public readonly root = new THREE.Group();
+  public readonly sites: BuiltSite[] = [];
+  private nextId = 1;
+
+  private readonly mats: MaterialLibrary;
+  private readonly particles: ParticlePool;
+  private readonly audio: AudioEngine;
+  private readonly callbacks: ConstructionCallbacks;
+
+  // Overhead electric pole wires
+  private readonly wireGroup = new THREE.Group();
+  private readonly wireMat: THREE.MeshStandardMaterial;
+
+  // Placement ghost & line preview
+  private readonly ghostContainer = new THREE.Group();
+  private ghostMesh: THREE.Group | null = null;
+  private ghostFootprint: THREE.Mesh | null = null;
+  private readonly linePreviewGroup = new THREE.Group();
+  private readonly ghostValidMat: THREE.MeshBasicMaterial;
+  private readonly ghostInvalidMat: THREE.MeshBasicMaterial;
+  private readonly outlineValidMat: THREE.MeshBasicMaterial;
+  private readonly outlineInvalidMat: THREE.MeshBasicMaterial;
+
+  // Hatched locked-land ring
+  private lockedRing: THREE.Mesh | null = null;
+  private lockedRingRadius = -1;
+  private readonly lockedRingMat: THREE.MeshBasicMaterial;
+  private readonly lockedRingTex: THREE.CanvasTexture | null;
+
+  // Tool hover highlight ring
+  private readonly toolHighlight: THREE.Mesh;
+  private readonly toolHighlightMat: THREE.MeshBasicMaterial;
+
+  // Active placement state
+  public activeBuildId: string | null = null;
+  public movingSiteId: string | null = null;
+  public gridMode: BuildGridMode = 'normal';
+  public rotationY = 0;
+  public cursorX = 0;
+  public cursorZ = 0;
+  public placementValid = false;
+  public placementReason: string | null = null;
+  public lineStart: { x: number; z: number } | null = null;
+  public lineSegments: LineSegmentPlacement[] = [];
+
+  constructor(
+    mats: MaterialLibrary,
+    particles: ParticlePool,
+    audio: AudioEngine,
+    callbacks: ConstructionCallbacks
+  ) {
+    this.mats = mats;
+    this.particles = particles;
+    this.audio = audio;
+    this.callbacks = callbacks;
+
+    this.root.name = 'stage6-construction-root';
+    this.wireGroup.name = 'electric-pole-wires';
+    this.root.add(this.wireGroup);
+    this.root.add(this.ghostContainer);
+    this.root.add(this.linePreviewGroup);
+
+    this.wireMat = mats.getFlatMaterial(0x1f2429, 0.65, 0.35);
+
+    this.ghostValidMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+    this.ghostInvalidMat = new THREE.MeshBasicMaterial({
+      color: 0xf87171,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    this.outlineValidMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    this.outlineInvalidMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+    });
+
+    this.lockedRingTex = createHatchedLockedTexture();
+    this.lockedRingMat = new THREE.MeshBasicMaterial({
+      ...(this.lockedRingTex ? { map: this.lockedRingTex } : { color: 0xef4444 }),
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.toolHighlightMat = new THREE.MeshBasicMaterial({
+      color: 0xf87171,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    this.toolHighlight = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      this.toolHighlightMat
+    );
+    this.toolHighlight.rotation.x = -Math.PI / 2;
+    this.toolHighlight.position.y = 0.08;
+    this.toolHighlight.visible = false;
+    this.root.add(this.toolHighlight);
+  }
+
+  public setLockedRingVisible(visible: boolean, playableRadius: number): void {
+    if (!visible) {
+      if (this.lockedRing) this.lockedRing.visible = false;
+      return;
+    }
+    if (!this.lockedRing || Math.abs(this.lockedRingRadius - playableRadius) > 0.25) {
+      if (this.lockedRing) {
+        this.root.remove(this.lockedRing);
+        this.lockedRing.geometry.dispose();
+      }
+      const outer = CONFIG.world.islandRadius + 1.5;
+      const inner = Math.min(outer - 1.5, Math.max(4, playableRadius));
+      const geo = new THREE.RingGeometry(inner, outer, 48);
+      this.lockedRing = new THREE.Mesh(geo, this.lockedRingMat);
+      this.lockedRing.rotation.x = -Math.PI / 2;
+      this.lockedRing.position.y = 0.065;
+      this.lockedRing.renderOrder = 3;
+      this.root.add(this.lockedRing);
+      this.lockedRingRadius = playableRadius;
+    }
+    this.lockedRing.visible = true;
+  }
+
+  public updateToolHover(
+    toolMode: BuildToolMode,
+    worldX: number,
+    worldZ: number
+  ): BuiltSite | null {
+    if (
+      toolMode !== 'demolish' &&
+      toolMode !== 'move' &&
+      toolMode !== 'rotate' &&
+      toolMode !== 'paint'
+    ) {
+      this.toolHighlight.visible = false;
+      return null;
+    }
+    const site = this.findSiteAtPoint(worldX, worldZ, 1.1);
+    if (!site || site.status === 'demolishing') {
+      this.toolHighlight.visible = false;
+      return null;
+    }
+    this.toolHighlight.visible = true;
+    this.toolHighlight.position.set(site.x, 0.085, site.z);
+    this.toolHighlight.rotation.z = -site.rotationY;
+    this.toolHighlight.scale.set(site.def.size.width + 0.55, site.def.size.depth + 0.55, 1);
+    if (toolMode === 'demolish') this.toolHighlightMat.color.setHex(0xef4444);
+    else if (toolMode === 'paint') this.toolHighlightMat.color.setHex(0x38bdf8);
+    else this.toolHighlightMat.color.setHex(0xf59e0b);
+    return site;
+  }
+
+  public cycleGridMode(): BuildGridMode {
+    if (this.gridMode === 'normal') this.gridMode = 'fine';
+    else if (this.gridMode === 'fine') this.gridMode = 'free';
+    else this.gridMode = 'normal';
+    return this.gridMode;
+  }
+
+  public startPlacement(buildId: string, movingSiteId: string | null = null): boolean {
+    const def = BUILD_CATALOG[buildId];
+    if (!def) return false;
+    this.cancelPlacement();
+    this.activeBuildId = buildId;
+    this.movingSiteId = movingSiteId;
+    this.lineStart = null;
+    this.lineSegments = [];
+
+    const ghost = def.build(this.mats);
+    ghost.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.material = this.ghostValidMat;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      }
+    });
+    this.ghostMesh = ghost;
+    this.ghostContainer.add(ghost);
+
+    // Footprint ground outline
+    const fpGeo = new THREE.PlaneGeometry(def.size.width + 0.2, def.size.depth + 0.2);
+    const fp = new THREE.Mesh(fpGeo, this.outlineValidMat);
+    fp.rotation.x = -Math.PI / 2;
+    fp.position.y = 0.075;
+    this.ghostFootprint = fp;
+    this.ghostContainer.add(fp);
+
+    return true;
+  }
+
+  public cancelPlacement(): void {
+    this.activeBuildId = null;
+    this.movingSiteId = null;
+    this.lineStart = null;
+    this.lineSegments = [];
+    if (this.ghostMesh) {
+      this.ghostContainer.remove(this.ghostMesh);
+      this.ghostMesh = null;
+    }
+    if (this.ghostFootprint) {
+      this.ghostContainer.remove(this.ghostFootprint);
+      this.ghostFootprint.geometry.dispose();
+      this.ghostFootprint = null;
+    }
+    this.clearLinePreview();
+  }
+
+  private clearLinePreview(): void {
+    while (this.linePreviewGroup.children.length > 0) {
+      this.linePreviewGroup.remove(this.linePreviewGroup.children[0]);
+    }
+  }
+
+  public rotatePlacement(direction: 1 | -1, fineOverride: boolean): void {
+    const def = this.activeBuildId ? BUILD_CATALOG[this.activeBuildId] : null;
+    const stepDeg = fineOverride ? 15 : def?.rotateStepDeg ?? 15;
+    this.rotationY = normalizeAngleRad(this.rotationY + direction * ((stepDeg * Math.PI) / 180));
+  }
+
+  private validateSingleSpot(
+    def: BuildCatalogItem,
+    x: number,
+    z: number,
+    rotationY: number,
+    ctx: PlacementContext,
+    ignoreSiteId: string | null = null
+  ): string | null {
+    const dist = Math.hypot(x, z);
+    const maxR = ctx.playableRadius - Math.max(def.size.width, def.size.depth) * 0.32;
+    if (dist > maxR) {
+      return 'Outside unlocked land — expand your ranch!';
+    }
+    const onWater = ctx.isOnWater(x, z);
+    if (onWater && !def.allowWater) {
+      return 'Cannot build on water (use Timber Road Bridge)';
+    }
+
+    const cos = Math.abs(Math.cos(rotationY));
+    const sin = Math.abs(Math.sin(rotationY));
+    const halfW = (def.size.width * cos + def.size.depth * sin) * 0.48;
+    const halfD = (def.size.width * sin + def.size.depth * cos) * 0.48;
+
+    const worldBlock = ctx.isBlockedByWorld(x, z, halfW, halfD);
+    if (worldBlock) return worldBlock;
+
+    // Check overlap with existing built sites (roads can sit cleanly under gates/signs/lamps)
+    for (const s of this.sites) {
+      if (s.instanceId === ignoreSiteId || s.status === 'demolishing') continue;
+      if (def.isRoad && (s.def.isGate || s.def.colliderType === 'circle')) continue;
+      if (s.def.isRoad && (def.isGate || def.colliderType === 'circle')) continue;
+
+      const sCos = Math.abs(Math.cos(s.rotationY));
+      const sSin = Math.abs(Math.sin(s.rotationY));
+      const sHalfW = (s.def.size.width * sCos + s.def.size.depth * sSin) * 0.44;
+      const sHalfD = (s.def.size.width * sSin + s.def.size.depth * sCos) * 0.44;
+
+      // Allow fences & roads to connect snugly end-to-end
+      const pad = def.isFence || def.isRoad ? -0.35 : 0.1;
+      if (
+        Math.abs(x - s.x) < halfW + sHalfW + pad &&
+        Math.abs(z - s.z) < halfD + sHalfD + pad
+      ) {
+        return `Overlaps ${s.def.name}`;
+      }
+    }
+
+    return null;
+  }
+
+  public updatePlacementCursor(
+    rawX: number,
+    rawZ: number,
+    ctx: PlacementContext,
+    shiftHeld: boolean
+  ): BuildPlacementHudState | null {
+    if (!this.activeBuildId) return null;
+    const def = BUILD_CATALOG[this.activeBuildId];
+    if (!def) return null;
+
+    const snapped = snapWorldPosition(rawX, rawZ, this.gridMode);
+    this.cursorX = snapped.x;
+    this.cursorZ = snapped.z;
+
+    const isLineCapable =
+      !this.movingSiteId &&
+      (def.placementStyle === 'road_line' || def.placementStyle === 'fence_line');
+
+    // Compute segments (1 if single or line not started, N if line started)
+    if (isLineCapable && this.lineStart) {
+      const mode = def.placementStyle === 'road_line' ? 'road' : 'fence';
+      this.lineSegments = computeLinePlacementSegments(
+        this.lineStart.x,
+        this.lineStart.z,
+        this.cursorX,
+        this.cursorZ,
+        def.lineStep ?? 3.0,
+        mode,
+        def.id
+      );
+    } else {
+      this.lineSegments = [
+        { buildId: def.id, x: this.cursorX, z: this.cursorZ, rotationY: this.rotationY },
+      ];
+    }
+
+    // Validate every segment
+    let reason: string | null = null;
+    for (const seg of this.lineSegments) {
+      const segDef = BUILD_CATALOG[seg.buildId] ?? def;
+      const err = this.validateSingleSpot(
+        segDef,
+        seg.x,
+        seg.z,
+        seg.rotationY,
+        ctx,
+        this.movingSiteId
+      );
+      if (err) {
+        reason = err;
+        break;
+      }
+    }
+
+    // Check materials & coins (skip material check when moving an existing building)
+    const pieceCount = this.lineSegments.length;
+    const totalReq = this.movingSiteId ? [] : scaleMaterials(def.materials, pieceCount);
+    const checklist = computeMaterialChecklist(totalReq, ctx.availableMaterials);
+    if (!reason && !this.movingSiteId && !checklist.canAfford) {
+      const firstMissing = checklist.items.find((i) => !i.ok);
+      reason = firstMissing
+        ? `Need ${firstMissing.missing} more ${firstMissing.name}`
+        : 'Not enough building materials';
+    }
+    if (!reason && this.movingSiteId && ctx.playerCoins < CONFIG.building.moveFee) {
+      reason = `Need ${CONFIG.building.moveFee}c move fee`;
+    }
+    if (!reason && !this.movingSiteId && ctx.workerFee > 0 && ctx.playerCoins < ctx.workerFee) {
+      reason = `Need ${ctx.workerFee}c to hire crew`;
+    }
+
+    this.placementValid = reason === null;
+    this.placementReason = reason;
+
+    // Update ghost visual
+    const ghostMat = this.placementValid ? this.ghostValidMat : this.ghostInvalidMat;
+    const outlineMat = this.placementValid ? this.outlineValidMat : this.outlineInvalidMat;
+
+    if (this.lineStart && isLineCapable) {
+      if (this.ghostMesh) this.ghostMesh.visible = false;
+      if (this.ghostFootprint) this.ghostFootprint.visible = false;
+      this.rebuildLinePreviewVisual(ghostMat);
+    } else {
+      this.clearLinePreview();
+      if (this.ghostMesh) {
+        this.ghostMesh.visible = true;
+        this.ghostMesh.position.set(this.cursorX, 0.03, this.cursorZ);
+        this.ghostMesh.rotation.y = this.rotationY;
+        this.ghostMesh.traverse((o) => {
+          if (o instanceof THREE.Mesh) o.material = ghostMat;
+        });
+      }
+      if (this.ghostFootprint) {
+        this.ghostFootprint.visible = true;
+        this.ghostFootprint.position.set(this.cursorX, 0.075, this.cursorZ);
+        this.ghostFootprint.rotation.z = -this.rotationY;
+        this.ghostFootprint.material = outlineMat;
+      }
+    }
+
+    return {
+      buildId: def.id,
+      name: def.name,
+      category: def.category,
+      valid: this.placementValid,
+      reason: this.placementReason,
+      rotationDeg: Math.round((this.rotationY * 180) / Math.PI) % 360,
+      gridMode: this.gridMode,
+      isLineMode: isLineCapable,
+      lineStarted: this.lineStart !== null,
+      linePieceCount: pieceCount,
+      lineTotalMaterials: checklist.items.map((i) => ({
+        itemId: i.itemId,
+        name: i.name,
+        need: i.need,
+        have: i.have,
+      })),
+      workerFee: this.movingSiteId ? CONFIG.building.moveFee : ctx.workerFee,
+      isMoving: this.movingSiteId !== null,
+      isChainShift: shiftHeld,
+    };
+  }
+
+  private rebuildLinePreviewVisual(mat: THREE.Material): void {
+    this.clearLinePreview();
+    for (const seg of this.lineSegments) {
+      const def = BUILD_CATALOG[seg.buildId];
+      if (!def) continue;
+      const box = new THREE.Mesh(
+        this.mats.geo.box(def.size.width * 0.94, Math.max(0.24, def.size.height * 0.7), def.size.depth * 0.94),
+        mat
+      );
+      box.position.set(seg.x, Math.max(0.14, def.size.height * 0.35), seg.z);
+      box.rotation.y = seg.rotationY;
+      this.linePreviewGroup.add(box);
+    }
+  }
+
+  /**
+   * Spawns a new construction site (or instant completed building if `instant` is true).
+   */
+  public spawnSite(
+    buildId: string,
+    x: number,
+    z: number,
+    rotationY: number,
+    options: {
+      workerCount: number;
+      instant?: boolean;
+      wallColor?: number;
+      roofColor?: number;
+      instanceId?: string;
+      initialProgress?: number;
+      status?: 'constructing' | 'complete' | 'demolishing';
+      level?: number;
+      gateOpen?: boolean;
+      fill?: number;
+    }
+  ): BuiltSite | null {
+    const def = BUILD_CATALOG[buildId];
+    if (!def) return null;
+
+    const instanceId = options.instanceId ?? `bldg_${this.nextId++}`;
+    const numMatch = /^bldg_(\d+)$/.exec(instanceId);
+    if (numMatch) {
+      this.nextId = Math.max(this.nextId, Number(numMatch[1]) + 1);
+    }
+
+    const root = new THREE.Group();
+    root.position.set(x, 0, z);
+    root.rotation.y = rotationY;
+
+    const modelGroup = def.build(this.mats);
+    const wallColor = options.wallColor ?? def.defaultWallColor ?? 0xc58d52;
+    const roofColor = options.roofColor ?? def.defaultRoofColor ?? 0x5c3c28;
+    if (def.supportsPaint) {
+      applyBuildingColors(modelGroup, wallColor, roofColor, this.mats);
+    }
+    root.add(modelGroup);
+
+    // Collect staged parts
+    const stagedParts: StagedPart[] = [];
+    let maxStage = 0;
+    modelGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const stage = typeof obj.userData.buildStage === 'number' ? obj.userData.buildStage : 0;
+      const anim: StageAnimStyle = obj.userData.stageAnim ?? 'rise';
+      if (stage > maxStage) maxStage = stage;
+      stagedParts.push({
+        mesh: obj,
+        basePosY: obj.position.y,
+        baseScale: obj.scale.clone(),
+        stage,
+        anim,
+      });
+    });
+
+    const isComplete = options.instant || options.status === 'complete';
+    const status: BuiltSite['status'] = isComplete
+      ? 'complete'
+      : options.status ?? 'constructing';
+    const progress = isComplete ? 1 : Math.max(0, Math.min(0.99, options.initialProgress ?? 0.02));
+
+    const site: BuiltSite = {
+      instanceId,
+      buildId,
+      def,
+      x,
+      z,
+      rotationY,
+      status,
+      progress,
+      buildTime: def.buildTime,
+      workerCount: Math.max(0, Math.min(3, Math.floor(options.workerCount))),
+      wallColor,
+      roofColor,
+      level: options.level ?? 1,
+      conditionPct: 100,
+      gateOpen: options.gateOpen ?? false,
+      fill: options.fill ?? 0,
+      root,
+      modelGroup,
+      stagedParts,
+      stageCount: maxStage + 1,
+      siteProps: null,
+      workers: [],
+      roller: null,
+      sfxTimer: 0.4 + Math.random() * 0.6,
+      particleTimer: 0.25 + Math.random() * 0.35,
+      completionBounce: isComplete ? 0.35 : 0,
+      gateAnim: options.gateOpen ? 1 : 0,
+    };
+
+    if (status === 'constructing') {
+      this.attachSitePropsAndWorkers(site);
+    }
+    this.applyStagedVisuals(site);
+    this.applyGateTransform(site);
+
+    this.root.add(root);
+    this.sites.push(site);
+
+    if (status === 'complete' && def.isUtility === 'electric_pole') {
+      this.rebuildPowerWires();
+    }
+
+    return site;
+  }
+
+  private attachSitePropsAndWorkers(site: BuiltSite): void {
+    const props = buildConstructionSiteProps(
+      site.def.size.width,
+      site.def.size.depth,
+      site.def.size.height,
+      this.mats
+    );
+    site.siteProps = props;
+    site.root.add(props.root);
+
+    // Spawn mini road roller for roads!
+    if (site.def.isRoad) {
+      const roller = buildRoadRollerModel(this.mats);
+      roller.root.position.set(0, 0, -site.def.size.depth * 0.4);
+      site.roller = roller;
+      site.root.add(roller.root);
+    }
+
+    // Spawn 1..3 NPC builders if hired
+    for (let i = 0; i < site.workerCount; i++) {
+      const rig = buildNpcBuilderRig(this.mats, i);
+      const angle = (i / Math.max(1, site.workerCount)) * Math.PI * 2;
+      const rad = Math.max(site.def.size.width, site.def.size.depth) * 0.56 + 0.65;
+      rig.root.position.set(Math.cos(angle) * rad, 0, Math.sin(angle) * rad);
+      site.root.add(rig.root);
+      site.workers.push({
+        rig,
+        angle,
+        speed: 2.1 + i * 0.25,
+        state: i % 2 === 0 ? 'hammer' : 'walk_to_pile',
+        timer: 1.0 + Math.random() * 1.6,
+        targetX: Math.cos(angle) * rad,
+        targetZ: Math.sin(angle) * rad,
+        pileIdx: i % 3,
+      });
+    }
+  }
+
+  private detachSitePropsAndWorkers(site: BuiltSite): void {
+    if (site.siteProps) {
+      site.root.remove(site.siteProps.root);
+      site.siteProps = null;
+    }
+    if (site.roller) {
+      site.root.remove(site.roller.root);
+      site.roller = null;
+    }
+    for (const w of site.workers) {
+      site.root.remove(w.rig.root);
+    }
+    site.workers.length = 0;
+  }
+
+  private applyStagedVisuals(site: BuiltSite): void {
+    const count = Math.max(1, site.stageCount);
+    const scaled = site.progress * count;
+
+    for (const part of site.stagedParts) {
+      const localP = Math.max(0, Math.min(1, scaled - part.stage));
+      const tr = evaluateStageTransform(localP, part.anim);
+      part.mesh.visible = tr.visible;
+      part.mesh.scale.set(
+        part.baseScale.x * tr.scaleX,
+        part.baseScale.y * tr.scaleY,
+        part.baseScale.z * tr.scaleZ
+      );
+      part.mesh.position.y = part.basePosY + tr.offsetY;
+    }
+
+    // Shrink material piles & update 3D sign progress bar
+    if (site.siteProps) {
+      const remain = Math.max(0.05, 1 - site.progress);
+      site.siteProps.materialPiles.forEach((pile, idx) => {
+        const threshold = Math.max(0, 1 - site.progress * 1.15 - idx * 0.08);
+        pile.visible = threshold > 0.04;
+        pile.scale.set(1, Math.max(0.15, threshold), 1);
+      });
+      site.siteProps.progressFill.scale.x = Math.max(0.02, site.progress);
+      site.siteProps.progressFill.position.x = -0.455 * (1 - site.progress);
+      if (site.siteProps.scaffolding) {
+        site.siteProps.scaffolding.visible =
+          (site.def.size.width >= 3.2 || site.def.size.height >= 3.2) &&
+          site.progress > 0.12 &&
+          remain > 0.06;
+      }
+    }
+  }
+
+  private applyGateTransform(site: BuiltSite): void {
+    const pivot = site.modelGroup.userData.gatePivot as THREE.Object3D | undefined;
+    if (!pivot) return;
+    if (site.buildId === 'road_gate') {
+      // Lift barrier arm upwards smoothly
+      pivot.rotation.z = site.gateAnim * 1.28;
+    } else {
+      // Swing pasture gate open
+      pivot.rotation.y = site.gateAnim * 1.48;
+    }
+  }
+
+  public toggleGate(instanceId: string): boolean {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || !site.def.isGate || site.status !== 'complete') return false;
+    site.gateOpen = !site.gateOpen;
+    this.audio.playGateCreak();
+    return site.gateOpen;
+  }
+
+  public paintSite(instanceId: string, wallHex: number, roofHex: number): boolean {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || !site.def.supportsPaint) return false;
+    site.wallColor = wallHex;
+    site.roofColor = roofHex;
+    applyBuildingColors(site.modelGroup, wallHex, roofHex, this.mats);
+    this.audio.playPaintBrush();
+    this.particles.burst(site.x, 1.4, site.z, 12, wallHex, 2.2, 0.55);
+    return true;
+  }
+
+  public rotateSite(instanceId: string, deltaDeg = 90): boolean {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status === 'demolishing') return false;
+    site.rotationY = normalizeAngleRad(site.rotationY + (deltaDeg * Math.PI) / 180);
+    site.root.rotation.y = site.rotationY;
+    this.audio.playUiClick();
+    return true;
+  }
+
+  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number): boolean {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status === 'demolishing') return false;
+    site.x = newX;
+    site.z = newZ;
+    site.rotationY = newRotY;
+    site.root.position.set(newX, 0, newZ);
+    site.root.rotation.y = newRotY;
+    site.completionBounce = 0.28;
+    this.particles.burst(newX, 0.6, newZ, 12, 0xd8c39e, 2.4, 0.5);
+    if (site.def.isUtility === 'electric_pole') {
+      this.rebuildPowerWires();
+    }
+    return true;
+  }
+
+  public startDemolish(instanceId: string): BuiltSite | null {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status === 'demolishing') return null;
+    site.status = 'demolishing';
+    if (!site.siteProps) {
+      const props = buildConstructionSiteProps(
+        site.def.size.width,
+        site.def.size.depth,
+        site.def.size.height,
+        this.mats
+      );
+      site.siteProps = props;
+      site.root.add(props.root);
+    }
+    this.audio.playDemolishCrumble();
+    this.particles.burst(site.x, 1.0, site.z, 16, 0xb8a082, 3.0, 0.65);
+    return site;
+  }
+
+  public upgradeSite(
+    instanceId: string,
+    targetBuildId: string,
+    workerCount: number,
+    instant: boolean
+  ): BuiltSite | null {
+    const idx = this.sites.findIndex((s) => s.instanceId === instanceId);
+    if (idx === -1) return null;
+    const old = this.sites[idx];
+    const targetDef = BUILD_CATALOG[targetBuildId];
+    if (!targetDef) return null;
+
+    // Remove old visual group and replace in-place with upgraded construction site
+    this.root.remove(old.root);
+    this.sites.splice(idx, 1);
+
+    const upgraded = this.spawnSite(targetBuildId, old.x, old.z, old.rotationY, {
+      workerCount: Math.max(1, workerCount),
+      instant,
+      wallColor: targetDef.defaultWallColor,
+      roofColor: targetDef.defaultRoofColor,
+      level: old.level + 1,
+      initialProgress: 0.15,
+    });
+    if (upgraded && instant) {
+      this.callbacks.onSiteCompleted(upgraded);
+    }
+    return upgraded;
+  }
+
+  public skipSiteConstruction(instanceId: string): BuiltSite | null {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status !== 'constructing') return null;
+    this.completeSite(site);
+    return site;
+  }
+
+  /**
+   * Player contributes manual hammering work to a nearby construction site
+   * (either solo DIY or helping hired builders for bonus speed).
+   */
+  public applyPlayerWork(instanceId: string, dt: number, isSolo: boolean): boolean {
+    const site = this.sites.find((s) => s.instanceId === instanceId);
+    if (!site || site.status !== 'constructing') return false;
+    const mult = isSolo
+      ? CONFIG.building.soloWorkMultiplier
+      : CONFIG.building.playerHelpBonus;
+    site.progress = Math.min(1, site.progress + (dt * mult) / Math.max(1.5, site.buildTime));
+    this.applyStagedVisuals(site);
+    if (site.progress >= 1) {
+      this.completeSite(site);
+    }
+    return true;
+  }
+
+  private completeSite(site: BuiltSite): void {
+    site.status = 'complete';
+    site.progress = 1;
+    site.completionBounce = 0.42;
+    this.detachSitePropsAndWorkers(site);
+    this.applyStagedVisuals(site);
+    this.audio.playBuildCompleteBell();
+    // Sparkle & celebration burst
+    this.particles.burst(site.x, 1.4, site.z, 22, 0xfde047, 3.4, 0.72);
+    this.particles.burst(site.x, 0.7, site.z, 12, 0x86efac, 2.6, 0.6);
+    if (site.def.isUtility === 'electric_pole') {
+      this.rebuildPowerWires();
+    }
+    this.callbacks.onSiteCompleted(site);
+  }
+
+  public update(dt: number, elapsedSec: number, playerX: number, playerZ: number): void {
+    const toRemove: BuiltSite[] = [];
+
+    for (const site of this.sites) {
+      // Windmill blade spin & campfire flicker on completed buildings
+      if (site.status === 'complete') {
+        const blades = site.modelGroup.userData.windmillBlades as THREE.Object3D | undefined;
+        if (blades) blades.rotation.z -= dt * 0.75;
+        const flame = site.modelGroup.userData.campfireFlame as THREE.Object3D | undefined;
+        if (flame) {
+          flame.scale.set(
+            0.9 + Math.sin(elapsedSec * 12 + site.x) * 0.12,
+            0.88 + Math.cos(elapsedSec * 15 + site.z) * 0.18,
+            0.9 + Math.sin(elapsedSec * 11) * 0.12
+          );
+        }
+        // Smooth gate swing animation
+        const targetGate = site.gateOpen ? 1 : 0;
+        if (Math.abs(site.gateAnim - targetGate) > 0.005) {
+          site.gateAnim += (targetGate - site.gateAnim) * Math.min(1, dt * 8);
+          this.applyGateTransform(site);
+        }
+      }
+
+      // Completion bounce spring
+      if (site.completionBounce > 0) {
+        site.completionBounce = Math.max(0, site.completionBounce - dt);
+        const t = site.completionBounce / 0.42;
+        const spring = 1 + Math.sin(t * Math.PI * 2) * 0.075 * t;
+        site.modelGroup.scale.set(spring, 1 / Math.sqrt(spring), spring);
+        if (site.completionBounce <= 0.001) {
+          site.modelGroup.scale.set(1, 1, 1);
+        }
+      }
+
+      if (site.status === 'constructing') {
+        const tier = CONFIG.building.workerTiers[site.workerCount] ?? CONFIG.building.workerTiers[0];
+        if (tier.speedMultiplier > 0) {
+          site.progress = Math.min(
+            1,
+            site.progress + (dt * tier.speedMultiplier) / Math.max(1.5, site.buildTime)
+          );
+          this.applyStagedVisuals(site);
+        }
+
+        // Animate NPC builders around construction site
+        this.updateSiteWorkers(site, dt, elapsedSec);
+
+        // Animate mini road roller back and forth along road piece
+        if (site.roller) {
+          const zTravel = Math.sin(elapsedSec * 2.2) * (site.def.size.depth * 0.36);
+          site.roller.root.position.z = zTravel;
+          site.roller.drum.rotation.x += dt * 6.5;
+          site.roller.beacon.scale.setScalar(0.9 + Math.sin(elapsedSec * 10) * 0.2);
+        }
+
+        // Periodic construction dust / sawdust + hammer/saw SFX when workers are active
+        if (site.workerCount > 0) {
+          site.particleTimer -= dt;
+          if (site.particleTimer <= 0) {
+            site.particleTimer = 0.42 + Math.random() * 0.4;
+            const ox = (Math.random() - 0.5) * site.def.size.width * 0.7;
+            const oz = (Math.random() - 0.5) * site.def.size.depth * 0.7;
+            const col = Math.random() < 0.55 ? 0xd9c29c : 0xe5b878;
+            this.particles.burst(site.x + ox, 0.7 + site.progress * 1.4, site.z + oz, 4, col, 1.5, 0.42);
+          }
+
+          const distToPlayer = Math.hypot(playerX - site.x, playerZ - site.z);
+          if (distToPlayer < 22) {
+            site.sfxTimer -= dt;
+            if (site.sfxTimer <= 0) {
+              site.sfxTimer = 0.75 + Math.random() * 0.85;
+              if (Math.random() < 0.68) this.audio.playHammerKnock();
+              else this.audio.playSawRasp();
+            }
+          }
+        }
+
+        if (site.progress >= 1) {
+          this.completeSite(site);
+        }
+      } else if (site.status === 'demolishing') {
+        const demolishSpeed = 1 / Math.max(1.6, Math.min(4.0, site.buildTime * 0.22));
+        site.progress = Math.max(0, site.progress - dt * demolishSpeed);
+        this.applyStagedVisuals(site);
+
+        site.particleTimer -= dt;
+        if (site.particleTimer <= 0) {
+          site.particleTimer = 0.22;
+          this.particles.burst(site.x, 0.8, site.z, 6, 0xb9a286, 2.6, 0.5);
+        }
+
+        if (site.progress <= 0.005) {
+          toRemove.push(site);
+        }
+      }
+    }
+
+    for (const dead of toRemove) {
+      this.detachSitePropsAndWorkers(dead);
+      this.root.remove(dead.root);
+      const idx = this.sites.indexOf(dead);
+      if (idx !== -1) this.sites.splice(idx, 1);
+      if (dead.def.isUtility === 'electric_pole') {
+        this.rebuildPowerWires();
+      }
+      this.callbacks.onSiteDemolished(dead);
+    }
+  }
+
+  private updateSiteWorkers(site: BuiltSite, dt: number, elapsedSec: number): void {
+    const hw = Math.max(1.0, site.def.size.width * 0.52);
+    const hd = Math.max(1.0, site.def.size.depth * 0.52);
+
+    for (let i = 0; i < site.workers.length; i++) {
+      const w = site.workers[i];
+      w.timer -= dt;
+
+      if (w.state === 'walk_to_pile' || w.state === 'carry_to_site') {
+        const dx = w.targetX - w.rig.root.position.x;
+        const dz = w.targetZ - w.rig.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.2) {
+          const step = Math.min(dist, w.speed * dt);
+          w.rig.root.position.x += (dx / dist) * step;
+          w.rig.root.position.z += (dz / dist) * step;
+          w.rig.root.rotation.y = Math.atan2(dx, dz);
+          const swing = Math.sin(elapsedSec * 9.5 + i * 2) * 0.62;
+          w.rig.leftLeg.rotation.x = swing;
+          w.rig.rightLeg.rotation.x = -swing;
+          if (w.state === 'carry_to_site') {
+            w.rig.plankProp.visible = true;
+            w.rig.hammerProp.visible = false;
+            w.rig.leftArm.rotation.x = -0.95;
+            w.rig.rightArm.rotation.x = -0.95;
+          } else {
+            w.rig.plankProp.visible = false;
+            w.rig.hammerProp.visible = true;
+            w.rig.leftArm.rotation.x = -swing * 0.6;
+            w.rig.rightArm.rotation.x = swing * 0.6;
+          }
+        } else {
+          if (w.state === 'walk_to_pile') {
+            w.state = 'carry_to_site';
+            const edgeAngle = (i * 2.1 + elapsedSec * 0.5) % (Math.PI * 2);
+            w.targetX = Math.cos(edgeAngle) * (hw + 0.45);
+            w.targetZ = Math.sin(edgeAngle) * (hd + 0.45);
+            w.timer = 2.6;
+          } else {
+            w.state = Math.random() < 0.7 ? 'hammer' : 'saw';
+            w.timer = 1.6 + Math.random() * 1.4;
+          }
+        }
+      } else {
+        // Hammering or sawing facing the building center
+        w.rig.plankProp.visible = false;
+        w.rig.hammerProp.visible = true;
+        w.rig.root.rotation.y = Math.atan2(-w.rig.root.position.x, -w.rig.root.position.z);
+        w.rig.leftLeg.rotation.x = 0;
+        w.rig.rightLeg.rotation.x = 0;
+        if (w.state === 'hammer') {
+          w.rig.rightArm.rotation.x = -1.1 + Math.sin(elapsedSec * 15 + i * 1.7) * 0.85;
+          w.rig.leftArm.rotation.x = -0.35;
+        } else {
+          w.rig.rightArm.rotation.x = -0.85 + Math.sin(elapsedSec * 12 + i) * 0.35;
+          w.rig.leftArm.rotation.x = -0.6;
+        }
+        if (w.timer <= 0) {
+          w.state = 'walk_to_pile';
+          w.pileIdx = (w.pileIdx + 1) % 3;
+          w.targetX = w.pileIdx === 2 ? -hw - 0.55 : hw + 0.55;
+          w.targetZ = w.pileIdx === 0 ? hd * 0.45 : -hd * 0.35;
+          w.timer = 3.0;
+        }
+      }
+    }
+  }
+
+  /** Automatically connects overhead sagging wires between nearby completed Electric Poles. */
+  public rebuildPowerWires(): void {
+    while (this.wireGroup.children.length > 0) {
+      const ch = this.wireGroup.children[0];
+      this.wireGroup.remove(ch);
+      if (ch instanceof THREE.Mesh) ch.geometry.dispose();
+    }
+
+    const poles = this.sites.filter(
+      (s) => s.status === 'complete' && s.def.isUtility === 'electric_pole'
+    );
+    const maxWireDist = 19.0;
+
+    for (let i = 0; i < poles.length; i++) {
+      for (let j = i + 1; j < poles.length; j++) {
+        const a = poles[i];
+        const b = poles[j];
+        const dist = Math.hypot(b.x - a.x, b.z - a.z);
+        if (dist > maxWireDist || dist < 1.0) continue;
+
+        const yTop = 5.05;
+        const p0 = new THREE.Vector3(a.x, yTop, a.z);
+        const p1 = new THREE.Vector3((a.x + b.x) * 0.5, yTop - Math.min(0.95, dist * 0.05), (a.z + b.z) * 0.5);
+        const p2 = new THREE.Vector3(b.x, yTop, b.z);
+        const curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
+        const tubeGeo = new THREE.TubeGeometry(curve, 10, 0.032, 5, false);
+        const wire = new THREE.Mesh(tubeGeo, this.wireMat);
+        wire.castShadow = false;
+        wire.receiveShadow = false;
+        this.wireGroup.add(wire);
+      }
+    }
+  }
+
+  public findSiteAtPoint(x: number, z: number, extraMargin = 0.5): BuiltSite | null {
+    let best: BuiltSite | null = null;
+    let bestDist = Infinity;
+    for (const site of this.sites) {
+      const dx = x - site.x;
+      const dz = z - site.z;
+      const cos = Math.cos(-site.rotationY);
+      const sin = Math.sin(-site.rotationY);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const hw = site.def.size.width * 0.5 + extraMargin;
+      const hd = site.def.size.depth * 0.5 + extraMargin;
+      if (Math.abs(lx) <= hw && Math.abs(lz) <= hd) {
+        const d = Math.hypot(dx, dz);
+        if (d < bestDist) {
+          bestDist = d;
+          best = site;
+        }
+      }
+    }
+    return best;
+  }
+
+  public findNearestConstructingSite(x: number, z: number, maxDist = 5.0): BuiltSite | null {
+    let best: BuiltSite | null = null;
+    let bestD = maxDist;
+    for (const s of this.sites) {
+      if (s.status !== 'constructing') continue;
+      const reach = Math.max(s.def.size.width, s.def.size.depth) * 0.55 + 2.4;
+      const d = Math.hypot(x - s.x, z - s.z);
+      if (d <= Math.max(maxDist, reach) && d < bestD) {
+        bestD = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  public getColliders(): Collider[] {
+    const out: Collider[] = [];
+    for (const site of this.sites) {
+      if (site.status === 'demolishing') continue;
+      if (site.def.colliderType === 'none') continue;
+      if (site.def.isGate && site.gateOpen && site.status === 'complete') continue;
+      if (site.def.isUtility === 'garage' && site.status === 'complete') {
+        // Drive-in garage has walls on back/left/right, open front (+Z)
+        const cos = Math.cos(site.rotationY);
+        const sin = Math.sin(site.rotationY);
+        const toW = (lx: number, lz: number) => ({
+          x: site.x + lx * cos + lz * sin,
+          z: site.z - lx * sin + lz * cos,
+        });
+        const back = toW(0, -3.0);
+        const left = toW(-3.65, 0);
+        const right = toW(3.65, 0);
+        out.push({ kind: 'box', id: `${site.instanceId}_back`, x: back.x, z: back.z, halfW: 3.7, halfD: 0.35, rotationY: site.rotationY });
+        out.push({ kind: 'box', id: `${site.instanceId}_l`, x: left.x, z: left.z, halfW: 0.35, halfD: 3.0, rotationY: site.rotationY });
+        out.push({ kind: 'box', id: `${site.instanceId}_r`, x: right.x, z: right.z, halfW: 0.35, halfD: 3.0, rotationY: site.rotationY });
+        continue;
+      }
+      if (site.def.colliderType === 'circle') {
+        out.push({
+          kind: 'circle',
+          id: site.instanceId,
+          x: site.x,
+          z: site.z,
+          radius: Math.max(0.35, Math.min(site.def.size.width, site.def.size.depth) * 0.44),
+        });
+      } else {
+        out.push({
+          kind: 'box',
+          id: site.instanceId,
+          x: site.x,
+          z: site.z,
+          halfW: site.def.size.width * 0.46,
+          halfD: site.def.size.depth * 0.46,
+          rotationY: site.rotationY,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Returns fence segments compatible with Stage 5 animal pasture detection! */
+  public getFenceSegments(): FenceSegment2D[] {
+    const segs: FenceSegment2D[] = [];
+    for (const s of this.sites) {
+      if (s.status !== 'complete' || !s.def.isFence) continue;
+      segs.push({
+        id: s.instanceId,
+        x: s.x,
+        z: s.z,
+        rotationY: s.rotationY,
+        length: Math.max(2.6, s.def.size.width),
+        isGate: Boolean(s.def.isGate),
+        gateOpen: s.gateOpen,
+      });
+    }
+    return segs;
+  }
+
+  /** Returns extra livestock shelter capacities contributed by completed Stage 6 farm buildings. */
+  public getShelterCapacities(): Record<string, number> {
+    const caps: Record<string, number> = {
+      chicken: 0,
+      sheep: 0,
+      cow: 0,
+      pig: 0,
+      horse: 0,
+    };
+    for (const s of this.sites) {
+      if (s.status !== 'complete') continue;
+      if (s.buildId === 'barn') {
+        caps.cow += 6;
+        caps.sheep += 8;
+      } else if (s.buildId === 'big_barn') {
+        caps.cow += 12;
+        caps.sheep += 14;
+      } else if (s.def.shelterSpecies && s.def.shelterCapacity) {
+        caps[s.def.shelterSpecies] = (caps[s.def.shelterSpecies] ?? 0) + s.def.shelterCapacity;
+      }
+    }
+    return caps;
+  }
+
+  public getCompletedByUtility(
+    kind: NonNullable<BuildCatalogItem['isUtility']>
+  ): BuiltSite[] {
+    return this.sites.filter((s) => s.status === 'complete' && s.def.isUtility === kind);
+  }
+
+  public hasCompletedGarage(): boolean {
+    return this.sites.some((s) => s.status === 'complete' && s.def.isUtility === 'garage');
+  }
+
+  public isInsideBuiltGarage(x: number, z: number): boolean {
+    for (const g of this.getCompletedByUtility('garage')) {
+      const dx = x - g.x;
+      const dz = z - g.z;
+      if (Math.hypot(dx, dz) < 4.1) return true;
+    }
+    return false;
+  }
+
+  public getConstructionHudList(
+    playerX: number,
+    playerZ: number,
+    project: (pos: THREE.Vector3) => { x: number; y: number; visible: boolean }
+  ): ConstructionSiteHud[] {
+    const out: ConstructionSiteHud[] = [];
+    const scratch = new THREE.Vector3();
+    for (const s of this.sites) {
+      if (s.status === 'complete') continue;
+      const labels = s.def.isRoad ? ROAD_STAGE_LABELS : STAGE_LABELS;
+      const stageIdx = Math.min(s.stageCount - 1, Math.floor(s.progress * s.stageCount));
+      const stageLabel =
+        s.status === 'demolishing'
+          ? 'Demolishing…'
+          : labels[Math.min(labels.length - 1, stageIdx)] ?? 'Building…';
+      const remainSec = (1 - s.progress) * s.buildTime;
+      const reach = Math.max(s.def.size.width, s.def.size.depth) * 0.55 + 3.0;
+      const playerNear = Math.hypot(playerX - s.x, playerZ - s.z) <= reach;
+      scratch.set(s.x, Math.max(1.8, s.def.size.height * 0.6 + 0.9), s.z);
+      out.push({
+        instanceId: s.instanceId,
+        buildId: s.buildId,
+        name: s.def.name,
+        status: s.status,
+        progressPct: Math.round(s.progress * 100),
+        stageIndex: stageIdx + 1,
+        stageCount: s.stageCount,
+        stageLabel,
+        workerCount: s.workerCount,
+        skipCostCoins: computeSkipCoins(remainSec),
+        playerNear,
+        screen: project(scratch),
+      });
+    }
+    return out;
+  }
+
+  public serialize(): SerializedBuiltSite[] {
+    return this.sites
+      .filter((s) => s.status !== 'demolishing')
+      .map((s) => ({
+        instanceId: s.instanceId,
+        buildId: s.buildId,
+        x: Number(s.x.toFixed(2)),
+        z: Number(s.z.toFixed(2)),
+        rotationY: Number(s.rotationY.toFixed(3)),
+        status: s.status,
+        progress: Number(s.progress.toFixed(3)),
+        workerCount: s.workerCount,
+        wallColor: s.wallColor,
+        roofColor: s.roofColor,
+        level: s.level,
+        conditionPct: s.conditionPct,
+        gateOpen: s.gateOpen,
+        fill: s.fill,
+      }));
+  }
+
+  public deserialize(list: SerializedBuiltSite[]): void {
+    this.clearAll();
+    for (const item of list) {
+      this.spawnSite(item.buildId, item.x, item.z, item.rotationY, {
+        instanceId: item.instanceId,
+        workerCount: item.workerCount ?? 1,
+        status: item.status === 'complete' ? 'complete' : 'constructing',
+        initialProgress: item.progress ?? 1,
+        instant: item.status === 'complete',
+        wallColor: item.wallColor,
+        roofColor: item.roofColor,
+        level: item.level ?? 1,
+        gateOpen: item.gateOpen ?? false,
+        fill: item.fill ?? 0,
+      });
+    }
+    this.rebuildPowerWires();
+  }
+
+  public clearAll(): void {
+    this.cancelPlacement();
+    for (const s of this.sites) {
+      this.detachSitePropsAndWorkers(s);
+      this.root.remove(s.root);
+    }
+    this.sites.length = 0;
+    this.nextId = 1;
+    this.rebuildPowerWires();
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    if (this.lockedRing) {
+      this.root.remove(this.lockedRing);
+      this.lockedRing.geometry.dispose();
+    }
+    this.lockedRingMat.dispose();
+    if (this.lockedRingTex) this.lockedRingTex.dispose();
+    this.ghostValidMat.dispose();
+    this.ghostInvalidMat.dispose();
+    this.outlineValidMat.dispose();
+    this.outlineInvalidMat.dispose();
+    this.toolHighlight.geometry.dispose();
+    this.toolHighlightMat.dispose();
+  }
+}
