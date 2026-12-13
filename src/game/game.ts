@@ -20,6 +20,7 @@ import {
   type InteractableEntry,
   type ItemId,
   type NotificationFeedItem,
+  type NpcLabelHud,
   type OwnedVehicleHudSummary,
   type PlacementHudState,
   type PlotHoverHud,
@@ -33,7 +34,20 @@ import {
 import { createMaterialLibrary, type MaterialLibrary } from './materials';
 import { RanchWorld, type GroundItemEntity, type SpawnedWorldObject } from './world';
 import { PlayerController } from './player';
+import { NpcAgent, type NpcSpec } from './npc';
 import { InputManager } from './input';
+import {
+  DEFAULT_SETTINGS,
+  applyQualityPreset,
+  getShadowMapSizeForQuality,
+  loadSettings,
+  recommendQualityFromFps,
+  sanitizeSettings,
+  saveSettings,
+  type GameSettings,
+  type QualityPreset,
+} from './settings';
+import { setGlobalOutlineStrength, syncOutlineFog } from './storybookStyle';
 import {
   InventorySystem,
   SlotContainer,
@@ -184,6 +198,12 @@ export class RanchGame {
   private readonly animalManager: AnimalManager;
   private readonly structureManager: StructureManager;
   private readonly construction: ConstructionManager;
+  private readonly npcs: NpcAgent[] = [];
+
+  private settings: GameSettings = loadSettings();
+  private autoQualitySamples: number[] = [];
+  private autoQualityDone = false;
+  private activeShadowMapSize: number = CONFIG.rendering.shadowMapSize;
 
   private mode: GameMode = 'title';
   private activeModal: ActiveModal = null;
@@ -420,6 +440,7 @@ export class RanchGame {
     this.scene.add(this.particles.mesh);
 
     this.inventory.initStarterLoadout();
+    this.spawnStorybookVillagers();
     this.registerStarterInteractables();
     this.spawnStarterGroundProps();
 
@@ -453,6 +474,7 @@ export class RanchGame {
       () => this.buildMenuOpen || this.selectedBuildingId !== null
     );
     this.input.attach(this.renderer.domElement);
+    this.applyAllSettings(this.settings, false);
 
     window.addEventListener('resize', this.onResize);
     window.addEventListener('beforeunload', this.onBeforeUnload);
@@ -477,6 +499,95 @@ export class RanchGame {
     this.emitHud();
     this.lastTickMs = performance.now();
     this.scheduleNextFrame();
+  }
+
+  private spawnStorybookVillagers(): void {
+    const specs: NpcSpec[] = [
+      {
+        id: 'clara',
+        name: 'Clara',
+        role: 'Seed & Herb Grower',
+        shirtColor: 0xd98068,
+        hatColor: 0xe6ca83,
+        skinIndex: 0,
+        homeX: -6.5,
+        homeZ: 9.2,
+        wanderRadius: 5.5,
+        accessory: 'sun_hat',
+        idleActivity: 'wave',
+        hairColor: 0x734628,
+        hasApron: true,
+        lines: [
+          'Clara: Morning! Water your plowed rows daily so the carrots grow crisp and sweet.',
+          'Clara: Try planting berries near the cottage — the bees love the blossoms!',
+          'Clara: The forest road south leads toward the city once the bridge opens.',
+        ],
+      },
+      {
+        id: 'barnaby',
+        name: 'Barnaby',
+        role: 'Old Ranch Hand',
+        shirtColor: 0x7490b3,
+        hatColor: 0x8f623d,
+        skinIndex: 2,
+        homeX: 8.5,
+        homeZ: 22.0,
+        wanderRadius: 6.5,
+        accessory: 'cap',
+        idleActivity: 'whistle',
+        hairColor: 0xc9c2b8,
+        hasApron: false,
+        lines: [
+          'Barnaby: Open the wooden entrance gate down south with E if you want to stroll the forest road!',
+          'Barnaby: Those big oaks along the clearing edge will make fine timber once we get our logging saws.',
+          'Barnaby: Press B anytime to lay out barns, fences, and cozy sheds across the meadow.',
+        ],
+      },
+      {
+        id: 'pip',
+        name: 'Pip',
+        role: 'Orchard Keeper',
+        shirtColor: 0x7ca869,
+        hatColor: 0xc95b54,
+        skinIndex: 1,
+        homeX: -14.5,
+        homeZ: -3.5,
+        wanderRadius: 5.2,
+        accessory: 'bandana',
+        idleActivity: 'stretch',
+        hairColor: 0x4f3220,
+        hasApron: true,
+        lines: [
+          'Pip: Did you spot the fireflies by the pond after sunset? Best view in the whole valley!',
+          'Pip: Happy animals drop gold-star wool, milk, and eggs. Give them a pet with E!',
+          'Pip: You can tune outlines, paper grain, and controls anytime in the Settings menu.',
+        ],
+      },
+    ];
+
+    specs.forEach((spec, idx) => {
+      const npc = new NpcAgent(spec, this.mats, idx + 1);
+      this.npcs.push(npc);
+      this.scene.add(npc.root);
+      this.interactables.register({
+        id: `npc-${npc.id}`,
+        type: 'npc',
+        x: npc.x,
+        y: 2.15,
+        z: npc.z,
+        radius: 3.2,
+        label: `${npc.name} (${npc.role})`,
+        actionHint: 'Press E · Chat',
+        priority: 2.15,
+        enabled: true,
+        onInteract: () => {
+          const line = npc.talkTo(this.player.x, this.player.z);
+          this.audio.playTalk();
+          this.showToast(line, 'info');
+          this.addFloatingText(`"${npc.name} waves!"`, '#fff2be', npc.x, 2.25, npc.z);
+        },
+      });
+    });
   }
 
   private spawnStarterGroundProps(): void {
@@ -663,9 +774,9 @@ export class RanchGame {
     this.interactables.register({
       id: 'locked-land-sign-south',
       type: 'sign',
-      x: 0,
+      x: 11.5,
       y: 2.6,
-      z: signR,
+      z: signR - 3.0,
       radius: 4.2,
       label: `Meadow Expansion (${CONFIG.farming.landExpansionPrice} Coins)`,
       actionHint: 'Press E · Buy Second Land Zone',
@@ -676,7 +787,7 @@ export class RanchGame {
     this.interactables.register({
       id: 'locked-land-sign-east',
       type: 'sign',
-      x: signR,
+      x: signR - 1.5,
       y: 2.6,
       z: 2.5,
       radius: 4.2,
@@ -686,6 +797,77 @@ export class RanchGame {
       enabled: true,
       onInteract: () => this.openModal('land_buy'),
     });
+
+    // 9. Stage 7: Wooden Ranch Entrance Gate (swings smoothly open/closed with E)
+    this.interactables.register({
+      id: 'prop-ranch-gate',
+      type: 'ranch_gate',
+      x: this.world.gatePos.x,
+      y: 2.6,
+      z: this.world.gatePos.z,
+      radius: 5.0,
+      label: 'Ranch Entrance Gate',
+      actionHint: 'Press E · Open Ranch Gate',
+      priority: 2.5,
+      enabled: true,
+      onInteract: () => {
+        const isOpen = this.world.toggleRanchGate();
+        this.audio.playGateCreak();
+        const gateEntry = this.interactables.get('prop-ranch-gate');
+        if (gateEntry) {
+          gateEntry.actionHint = isOpen ? 'Press E · Close Ranch Gate' : 'Press E · Open Ranch Gate';
+        }
+        this.showToast(
+          isOpen
+            ? 'Ranch gate opened — stroll south along the road toward the city!'
+            : 'Ranch gate closed.',
+          'action'
+        );
+        this.emitHud();
+      },
+    });
+
+    // 10. Stage 7: Extensible City Road Signpost ("To the city: coming soon")
+    this.interactables.register({
+      id: 'prop-city-road-sign',
+      type: 'sign',
+      x: this.world.cityBarrierPos.x,
+      y: 2.6,
+      z: this.world.cityBarrierPos.z - 1.0,
+      radius: 5.2,
+      label: 'Road to the City',
+      actionHint: 'Press E · Read Signpost',
+      priority: 2.2,
+      enabled: true,
+      onInteract: () => {
+        this.audio.playUiClick();
+        this.showToast('Signpost: "To the city — coming soon in a future stage!"', 'info');
+      },
+    });
+
+    // 11. Stage 7: Near-border chop-ready forest trees (first 12 closest to paths)
+    const sampleTrees = this.world.forestBorderTrees.slice(0, 12);
+    for (const ft of sampleTrees) {
+      this.interactables.register({
+        id: `forest-tree-${ft.id}`,
+        type: 'forest_tree',
+        x: ft.x,
+        y: 2.5,
+        z: ft.z,
+        radius: 3.4,
+        label: ft.displayName,
+        actionHint: 'Press E · Inspect Tree',
+        priority: 1.0,
+        enabled: true,
+        onInteract: () => {
+          this.audio.playUiClick();
+          this.showToast(
+            `${ft.displayName} — Tree chopping & stump removal arrive in the next stage!`,
+            'info'
+          );
+        },
+      });
+    }
   }
 
   // --- Farming Loop Actions ---
@@ -1288,6 +1470,7 @@ export class RanchGame {
   }
 
   private addFloatingText(text: string, color: string, wx: number, wy: number, wz: number): void {
+    if (!this.settings.gameplay.damageNumbers) return;
     this.floatingTextSeq += 1;
     this.floatingTexts.push({
       id: this.floatingTextSeq,
@@ -1368,13 +1551,68 @@ export class RanchGame {
   // --- Modal, Shop, Chest, Shipping & Land Purchase Public Actions ---
 
   public openModal(modal: ActiveModal): void {
-    if (this.mode !== 'playing') return;
+    if (modal !== 'settings' && this.mode !== 'playing') return;
     this.activeModal = modal;
     this.consoleOpen = false;
     this.input.clearHeldState();
     this.input.exitPointerLock();
     this.audio.playUiClick();
     this.emitHud();
+  }
+
+  public openSettings(): void {
+    this.openModal('settings');
+  }
+
+  public updateSettings(next: GameSettings): void {
+    this.settings = sanitizeSettings(next);
+    saveSettings(this.settings);
+    this.applyAllSettings(this.settings, true);
+    this.emitHud();
+  }
+
+  public applyGraphicsPreset(preset: QualityPreset): void {
+    this.updateSettings(applyQualityPreset(this.settings, preset));
+  }
+
+  public resetSettings(): void {
+    const fresh: GameSettings = sanitizeSettings({
+      ...DEFAULT_SETTINGS,
+      autoDetectedPreset: this.settings.autoDetectedPreset,
+    });
+    this.updateSettings(fresh);
+    this.showToast('Settings restored to defaults.', 'info');
+  }
+
+  private applyAllSettings(s: GameSettings, updateShadowMap: boolean): void {
+    setGlobalOutlineStrength(s.graphics.outlineStrength);
+
+    const drawFar = Math.max(115, Math.min(280, s.graphics.drawDistance));
+    this.fog.near = Math.max(46, drawFar * 0.42);
+    this.fog.far = drawFar;
+    this.camera.far = Math.max(360, drawFar + 180);
+    this.camera.updateProjectionMatrix();
+    syncOutlineFog(this.fog.color, this.fog.near, this.fog.far);
+
+    if (updateShadowMap && !this.isSoftwareGl) {
+      const targetSize = getShadowMapSizeForQuality(s.graphics.shadowQuality);
+      if (targetSize !== this.activeShadowMapSize) {
+        this.activeShadowMapSize = targetSize;
+        this.sunLight.shadow.mapSize.width = targetSize;
+        this.sunLight.shadow.mapSize.height = targetSize;
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+        this.sunLight.shadow.needsUpdate = true;
+      }
+    }
+
+    this.world.setGrassDensity(s.graphics.grassDensity);
+    this.world.setParticlesEnabled(s.graphics.particles);
+    this.weather.setParticlesEnabled(s.graphics.particles);
+    this.audio.applySettings(s.audio);
+    this.input.applySettings(s.controls);
   }
 
   public closeModal(): void {
@@ -1564,7 +1802,13 @@ export class RanchGame {
   }
 
   public setMasterVolume(vol: number): void {
-    this.audio.setMasterVolume(vol);
+    const clamped = Math.max(0, Math.min(1, vol));
+    this.audio.setMasterVolume(clamped);
+    this.settings = {
+      ...this.settings,
+      audio: { ...this.settings.audio, masterVolume: clamped },
+    };
+    saveSettings(this.settings);
     this.emitHud();
   }
 
@@ -2852,7 +3096,7 @@ export class RanchGame {
 
   public buildSaveData(): RanchSaveData {
     return {
-      version: 6,
+      version: 7,
       savedAt: Date.now(),
       coins: this.coins,
       level: this.progression.level,
@@ -2883,6 +3127,7 @@ export class RanchGame {
       builtSites: this.construction.serialize(),
       instantBuild: this.instantBuild,
       allBuildUnlocked: this.allBuildUnlocked,
+      gateOpen: this.world.isRanchGateOpen(),
     };
   }
 
@@ -2915,6 +3160,15 @@ export class RanchGame {
     this.interactables.setEnabled('locked-land-sign-south', barrierActive);
     this.interactables.setEnabled('locked-land-sign-east', barrierActive);
 
+    const savedGateOpen = Boolean(data.gateOpen);
+    this.world.setRanchGateOpen(savedGateOpen);
+    const gateEntry = this.interactables.get('prop-ranch-gate');
+    if (gateEntry) {
+      gateEntry.actionHint = savedGateOpen
+        ? 'Press E · Close Ranch Gate'
+        : 'Press E · Open Ranch Gate';
+    }
+
     this.allVehiclesUnlocked = Boolean(data.allVehiclesUnlocked);
     this.world.setGarageBuilt(Boolean(data.garageBuilt));
     this.vehicleManager.loadAll(data.vehicles ?? []);
@@ -2943,7 +3197,7 @@ export class RanchGame {
     }
 
     this.tutorial.load(data.tutorialStep, data.tutorialDismissed);
-    this.audio.setMasterVolume(data.masterVolume);
+    this.audio.applySettings(this.settings.audio);
     this.syncHeldVisual();
     this.snapCameraToPlayer();
   }
@@ -3662,6 +3916,9 @@ export class RanchGame {
     this.world.clearGroundItems(this.interactables);
     this.spawnStarterGroundProps();
     this.world.setStarterBarrierVisible(true);
+    this.world.setRanchGateOpen(false);
+    const gateEntry = this.interactables.get('prop-ranch-gate');
+    if (gateEntry) gateEntry.actionHint = 'Press E · Open Ranch Gate';
     this.interactables.setEnabled('locked-land-sign-south', true);
     this.interactables.setEnabled('locked-land-sign-east', true);
     this.coins = CONFIG.economy.startingCoins;
@@ -3700,7 +3957,12 @@ export class RanchGame {
   }
 
   public toggleMute(): void {
-    this.audio.toggleMute();
+    const muted = this.audio.toggleMute();
+    this.settings = {
+      ...this.settings,
+      audio: { ...this.settings.audio, muted },
+    };
+    saveSettings(this.settings);
     this.emitHud();
   }
 
@@ -3746,6 +4008,7 @@ export class RanchGame {
 
     (this.scene.background as THREE.Color).setRGB(skyR, skyG, skyB);
     this.fog.color.setRGB(skyR, skyG, skyB);
+    syncOutlineFog(this.fog.color, this.fog.near, this.fog.far);
 
     const desiredBounds = computeShadowFrustumHalfExtent(this.currentZoom, 22, 34);
     if (Math.abs(desiredBounds - this.activeShadowBounds) > 0.75) {
@@ -3764,7 +4027,7 @@ export class RanchGame {
       anchorX,
       anchorZ,
       this.activeShadowBounds,
-      CONFIG.rendering.shadowMapSize,
+      this.activeShadowMapSize,
       this._snappedShadow
     );
 
@@ -3870,7 +4133,8 @@ export class RanchGame {
       v.spec.exitOffset,
       CONFIG.player.radius,
       colliders,
-      this.landManager.getPlayableRadius()
+      this.landManager.getPlayableRadius(),
+      this.world.isRanchGateOpen()
     );
     v.kinematics.speed = 0;
     v.kinematics.boosting = false;
@@ -4544,6 +4808,31 @@ export class RanchGame {
       (this.structureManager.activePlacement ? this.structureManager.activePlacement.type : 'none');
     document.body.dataset.drawCalls = String(this.lastDrawCalls);
     document.body.dataset.geometries = String(this.lastGeometries);
+    document.body.dataset.gateOpen = this.world.isRanchGateOpen() ? '1' : '0';
+
+    const gateEntry = this.interactables.get('prop-ranch-gate');
+    if (gateEntry) {
+      gateEntry.actionHint = this.world.isRanchGateOpen()
+        ? 'Press E · Close Ranch Gate'
+        : 'Press E · Open Ranch Gate';
+    }
+
+    const npcLabels: NpcLabelHud[] = [];
+    if (this.mode === 'playing' && this.activeModal === null) {
+      for (const npc of this.npcs) {
+        if (Math.hypot(npc.x - this.player.x, npc.z - this.player.z) < 18) {
+          const scr = this.projectToScreen(npc.x, 2.25, npc.z);
+          if (scr.visible) {
+            npcLabels.push({
+              id: npc.id,
+              name: npc.name,
+              role: npc.role,
+              screen: scr,
+            });
+          }
+        }
+      }
+    }
 
     const activeConstructionSites: ConstructionSiteHud[] =
       this.mode === 'playing'
@@ -4662,6 +4951,10 @@ export class RanchGame {
       allBuildUnlocked: this.allBuildUnlocked,
       instantBuild: this.instantBuild,
       craftingStationKind: this.craftingStationKind,
+      settings: this.settings,
+      gateOpen: this.world.isRanchGateOpen(),
+      npcLabels,
+      activeQualityPreset: this.settings.graphics.qualityPreset,
     });
   }
 
@@ -4706,7 +4999,15 @@ export class RanchGame {
 
     if (this.mode === 'title') {
       const light = this.dayNight.getState();
-      this.world.update(dt, light.lanternGlow);
+      this.world.update(
+        dt,
+        light.lanternGlow,
+        light,
+        0,
+        0,
+        this.weather.rainBlend,
+        this.settings.graphics.treeSway
+      );
       this.updateTitleCamera(dt);
       return;
     }
@@ -4729,7 +5030,7 @@ export class RanchGame {
     }
     this.applyDayNightLighting();
     const light = this.dayNight.getState();
-    this.audio.updateAmbience(true, this.weather.rainBlend);
+    this.audio.updateAmbience(true, this.weather.rainBlend, dt);
 
     if (crossedSixAm) {
       this.processMorningRollover();
@@ -4821,7 +5122,8 @@ export class RanchGame {
         controls,
         vehicleColliders,
         this.landManager.getPlayableRadius(),
-        effectiveHeadlights
+        effectiveHeadlights,
+        this.world.isRanchGateOpen()
       );
       v.parkedInGarage =
         this.world.isInsideGarage(v.x, v.z) || this.construction.isInsideBuiltGarage(v.x, v.z);
@@ -5010,7 +5312,7 @@ export class RanchGame {
             this.audio.playHammerKnock();
             this.particles.burst(nearConstruct.x, 1.0, nearConstruct.z, 5, 0xe5b878, 1.8, 0.38);
           }
-        } else if (CONFIG.controls.clickAndHoldMove && moveMag < 0.05) {
+        } else if (this.settings.controls.clickAndHoldMove && moveMag < 0.05) {
           const hit = this.raycastPointerToGround();
           if (hit) {
             const dx = hit.x - this.player.x;
@@ -5037,7 +5339,8 @@ export class RanchGame {
         moveMag,
         intent.sprinting,
         walkColliders,
-        this.landManager.getPlayableRadius()
+        this.landManager.getPlayableRadius(),
+        this.world.isRanchGateOpen()
       );
       if (stepped) {
         this.audio.playFootstep(intent.sprinting);
@@ -5050,7 +5353,7 @@ export class RanchGame {
       }
 
       // Walk-close auto-pickup for bobbing world items
-      if (this.activeModal === null) {
+      if (this.activeModal === null && this.settings.gameplay.autoPickup) {
         for (const g of this.world.groundItems) {
           if (g.pickedUp || g.dropCooldown > 0) continue;
           const d = Math.hypot(g.x - this.player.x, g.z - this.player.z);
@@ -5268,9 +5571,42 @@ export class RanchGame {
       onHeartBurst: (hx, hy, hz) => this.particles.burst(hx, hy, hz, 7, 0xff7ea8, 2.0, 0.5),
     });
 
+    // Update charming storybook villagers & keep their interactable anchors synced
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      npc.update(dt, animalColliders, this.player.x, this.player.z);
+      this.interactables.updatePosition(`npc-${npc.id}`, npc.x, 2.15, npc.z);
+    }
+
     this.vehicleManager.tracks.update(dt);
-    this.world.update(dt, light.lanternGlow);
+    this.world.update(
+      dt,
+      light.lanternGlow,
+      light,
+      focusTargetX,
+      focusTargetZ,
+      this.weather.rainBlend,
+      this.settings.graphics.treeSway
+    );
     this.particles.update(dt);
+
+    // First-run automatic quality preset detection based on early real frame rate
+    if (!this.settings.autoDetectedPreset && !this.autoQualityDone) {
+      this.autoQualitySamples.push(this.smoothedFps);
+      if (this.autoQualitySamples.length >= 90) {
+        this.autoQualityDone = true;
+        const avg =
+          this.autoQualitySamples.reduce((acc, v) => acc + v, 0) /
+          Math.max(1, this.autoQualitySamples.length);
+        const rec: QualityPreset = this.isSoftwareGl ? 'low' : recommendQualityFromFps(avg);
+        this.settings = sanitizeSettings({
+          ...applyQualityPreset(this.settings, rec),
+          autoDetectedPreset: true,
+        });
+        saveSettings(this.settings);
+        this.applyAllSettings(this.settings, true);
+      }
+    }
 
     // 7. Timers (toasts, unlock banners, notifications, tracking arrow, floating texts, 60-second auto-save)
     if (this.activeToast) {
@@ -5307,8 +5643,9 @@ export class RanchGame {
     }
 
     // 8. Update camera ONCE per frame immediately AFTER player/vehicle position is finalized
-    this.camFollowX = dampScalar(this.camFollowX, focusTargetX, CONFIG.camera.followDamping, dt);
-    this.camFollowZ = dampScalar(this.camFollowZ, focusTargetZ, CONFIG.camera.followDamping, dt);
+    const camDamp = this.settings.controls.cameraFollowSmoothness;
+    this.camFollowX = dampScalar(this.camFollowX, focusTargetX, camDamp, dt);
+    this.camFollowZ = dampScalar(this.camFollowZ, focusTargetZ, camDamp, dt);
     this.camLookAheadX = dampScalar(
       this.camLookAheadX,
       focusVelX * desiredLookAheadFactor,
@@ -5352,13 +5689,13 @@ export class RanchGame {
       }
       const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
       if (status === gl.UNSIGNALED) {
-        this.frameId = window.setTimeout(poll, 4);
+        this.frameId = window.setTimeout(poll, 8);
       } else {
         if (sync) gl.deleteSync(sync);
-        this.frameId = window.setTimeout(cb, 16);
+        this.frameId = window.setTimeout(cb, 55);
       }
     };
-    this.frameId = window.setTimeout(poll, 4);
+    this.frameId = window.setTimeout(poll, 8);
   }
 
   private scheduleNextFrame(): void {

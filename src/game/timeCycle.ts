@@ -17,7 +17,10 @@ export interface DayNightLighting {
   sunIntensity: number;
   hemiIntensity: number;
   lanternGlow: number; // 0 during day, 1 at night
-  skyColor: RGB;
+  starOpacity: number; // 0 during day, 1 at deep night
+  godRayOpacity: number; // peaks softly at dawn and dusk
+  skyColor: RGB; // Horizon haze / fog color
+  zenithColor: RGB; // Upper sky dome color
   sunColor: RGB;
   hemiSkyColor: RGB;
   hemiGroundColor: RGB;
@@ -36,19 +39,25 @@ function lerpRGB(a: RGB, b: RGB, t: number): RGB {
   };
 }
 
-const SKY_NIGHT: RGB = { r: 0.08, g: 0.13, b: 0.25 };
-const SKY_DAWN: RGB = { r: 0.96, g: 0.67, b: 0.52 };
-const SKY_DAY: RGB = { r: 0.54, g: 0.81, b: 0.98 };
-const SKY_DUSK: RGB = { r: 0.91, g: 0.52, b: 0.38 };
+// Storybook pastel sky palette: warm cream horizon, soft blue zenith, peach dawn/dusk, blue-purple night
+const HORIZON_NIGHT: RGB = { r: 0.27, g: 0.31, b: 0.48 };
+const HORIZON_DAWN: RGB = { r: 0.97, g: 0.77, b: 0.63 };
+const HORIZON_DAY: RGB = { r: 0.94, g: 0.91, b: 0.83 };
+const HORIZON_DUSK: RGB = { r: 0.93, g: 0.62, b: 0.49 };
 
-const SUN_NIGHT: RGB = { r: 0.45, g: 0.58, b: 0.9 };
-const SUN_WARM: RGB = { r: 1.0, g: 0.72, b: 0.45 };
+const ZENITH_NIGHT: RGB = { r: 0.14, g: 0.19, b: 0.35 };
+const ZENITH_DAWN: RGB = { r: 0.60, g: 0.66, b: 0.83 };
+const ZENITH_DAY: RGB = { r: 0.56, g: 0.79, b: 0.91 };
+const ZENITH_DUSK: RGB = { r: 0.41, g: 0.44, b: 0.62 };
+
+const SUN_NIGHT: RGB = { r: 0.62, g: 0.68, b: 0.94 };
+const SUN_WARM: RGB = { r: 1.0, g: 0.80, b: 0.56 };
 const SUN_DAY: RGB = { r: 1.0, g: 0.96, b: 0.86 };
 
-const HEMI_SKY_DAY: RGB = { r: 0.66, g: 0.88, b: 1.0 };
-const HEMI_SKY_NIGHT: RGB = { r: 0.18, g: 0.26, b: 0.46 };
-const HEMI_GROUND_DAY: RGB = { r: 0.42, g: 0.54, b: 0.32 };
-const HEMI_GROUND_NIGHT: RGB = { r: 0.09, g: 0.12, b: 0.16 };
+const HEMI_SKY_DAY: RGB = { r: 0.78, g: 0.89, b: 0.98 };
+const HEMI_SKY_NIGHT: RGB = { r: 0.32, g: 0.36, b: 0.58 };
+const HEMI_GROUND_DAY: RGB = { r: 0.58, g: 0.62, b: 0.44 };
+const HEMI_GROUND_NIGHT: RGB = { r: 0.18, g: 0.20, b: 0.30 };
 
 /**
  * Formats minutes-of-day (0..1439) into a friendly 12-hour clock string like "08:30 AM".
@@ -119,36 +128,57 @@ export class DayNightCycle {
     const isNight = hour < 5.75 || hour >= 19.75;
 
     let skyColor: RGB;
+    let zenithColor: RGB;
     let sunColor: RGB;
     let daylightFactor: number;
+    let godRayOpacity = 0;
 
     if (hour >= 5 && hour < 7.5) {
-      // Dawn transition
       const t = (hour - 5) / 2.5;
-      skyColor = t < 0.5 ? lerpRGB(SKY_NIGHT, SKY_DAWN, t * 2) : lerpRGB(SKY_DAWN, SKY_DAY, (t - 0.5) * 2);
+      skyColor =
+        t < 0.5
+          ? lerpRGB(HORIZON_NIGHT, HORIZON_DAWN, t * 2)
+          : lerpRGB(HORIZON_DAWN, HORIZON_DAY, (t - 0.5) * 2);
+      zenithColor =
+        t < 0.5
+          ? lerpRGB(ZENITH_NIGHT, ZENITH_DAWN, t * 2)
+          : lerpRGB(ZENITH_DAWN, ZENITH_DAY, (t - 0.5) * 2);
       sunColor = lerpRGB(SUN_WARM, SUN_DAY, t);
-      daylightFactor = lerp(0.18, 1.0, t);
+      daylightFactor = lerp(0.28, 1.0, t);
+      godRayOpacity = Math.sin(t * Math.PI) * 0.42;
     } else if (hour >= 7.5 && hour < 17) {
-      // Bright cheerful day
-      skyColor = SKY_DAY;
+      skyColor = HORIZON_DAY;
+      zenithColor = ZENITH_DAY;
       sunColor = SUN_DAY;
       daylightFactor = 1.0;
     } else if (hour >= 17 && hour < 20) {
-      // Golden sunset -> dusk -> night
       const t = (hour - 17) / 3.0;
-      skyColor = t < 0.45 ? lerpRGB(SKY_DAY, SKY_DUSK, t / 0.45) : lerpRGB(SKY_DUSK, SKY_NIGHT, (t - 0.45) / 0.55);
-      sunColor = t < 0.65 ? lerpRGB(SUN_DAY, SUN_WARM, t / 0.65) : lerpRGB(SUN_WARM, SUN_NIGHT, (t - 0.65) / 0.35);
-      daylightFactor = lerp(1.0, 0.2, t);
+      skyColor =
+        t < 0.48
+          ? lerpRGB(HORIZON_DAY, HORIZON_DUSK, t / 0.48)
+          : lerpRGB(HORIZON_DUSK, HORIZON_NIGHT, (t - 0.48) / 0.52);
+      zenithColor =
+        t < 0.48
+          ? lerpRGB(ZENITH_DAY, ZENITH_DUSK, t / 0.48)
+          : lerpRGB(ZENITH_DUSK, ZENITH_NIGHT, (t - 0.48) / 0.52);
+      sunColor =
+        t < 0.62
+          ? lerpRGB(SUN_DAY, SUN_WARM, t / 0.62)
+          : lerpRGB(SUN_WARM, SUN_NIGHT, (t - 0.62) / 0.38);
+      daylightFactor = lerp(1.0, 0.28, t);
+      godRayOpacity = Math.sin(Math.min(1, t / 0.72) * Math.PI) * 0.48;
     } else {
-      // Moonlit night
-      skyColor = SKY_NIGHT;
+      skyColor = HORIZON_NIGHT;
+      zenithColor = ZENITH_NIGHT;
       sunColor = SUN_NIGHT;
-      daylightFactor = 0.2;
+      daylightFactor = 0.28;
     }
 
-    const sunIntensity = lerp(0.38, 1.32, daylightFactor);
-    const hemiIntensity = lerp(0.28, 0.56, daylightFactor);
-    const lanternGlow = Math.max(0, Math.min(1, 1 - (daylightFactor - 0.2) / 0.55));
+    // Soft bright storybook lighting even at night (never pitch black!)
+    const sunIntensity = lerp(0.46, 1.24, daylightFactor);
+    const hemiIntensity = lerp(0.42, 0.76, daylightFactor);
+    const lanternGlow = Math.max(0, Math.min(1, 1 - (daylightFactor - 0.28) / 0.52));
+    const starOpacity = Math.max(0, Math.min(1, 1 - (daylightFactor - 0.28) / 0.32));
 
     return {
       day,
@@ -161,7 +191,10 @@ export class DayNightCycle {
       sunIntensity,
       hemiIntensity,
       lanternGlow,
+      starOpacity,
+      godRayOpacity,
       skyColor,
+      zenithColor,
       sunColor,
       hemiSkyColor: lerpRGB(HEMI_SKY_NIGHT, HEMI_SKY_DAY, daylightFactor),
       hemiGroundColor: lerpRGB(HEMI_GROUND_NIGHT, HEMI_GROUND_DAY, daylightFactor),

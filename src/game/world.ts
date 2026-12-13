@@ -6,6 +6,39 @@ import { WORLD_CATALOG } from './catalog';
 import type { InteractableManager } from './interactables';
 import { disposeUnsharedGeometries, freezeStaticHierarchy } from './renderOpt';
 import { buildCraftingTableModel, buildWorkbenchModel } from './buildMeshes';
+import { PALETTE } from './storybookStyle';
+import {
+  CITY_ROAD_END_Z,
+  CITY_ROAD_HALF_WIDTH,
+  RANCH_GATE_Z,
+  getBiomeAt,
+  getCityRoadCenterX,
+  getCityRoadYaw,
+  getOrganicRanchRadius,
+  getTerrainHeight,
+} from './terrain';
+import {
+  AmbientWildlifeSystem,
+  StorybookForestSystem,
+  StorybookSkySystem,
+  buildBeehiveProp,
+  buildBerryBush,
+  buildFernCluster,
+  buildFirewoodStack,
+  buildFlowerBush,
+  buildHollowMossyLog,
+  buildLampPostProp,
+  buildMailboxProp,
+  buildProduceCrateProp,
+  buildScarecrowProp,
+  buildStorybookTree,
+  buildWashingLineProp,
+  buildWateringCanProp,
+  buildWheelbarrowProp,
+  type BuiltStorybookTree,
+  type StorybookTreeSpecies,
+} from './natureAndLife';
+import type { DayNightLighting } from './timeCycle';
 
 export interface ResourceNode {
   id: string;
@@ -20,6 +53,15 @@ export interface ResourceNode {
   bodyGroup: THREE.Group;
 }
 
+export interface ForestBorderTree {
+  id: string;
+  species: StorybookTreeSpecies;
+  displayName: string;
+  x: number;
+  z: number;
+  tree: BuiltStorybookTree;
+}
+
 export interface GroundItemEntity {
   id: string;
   itemId: ItemId;
@@ -29,8 +71,8 @@ export interface GroundItemEntity {
   x: number;
   z: number;
   bobPhase: number;
-  dropCooldown: number; // Prevents instant auto-pickup on the exact frame it was dropped
-  popAnim: number; // > 0 plays a small pop-out scale animation before removal
+  dropCooldown: number;
+  popAnim: number;
   pickedUp: boolean;
 }
 
@@ -55,72 +97,103 @@ interface ChimneyPuff {
 }
 
 /**
- * Sunmeadow Ranch World (Stage 3: Starter Homestead + Farming Props).
- * Preserves the Stage 2 circular island, weathered old farmhouse with crooked roof & chimney smoke,
- * instanced starter post-and-rope barrier, and WORLD_CATALOG spawner while adding:
- * - Stone Well & Small Pond (watering can refill points)
- * - Wooden Shipping Box & Storage Chest beside the farmhouse
- * - Seed Shop Crate & Sign along the front dirt path
- * - Purchasable Land Expansion sign showing the exact coin price
- * - Bobbing world pickup items with pop animations
+ * Sunmeadow Ranch World (Stage 7: Storybook Forest Valley, Entrance Gate & City Road).
+ *
+ * Replaces the old circular ocean island with a 4x larger rolling valley surrounded by
+ * layered storybook forest and soft distant foothills/mountains. Features:
+ * - Half-timbered golden thatched starter cottage with flower boxes, dormer, ivy, smoke & props
+ * - Wooden Ranch Entrance Gate at the south edge (+Z) that swings smoothly open/closed with E
+ * - Separate extensible curving dirt road heading south to the "To the city: coming soon" barrier
+ * - Near-border forest trees built with separate trunk/canopy + hidden stump ready for Stage 8 chopping
+ * - Pastel pond + gentle winding stream, orchard, flower meadow, and pooled ambient wildlife
  */
 export class RanchWorld {
   public readonly group = new THREE.Group();
   public readonly spawnedGroup = new THREE.Group();
   public readonly groundItemsGroup = new THREE.Group();
+  public readonly cityRoadGroup = new THREE.Group();
   public readonly colliders: Collider[] = [];
   public readonly groundItems: GroundItemEntity[] = [];
   public readonly spawnedObjects: SpawnedWorldObject[] = [];
-
-  // Key interactive ranch prop anchor positions
-  public readonly wellPos = { x: 8.4, z: -3.5 };
-  public readonly pondPos = { x: 11.4, z: 5.4 };
-  public readonly shippingBoxPos = { x: 4.3, z: -5.9 };
-  public readonly storageChestPos = { x: -4.4, z: -5.9 };
-  public readonly seedShopPos = { x: 4.5, z: 1.6 };
-  public readonly fuelPumpPos = { x: 8.6, z: -8.9 };
-  public readonly dealerPos = { x: 4.8, z: 7.4 };
-  public readonly garagePos = { x: -11.4, z: -9.8 };
-  public readonly animalMarketPos = { x: -4.8, z: -1.4 };
-  public readonly buildingSupplyPos = { x: -7.8, z: -4.8 };
-  public readonly sawmillPos = { x: -10.8, z: -2.2 };
-  public readonly stonecutterPos = { x: 8.6, z: 0.4 };
   public readonly resourceNodes: ResourceNode[] = [];
+  public readonly forestBorderTrees: ForestBorderTree[] = [];
+
+  // Key interactive ranch prop anchor positions (preserved + new gate & road landmarks)
+  public readonly wellPos = { x: 8.4, z: -3.5 };
+  public readonly pondPos = { x: 16.5, z: 7.4 };
+  public readonly shippingBoxPos = { x: 4.5, z: -5.9 };
+  public readonly storageChestPos = { x: -4.6, z: -5.9 };
+  public readonly seedShopPos = { x: 4.8, z: 1.6 };
+  public readonly fuelPumpPos = { x: 9.2, z: -9.6 };
+  public readonly dealerPos = { x: 5.2, z: 8.2 };
+  public readonly garagePos = { x: -12.6, z: -10.8 };
+  public readonly animalMarketPos = { x: -5.2, z: -1.4 };
+  public readonly buildingSupplyPos = { x: -8.6, z: -5.2 };
+  public readonly sawmillPos = { x: -12.0, z: -2.2 };
+  public readonly stonecutterPos = { x: 9.2, z: 0.8 };
+  public readonly gatePos = { x: 0, z: RANCH_GATE_Z };
+  public readonly cityBarrierPos = { x: getCityRoadCenterX(CITY_ROAD_END_Z), z: CITY_ROAD_END_Z };
+
+  public readonly skySystem: StorybookSkySystem;
+  public readonly forestSystem: StorybookForestSystem;
+  public readonly wildlifeSystem: AmbientWildlifeSystem;
 
   private readonly mats: MaterialLibrary;
   private readonly starterBarrierGroup = new THREE.Group();
   private readonly garageGroup = new THREE.Group();
   private garageBuilt = false;
   private readonly chimneyPuffs: ChimneyPuff[] = [];
-  private readonly chimneyOrigin = new THREE.Vector3(-1.85, 5.2, -9.25);
+  private readonly chimneyOrigin = new THREE.Vector3(-1.95, 5.8, -9.25);
 
-  private oceanMesh!: THREE.Mesh;
-  private foamRingMesh!: THREE.Mesh;
+  // Entrance gate swing pivots & live state
+  private gateLeftPivot!: THREE.Group;
+  private gateRightPivot!: THREE.Group;
+  private gateOpen = false;
+  private gateSwingProgress = 0; // 0 = closed, 1 = wide open
+
   private pondWaterMesh!: THREE.Mesh;
+  private streamWaterMesh!: THREE.Mesh;
   private worldTime = 0;
   private spawnCounter = 0;
   private groundItemCounter = 0;
+  private particlesEnabled = true;
 
   constructor(mats: MaterialLibrary) {
     this.mats = mats;
     this.group.name = 'ranch-world';
     this.spawnedGroup.name = 'spawned-catalog-objects';
     this.groundItemsGroup.name = 'ground-items';
-    this.group.add(this.spawnedGroup, this.groundItemsGroup);
+    this.cityRoadGroup.name = 'extensible-city-road';
+    this.group.add(this.spawnedGroup, this.groundItemsGroup, this.cityRoadGroup);
 
-    this.buildIslandAndWater();
-    this.buildGrassVariation();
-    this.buildOuterIslandFence();
-    this.buildStarterDirtPath();
-    this.buildOldStarterFarmhouse(0, -8.2);
+    this.skySystem = new StorybookSkySystem(mats);
+    this.group.add(this.skySystem.group);
+
+    this.buildRollingStorybookTerrain();
+    this.buildDirtPathsAndRuts();
+    this.buildRanchEntranceGate();
+    this.buildExtensibleCityRoad();
+    this.buildStorybookThatchedCottage(0, -8.2);
     this.buildChimneySmoke();
     this.buildFarmsteadUtilityProps();
     this.buildStage4VehicleProps();
     this.buildStage5AnimalMarketProp();
     this.buildStage6ConstructionStations();
     this.buildHarvestableResourceNodes();
-    this.buildStarterEdgeScenery();
+
+    this.forestSystem = new StorybookForestSystem(mats, this.pondPos);
+    this.group.add(this.forestSystem.group);
+
+    const blossomSpots = this.buildRanchOrchardMeadowAndBorderForest();
     this.buildStarterLockedBarrier();
+
+    this.wildlifeSystem = new AmbientWildlifeSystem(
+      mats,
+      this.pondPos,
+      { x: 14.8, z: -13.6 },
+      blossomSpots
+    );
+    this.group.add(this.wildlifeSystem.mesh);
   }
 
   private addShadowedMesh(
@@ -141,293 +214,613 @@ export class RanchWorld {
     return m;
   }
 
-  private buildIslandAndWater(): void {
-    const r = CONFIG.world.islandRadius;
-    const { geo } = this.mats;
+  /**
+   * Builds the continuous 420x420m storybook valley terrain mesh with flat homestead clearing,
+   * gentle outer meadows, lush forested foothills, and pastel alpine mountain silhouettes on the horizon.
+   */
+  private buildRollingStorybookTerrain(): void {
+    const size = CONFIG.world.terrainSize;
+    const segs = 96;
+    const terrainGeo = new THREE.PlaneGeometry(size, size, segs, segs);
+    terrainGeo.rotateX(-Math.PI / 2);
 
-    this.oceanMesh = new THREE.Mesh(
-      geo.cylinder(CONFIG.world.waterRadius, CONFIG.world.waterRadius, 0.8, 40),
-      this.mats.waterOcean
-    );
-    this.oceanMesh.position.y = -1.65;
-    this.oceanMesh.receiveShadow = false;
-    this.oceanMesh.castShadow = false;
-    this.group.add(this.oceanMesh);
+    const pos = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
 
-    this.foamRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(r + 0.6, r + 3.4, 48),
-      this.mats.foamRing
-    );
-    this.foamRingMesh.rotation.x = -Math.PI / 2;
-    this.foamRingMesh.position.y = -1.2;
-    this.foamRingMesh.receiveShadow = false;
-    this.foamRingMesh.castShadow = false;
-    this.group.add(this.foamRingMesh);
+    const cMeadow = new THREE.Color(PALETTE.meadowBase);
+    const cMeadowWarm = new THREE.Color(PALETTE.meadowWarm);
+    const cOrchard = new THREE.Color(PALETTE.orchardGrass);
+    const cFlower = new THREE.Color(PALETTE.flowerMeadow);
+    const cForest = new THREE.Color(PALETTE.forestFloor);
+    const cSand = new THREE.Color(PALETTE.sandBank);
+    const cMountain = new THREE.Color(PALETTE.mountainFar);
+    const cSnow = new THREE.Color(PALETTE.mountainSnow);
 
-    const staticTerrain = new THREE.Group();
-    staticTerrain.name = 'static-terrain';
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      const y = getTerrainHeight(vx, vz);
+      pos.setY(i, y);
 
-    const sandApron = new THREE.Mesh(
-      geo.cylinder(r + 0.4, r + 3.2, 2.2, 40),
-      this.mats.sandShore
-    );
-    sandApron.position.y = -1.35;
-    sandApron.receiveShadow = false;
-    staticTerrain.add(sandApron);
+      const dist = Math.hypot(vx, vz);
+      const biome = getBiomeAt(vx, vz);
 
-    const cliffBase = new THREE.Mesh(
-      geo.cylinder(r + 2.6, r - 6, 4.5, 32),
-      this.mats.cliffEarth
-    );
-    cliffBase.position.y = -4.2;
-    staticTerrain.add(cliffBase);
+      if (y > 22) {
+        // Snow-dusted storybook mountain peaks
+        const snowT = Math.min(1, (y - 22) / 14);
+        col.copy(cMountain).lerp(cSnow, snowT * 0.72);
+      } else if (dist > 135) {
+        const mT = Math.min(1, (dist - 135) / 55);
+        col.copy(cForest).lerp(cMountain, mT * 0.85);
+      } else if (biome === 'pond_bank') {
+        const bankT = Math.max(0, 1 - Math.hypot(vx - this.pondPos.x, vz - this.pondPos.z) / 8);
+        col.copy(cMeadow).lerp(cSand, bankT * 0.52);
+      } else if (biome === 'orchard') {
+        col.copy(cOrchard);
+      } else if (biome === 'flower_meadow') {
+        col.copy(cFlower);
+      } else if (biome === 'forest_floor') {
+        const fT = Math.min(1, Math.max(0, (dist - 58) / 42));
+        col.copy(cMeadow).lerp(cForest, fT);
+      } else {
+        const patch = Math.sin(vx * 0.09) * Math.cos(vz * 0.08) * 0.5 + 0.5;
+        col.copy(cMeadow).lerp(cMeadowWarm, patch * 0.45);
+      }
 
-    const islandTop = new THREE.Mesh(
-      geo.cylinder(r, r + 0.8, 0.6, 48),
-      this.mats.grassBase
-    );
-    islandTop.position.y = -0.3;
-    islandTop.receiveShadow = true;
-    staticTerrain.add(islandTop);
-
-    freezeStaticHierarchy(staticTerrain);
-    this.group.add(staticTerrain);
-  }
-
-  private buildGrassVariation(): void {
-    const patchSpecs: [number, number, number, number, number][] = [
-      [-8, 6, 7.5, 0, 0.3],
-      [9, 4, 8.0, 1, 0.9],
-      [-11, -11, 8.5, 2, 0.6],
-      [12, -10, 7.2, 3, 1.4],
-      [0, 15, 8.4, 1, 0.2],
-      [-28, -14, 12, 2, 0.5],
-      [30, -8, 11, 3, 1.1],
-      [24, 24, 12, 0, 0.4],
-      [-24, 26, 11.5, 1, 1.7],
-      [4, -36, 12, 2, 0.3],
-      [-34, 6, 10.5, 3, 1.2],
-    ];
-
-    const grassGroup = new THREE.Group();
-    grassGroup.name = 'static-grass-variation';
-    const patchGeo = this.mats.geo.cylinder(1, 1.06, 0.02, 9);
-    for (const [px, pz, rad, matIdx, rot] of patchSpecs) {
-      const patch = new THREE.Mesh(patchGeo, this.mats.grassPatches[matIdx]);
-      patch.position.set(px, 0.008, pz);
-      patch.scale.set(rad, 1, rad * 0.82);
-      patch.rotation.y = rot;
-      patch.receiveShadow = true;
-      patch.castShadow = false;
-      grassGroup.add(patch);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
-    const tuftCount = 96;
-    const tuftGeo = this.mats.geo.custom('grass-tuft', () => {
-      const g = new THREE.ConeGeometry(0.13, 0.3, 4);
-      g.translate(0, 0.15, 0);
-      return g;
-    });
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
 
-    const tufts = new THREE.InstancedMesh(tuftGeo, this.mats.tuftInstanced, tuftCount);
-    tufts.castShadow = false;
-    tufts.receiveShadow = false;
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-    const palette = [0x58aa40, 0x489634, 0x6fbe4d, 0xffe066, 0xffffff];
-    let seed = 4219;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-
-    let placed = 0;
-    let tries = 0;
-    while (placed < tuftCount && tries < 600) {
-      tries++;
-      const angle = rand() * Math.PI * 2;
-      const dist = 8 + rand() * 41;
-      const x = Math.cos(angle) * dist;
-      const z = Math.sin(angle) * dist;
-      // Keep house, front path, starter 3x3 field, well, and pond clear
-      if (Math.abs(x) < 6.0 && z > -13 && z < 11) continue;
-      if (x > -11.5 && x < -3.0 && z > 0.2 && z < 8.8) continue;
-      if (Math.hypot(x - this.pondPos.x, z - this.pondPos.z) < 4.2) continue;
-
-      dummy.position.set(x, 0, z);
-      dummy.rotation.y = rand() * Math.PI * 2;
-      const s = 0.8 + rand() * 0.45;
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      tufts.setMatrixAt(placed, dummy.matrix);
-      tufts.setColorAt(placed, color.setHex(palette[Math.floor(rand() * palette.length)]));
-      placed++;
-    }
-    tufts.count = placed;
-    tufts.instanceMatrix.needsUpdate = true;
-    if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
-    tufts.computeBoundingSphere();
-    grassGroup.add(tufts);
-
-    freezeStaticHierarchy(grassGroup);
-    this.group.add(grassGroup);
+    const terrainMesh = new THREE.Mesh(terrainGeo, this.mats.grassBase);
+    terrainMesh.receiveShadow = true;
+    terrainMesh.castShadow = false;
+    terrainMesh.name = 'storybook-valley-terrain';
+    terrainMesh.matrixAutoUpdate = false;
+    terrainMesh.updateMatrix();
+    this.group.add(terrainMesh);
   }
 
-  private buildOuterIslandFence(): void {
-    const segments = 56;
-    const rad = CONFIG.world.fullPlayableRadius + 0.8;
-    const postGeo = this.mats.geo.box(0.26, 1.2, 0.26);
-    const segLen = (2 * Math.PI * rad) / segments;
-    const railGeo = this.mats.geo.box(0.11, 0.13, segLen + 0.08);
-
-    const posts = new THREE.InstancedMesh(postGeo, this.mats.woodDark, segments);
-    const rails = new THREE.InstancedMesh(railGeo, this.mats.woodMedium, segments);
-    posts.castShadow = false;
-    posts.receiveShadow = false;
-    rails.castShadow = false;
-    rails.receiveShadow = false;
-    const dummy = new THREE.Object3D();
-
-    for (let i = 0; i < segments; i++) {
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      dummy.position.set(Math.cos(a1) * rad, 0.6, Math.sin(a1) * rad);
-      dummy.rotation.set(0, -a1, 0);
-      dummy.updateMatrix();
-      posts.setMatrixAt(i, dummy.matrix);
-
-      const mx = (Math.cos(a1) + Math.cos(a2)) * 0.5 * rad;
-      const mz = (Math.sin(a1) + Math.sin(a2)) * 0.5 * rad;
-      const railAngle = Math.atan2(Math.cos(a2) - Math.cos(a1), Math.sin(a2) - Math.sin(a1));
-      dummy.position.set(mx, 0.88, mz);
-      dummy.rotation.set(0, railAngle, 0);
-      dummy.updateMatrix();
-      rails.setMatrixAt(i, dummy.matrix);
-    }
-
-    posts.instanceMatrix.needsUpdate = true;
-    rails.instanceMatrix.needsUpdate = true;
-    posts.computeBoundingSphere();
-    rails.computeBoundingSphere();
-    posts.updateMatrix();
-    posts.matrixAutoUpdate = false;
-    rails.updateMatrix();
-    rails.matrixAutoUpdate = false;
-    this.group.add(posts, rails);
-  }
-
-  private buildStarterDirtPath(): void {
+  /**
+   * Builds warm packed-earth paths with subtle wheel ruts across the homestead yard,
+   * branching to the stalls, orchard, pond, and straight south to the Ranch Entrance Gate.
+   */
+  private buildDirtPathsAndRuts(): void {
     const pathGroup = new THREE.Group();
-    pathGroup.name = 'static-dirt-path';
+    pathGroup.name = 'static-dirt-paths';
     const { geo } = this.mats;
-    const pathY = 0.015;
-    const mainPath = new THREE.Mesh(geo.box(2.8, 0.02, 13.5), this.mats.dirtPath);
-    mainPath.position.set(0, pathY, 3.2);
-    mainPath.receiveShadow = true;
-    pathGroup.add(mainPath);
+    const pathY = 0.022;
 
-    const yardPad = new THREE.Mesh(geo.cylinder(3.5, 3.7, 0.02, 16), this.mats.dirtPath);
-    yardPad.position.set(0, pathY + 0.002, 2.5);
+    // Central farmhouse yard pad
+    const yardPad = new THREE.Mesh(geo.cylinder(4.6, 4.9, 0.02, 18), this.mats.dirtPath);
+    yardPad.position.set(0, pathY + 0.002, 2.2);
     yardPad.receiveShadow = true;
     pathGroup.add(yardPad);
 
-    const endCap = new THREE.Mesh(geo.cylinder(1.4, 1.4, 0.02, 12), this.mats.dirtPath);
-    endCap.position.set(0, pathY, 9.9);
-    endCap.receiveShadow = true;
-    pathGroup.add(endCap);
+    // Main straight ranch drive from cottage front yard (+2) all the way to the Wooden Gate (+42.5)
+    const driveLen = RANCH_GATE_Z - 1.5;
+    const mainDrive = new THREE.Mesh(geo.box(4.2, 0.02, driveLen), this.mats.dirtPath);
+    mainDrive.position.set(0, pathY, 1.5 + driveLen * 0.5);
+    mainDrive.receiveShadow = true;
+    pathGroup.add(mainDrive);
 
-    // Short branch path leading east to the seed shop crate and well
-    const eastPath = new THREE.Mesh(geo.box(5.6, 0.02, 2.1), this.mats.dirtPath);
-    eastPath.position.set(3.6, pathY, 1.8);
+    // Subtle wheel ruts along the main ranch drive
+    for (const rx of [-1.05, 1.05]) {
+      const rut = new THREE.Mesh(geo.box(0.46, 0.02, driveLen - 2), this.mats.roadRut);
+      rut.position.set(rx, pathY + 0.005, 2.5 + (driveLen - 2) * 0.5);
+      rut.receiveShadow = true;
+      pathGroup.add(rut);
+    }
+
+    // Welcoming widened apron inside the gate
+    const gateApron = new THREE.Mesh(geo.cylinder(5.2, 5.5, 0.02, 16), this.mats.dirtPath);
+    gateApron.position.set(0, pathY + 0.001, RANCH_GATE_Z - 4.2);
+    gateApron.receiveShadow = true;
+    pathGroup.add(gateApron);
+
+    // East branch to seed shop, well & pond
+    const eastPath = new THREE.Mesh(geo.box(10.5, 0.02, 2.2), this.mats.dirtPath);
+    eastPath.position.set(5.4, pathY, 1.8);
     eastPath.receiveShadow = true;
     pathGroup.add(eastPath);
+
+    // West branch to animal market, building supply & sawmill
+    const westPath = new THREE.Mesh(geo.box(10.2, 0.02, 2.2), this.mats.dirtPath);
+    westPath.position.set(-5.8, pathY, -2.0);
+    westPath.receiveShadow = true;
+    pathGroup.add(westPath);
+
+    // Stepping stones from cottage porch down to yard
+    const stoneGeo = geo.cylinder(0.42, 0.48, 0.04, 7);
+    for (let i = 0; i < 4; i++) {
+      const st = this.addShadowedMesh(
+        pathGroup,
+        stoneGeo,
+        i % 2 === 0 ? this.mats.stone : this.mats.stoneDark,
+        (i % 2 === 0 ? -0.18 : 0.2),
+        0.03,
+        -3.1 + i * 1.05,
+        false,
+        true
+      );
+      st.scale.set(1.15, 1, 0.85);
+    }
 
     freezeStaticHierarchy(pathGroup);
     this.group.add(pathGroup);
   }
 
-  private buildOldStarterFarmhouse(x: number, z: number): void {
+  /**
+   * Builds the landmark Wooden Ranch Entrance Gate at (0, 0, RANCH_GATE_Z):
+   * - Cobblestone plinths & sturdy timber arch posts
+   * - Painted "SUNMEADOW RANCH" wooden signboard across the overhead beam
+   * - Twin glowing hanging lanterns on wrought-iron brackets
+   * - Wide double wooden gates that swing open/closed smoothly on E (updating colliders live!)
+   * - Welcoming yard details: wooden mailbox, milepost sign & wildflower planters
+   */
+  private buildRanchEntranceGate(): void {
+    const gateGroup = new THREE.Group();
+    gateGroup.name = 'ranch-entrance-gate';
+    gateGroup.position.set(0, 0, RANCH_GATE_Z);
+    const { geo } = this.mats;
+
+    // Stone plinths + tall timber arch posts on both sides of the 6.2m wide drive
+    for (const side of [-1, 1]) {
+      const px = side * 3.35;
+      const plinth = this.addShadowedMesh(gateGroup, geo.box(1.15, 0.72, 1.15), this.mats.stone, px, 0.36, 0);
+      this.mats.attachOutline(plinth, PALETTE.stoneDeep, 0.022);
+      const post = this.addShadowedMesh(gateGroup, geo.box(0.42, 4.35, 0.42), this.mats.woodDark, px, 2.55, 0);
+      this.mats.attachOutline(post, PALETTE.woodDark, 0.02);
+      this.addShadowedMesh(gateGroup, geo.box(0.58, 0.22, 0.58), this.mats.woodMedium, px, 4.8, 0);
+
+      // Diagonal timber knee braces under arch beam
+      const brace = this.addShadowedMesh(gateGroup, geo.box(0.18, 1.15, 0.18), this.mats.woodMedium, px - side * 0.45, 3.92, 0);
+      brace.rotation.z = side * 0.72;
+
+      // Twin hanging lanterns on front & ranch-side brackets
+      const bracket = this.addShadowedMesh(gateGroup, geo.box(0.68, 0.08, 0.08), this.mats.metalDark, px - side * 0.32, 3.42, 0.28, false, false);
+      bracket.rotation.y = side * 0.12;
+      this.addShadowedMesh(gateGroup, geo.box(0.26, 0.06, 0.26), this.mats.metalDark, px - side * 0.56, 3.24, 0.28, false, false);
+      this.addShadowedMesh(gateGroup, geo.box(0.22, 0.32, 0.22), this.mats.lanternGlow, px - side * 0.56, 3.04, 0.28, false, false);
+      this.addShadowedMesh(gateGroup, geo.box(0.28, 0.05, 0.28), this.mats.metalDark, px - side * 0.56, 2.86, 0.28, false, false);
+
+      // Flanking short picket fence wings connecting gate to the woodland border
+      for (let w = 0; w < 4; w++) {
+        const fx = px + side * (1.2 + w * 1.15);
+        const fH = 1.15 + ((w * 37) % 10) * 0.025;
+        this.addShadowedMesh(gateGroup, geo.box(0.16, fH, 0.16), this.mats.woodMedium, fx, fH * 0.5, 0);
+        if (w < 3) {
+          this.addShadowedMesh(gateGroup, geo.box(1.18, 0.1, 0.09), this.mats.woodLight, fx + side * 0.58, 0.86, 0, false, true);
+          this.addShadowedMesh(gateGroup, geo.box(1.18, 0.1, 0.09), this.mats.woodLight, fx + side * 0.58, 0.42, 0, false, true);
+        }
+      }
+
+      // Permanent post colliders
+      this.colliders.push({
+        kind: 'box',
+        id: `col-ranch-gate-post-${side < 0 ? 'l' : 'r'}`,
+        x: px + side * 1.6,
+        z: RANCH_GATE_Z,
+        halfW: 2.25,
+        halfD: 0.65,
+      });
+    }
+
+    // Overhead arch lintel & painted "SUNMEADOW RANCH" signboard (visible from both ranch & road)
+    const beam = this.addShadowedMesh(gateGroup, geo.box(7.6, 0.34, 0.44), this.mats.woodDark, 0, 4.55, 0);
+    this.mats.attachOutline(beam, PALETTE.woodDark, 0.022);
+    const roofCap = this.addShadowedMesh(gateGroup, geo.box(8.1, 0.22, 0.92), this.mats.shingleRoof, 0, 4.86, 0);
+    this.mats.attachOutline(roofCap, PALETTE.woodDark, 0.022);
+
+    const signBoard = this.addShadowedMesh(gateGroup, geo.box(4.8, 1.02, 0.16), this.mats.woodMedium, 0, 4.02, 0);
+    this.mats.attachOutline(signBoard, PALETTE.woodDark, 0.018);
+
+    const ranchSignTex = this.createSignTexture(
+      'SUNMEADOW RANCH',
+      'EST. STORYBOOK VALLEY',
+      'Press E to Open / Close Gate',
+      '#f7eed8',
+      '#5c361d',
+      '#6b4428',
+      '#4f7d3a'
+    );
+    const signFaceMat = new THREE.MeshBasicMaterial({
+      ...(ranchSignTex ? { map: ranchSignTex } : { color: 0xf7eed8 }),
+    });
+    this.mats.disposables.push(signFaceMat);
+    const signPlaneGeo = geo.custom('ranch-gate-sign-face', () => new THREE.PlaneGeometry(4.56, 0.88));
+    const frontFace = new THREE.Mesh(signPlaneGeo, signFaceMat);
+    frontFace.position.set(0, 4.02, 0.09);
+    const backFace = new THREE.Mesh(signPlaneGeo, signFaceMat);
+    backFace.position.set(0, 4.02, -0.09);
+    backFace.rotation.y = Math.PI;
+    gateGroup.add(frontFace, backFace);
+
+    // Double swinging wooden gate leaves (pivots at x = -3.05 and +3.05)
+    const buildLeaf = (side: -1 | 1): THREE.Group => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 3.05, 0, 0);
+      const dir = -side; // points toward center x = 0
+      const leafW = 2.95;
+
+      // Top & bottom horizontal rails + diagonal X brace
+      this.addShadowedMesh(pivot, geo.box(leafW, 0.15, 0.1), this.mats.woodMedium, dir * leafW * 0.5, 1.48, 0);
+      this.addShadowedMesh(pivot, geo.box(leafW, 0.15, 0.1), this.mats.woodMedium, dir * leafW * 0.5, 0.54, 0);
+      const diag = this.addShadowedMesh(pivot, geo.box(2.9, 0.12, 0.09), this.mats.woodDark, dir * leafW * 0.5, 1.0, 0);
+      diag.rotation.z = dir * 0.31;
+
+      // Uneven hand-crafted vertical pickets
+      for (let i = 0; i < 6; i++) {
+        const px = dir * (0.28 + i * 0.48);
+        const h = 1.45 + (i % 2) * 0.14;
+        const p = this.addShadowedMesh(pivot, geo.box(0.18, h, 0.08), this.mats.woodLight, px, 0.24 + h * 0.5, 0);
+        this.mats.attachOutline(p, PALETTE.woodDark, 0.014);
+      }
+
+      // Wrought iron hinge straps & center latch
+      this.addShadowedMesh(pivot, geo.box(0.56, 0.1, 0.13), this.mats.metalDark, dir * 0.28, 1.48, 0, false, false);
+      this.addShadowedMesh(pivot, geo.box(0.56, 0.1, 0.13), this.mats.metalDark, dir * 0.28, 0.54, 0, false, false);
+      this.addShadowedMesh(pivot, geo.box(0.24, 0.14, 0.14), this.mats.metalDark, dir * (leafW - 0.12), 1.08, 0.05, false, false);
+      return pivot;
+    };
+
+    this.gateLeftPivot = buildLeaf(-1);
+    this.gateRightPivot = buildLeaf(1);
+    gateGroup.add(this.gateLeftPivot, this.gateRightPivot);
+
+    // Gate yard props: wooden mailbox + berry bushes + lamp post
+    const mailbox = buildMailboxProp(this.mats);
+    mailbox.position.set(4.9, 0, -2.2);
+    mailbox.rotation.y = -0.35;
+    gateGroup.add(mailbox);
+
+    const bushL = buildFlowerBush(this.mats, false, 3);
+    bushL.position.set(-4.6, 0, -1.6);
+    const bushR = buildBerryBush(this.mats, 7);
+    bushR.position.set(5.4, 0, -0.8);
+    gateGroup.add(bushL, bushR);
+
+    this.group.add(gateGroup);
+
+    // Closed gate leaf collider (dynamically removed when gate opens!)
+    this.syncGateLeafCollider();
+  }
+
+  private syncGateLeafCollider(): void {
+    const idx = this.colliders.findIndex((c) => c.id === 'col-ranch-gate-leaves');
+    if (this.gateOpen) {
+      if (idx !== -1) this.colliders.splice(idx, 1);
+    } else if (idx === -1) {
+      this.colliders.push({
+        kind: 'box',
+        id: 'col-ranch-gate-leaves',
+        x: 0,
+        z: RANCH_GATE_Z,
+        halfW: 3.0,
+        halfD: 0.45,
+      });
+    }
+  }
+
+  public isRanchGateOpen(): boolean {
+    return this.gateOpen;
+  }
+
+  public setRanchGateOpen(open: boolean): void {
+    if (this.gateOpen === open) return;
+    this.gateOpen = open;
+    this.syncGateLeafCollider();
+  }
+
+  public toggleRanchGate(): boolean {
+    this.setRanchGateOpen(!this.gateOpen);
+    return this.gateOpen;
+  }
+
+  /**
+   * Builds the separate, extensible curving dirt road running south from the Ranch Gate
+   * through the shaded forest to the wooden road barrier & "To the city: coming soon" sign.
+   */
+  private buildExtensibleCityRoad(): void {
+    const { geo } = this.mats;
+    const steps = 22;
+    const startZ = RANCH_GATE_Z + 0.5;
+    const endZ = CITY_ROAD_END_Z;
+    const dz = (endZ - startZ) / steps;
+
+    for (let i = 0; i < steps; i++) {
+      const zMid = startZ + (i + 0.5) * dz;
+      const xMid = getCityRoadCenterX(zMid);
+      const yaw = getCityRoadYaw(zMid);
+
+      const seg = new THREE.Mesh(
+        geo.box(CITY_ROAD_HALF_WIDTH * 2, 0.025, dz + 0.65),
+        this.mats.dirtPath
+      );
+      seg.position.set(xMid, 0.022, zMid);
+      seg.rotation.y = yaw;
+      seg.receiveShadow = true;
+      this.cityRoadGroup.add(seg);
+
+      // Matching twin wheel ruts
+      for (const offset of [-1.05, 1.05]) {
+        const rut = new THREE.Mesh(geo.box(0.42, 0.02, dz + 0.5), this.mats.roadRut);
+        rut.position.set(xMid + Math.cos(yaw) * offset, 0.028, zMid - Math.sin(yaw) * offset);
+        rut.rotation.y = yaw;
+        rut.receiveShadow = true;
+        this.cityRoadGroup.add(rut);
+      }
+
+      // Roadside wooden mileposts & bushes every few segments
+      if (i % 4 === 1) {
+        const side = i % 8 === 1 ? -1 : 1;
+        const px = xMid + Math.cos(yaw) * side * (CITY_ROAD_HALF_WIDTH + 1.25);
+        const pz = zMid - Math.sin(yaw) * side * (CITY_ROAD_HALF_WIDTH + 1.25);
+        const post = this.addShadowedMesh(this.cityRoadGroup, geo.box(0.18, 0.95, 0.18), this.mats.woodMedium, px, 0.47, pz);
+        post.rotation.z = side * 0.04;
+        const bush = i % 2 === 0 ? buildBerryBush(this.mats, i) : buildFlowerBush(this.mats, true, i);
+        bush.position.set(px + side * 0.9, 0, pz + 0.6);
+        this.cityRoadGroup.add(bush);
+      }
+    }
+
+    // Closed wooden barrier & painted signpost at the end of the road ("To the city: coming soon")
+    const bx = getCityRoadCenterX(CITY_ROAD_END_Z - 1.5);
+    const bz = CITY_ROAD_END_Z - 1.5;
+    const bYaw = getCityRoadYaw(bz);
+    const barrier = new THREE.Group();
+    barrier.position.set(bx, 0, bz);
+    barrier.rotation.y = bYaw;
+
+    for (const px of [-2.4, 0, 2.4]) {
+      this.addShadowedMesh(barrier, geo.box(0.24, 1.35, 0.24), this.mats.woodDark, px, 0.67, 0);
+    }
+    const bar1 = this.addShadowedMesh(barrier, geo.box(5.6, 0.22, 0.12), this.mats.barnRed, 0, 1.05, 0);
+    this.mats.attachOutline(bar1, PALETTE.barnRedDeep, 0.018);
+    const bar2 = this.addShadowedMesh(barrier, geo.box(5.6, 0.2, 0.12), this.mats.barnTrim, 0, 0.62, 0);
+    this.mats.attachOutline(bar2, PALETTE.woodDark, 0.016);
+
+    // Tall signpost beside the barrier
+    this.addShadowedMesh(barrier, geo.box(0.2, 2.75, 0.2), this.mats.woodDark, 2.85, 1.38, -0.35);
+    const board = this.addShadowedMesh(barrier, geo.box(3.3, 1.32, 0.16), this.mats.woodLight, 2.85, 2.25, -0.35);
+    this.mats.attachOutline(board, PALETTE.woodDark, 0.018);
+
+    const cityTex = this.createSignTexture(
+      'TO THE CITY',
+      'Coming Soon!',
+      'Market, Mill & Town Plaza',
+      '#f7eed8',
+      '#5c361d',
+      '#b94a3c',
+      '#5b7346'
+    );
+    const cityMat = new THREE.MeshBasicMaterial({
+      ...(cityTex ? { map: cityTex } : { color: 0xf7eed8 }),
+    });
+    this.mats.disposables.push(cityMat);
+    const signFace = new THREE.Mesh(
+      geo.custom('city-road-sign-face', () => new THREE.PlaneGeometry(3.1, 1.16)),
+      cityMat
+    );
+    signFace.position.set(2.85, 2.25, -0.44);
+    signFace.rotation.y = Math.PI;
+    barrier.add(signFace);
+
+    this.cityRoadGroup.add(barrier);
+    this.colliders.push({
+      kind: 'box',
+      id: 'col-city-road-barrier',
+      x: bx,
+      z: bz,
+      halfW: 3.2,
+      halfD: 0.65,
+      rotationY: bYaw,
+    });
+
+    freezeStaticHierarchy(this.cityRoadGroup);
+  }
+
+  /**
+   * Builds the upgraded Storybook Half-Timbered Thatched Cottage (matching reference sheet!):
+   * - Cobblestone foundation, warm cream plaster, exposed timber beams & corner braces
+   * - Layered golden straw thatched roof with dormer window & soft moss accents
+   * - Cobblestone chimney with gently drifting smoke puffs
+   * - Round-topped wooden front door with iron hinges & woven doormat
+   * - Shuttered windows with flower boxes & night glow, hanging porch lantern, climbing ivy
+   * - Surrounding yard props: wheelbarrow with veggies, firewood stack, washing line, watering can
+   */
+  private buildStorybookThatchedCottage(x: number, z: number): void {
     const house = new THREE.Group();
-    house.name = 'old-starter-farmhouse';
+    house.name = 'storybook-thatched-cottage';
     house.position.set(x, 0, z);
     const { geo } = this.mats;
 
-    const weatheredWall = this.mats.weatheredWall;
-    const agedPlank = this.mats.agedPlank;
-    const oldRoofMat = this.mats.oldRoof;
+    // Cobblestone foundation
+    const plinth = this.addShadowedMesh(house, geo.box(6.2, 0.56, 5.1), this.mats.stone, 0, 0.28, 0, false, true);
+    this.mats.attachOutline(plinth, PALETTE.stoneDeep, 0.022);
 
-    this.addShadowedMesh(house, geo.box(6.0, 0.42, 4.9), this.mats.stoneDark, 0, 0.21, 0, false, true);
-    this.addShadowedMesh(house, geo.box(5.6, 2.85, 4.5), weatheredWall, 0, 1.82, 0);
-    const cornerBeamGeo = geo.box(0.24, 2.9, 0.24);
-    for (const cx of [-2.78, 2.78]) {
-      for (const cz of [-2.22, 2.22]) {
-        this.addShadowedMesh(house, cornerBeamGeo, agedPlank, cx, 1.84, cz, false, true);
+    // Cream plaster cottage walls
+    const walls = this.addShadowedMesh(house, geo.box(5.7, 2.85, 4.6), this.mats.houseWall, 0, 1.92, 0);
+    this.mats.attachOutline(walls, PALETTE.woodDark, 0.024);
+
+    // Half-timbered framing: corner posts, horizontal belt beams, and diagonal Tudor braces
+    const cornerBeamGeo = geo.box(0.24, 2.95, 0.24);
+    for (const cx of [-2.82, 0, 2.82]) {
+      for (const cz of [-2.26, 2.26]) {
+        if (cx === 0 && cz > 0) continue; // leave door clear
+        this.addShadowedMesh(house, cornerBeamGeo, this.mats.woodDark, cx, 1.92, cz, false, true);
       }
     }
-    const trimGeo = geo.box(5.72, 0.08, 4.62);
-    for (const py of [0.95, 1.75, 2.55]) {
-      this.addShadowedMesh(house, trimGeo, agedPlank, 0, py, 0, false, true);
+    this.addShadowedMesh(house, geo.box(5.88, 0.18, 4.78), this.mats.woodDark, 0, 0.62, 0, false, true);
+    this.addShadowedMesh(house, geo.box(5.88, 0.18, 4.78), this.mats.woodDark, 0, 3.24, 0, false, true);
+    // Diagonal timber braces on front wall
+    for (const side of [-1, 1]) {
+      const brace = this.addShadowedMesh(house, geo.box(0.14, 1.25, 0.14), this.mats.woodDark, side * 2.38, 2.68, 2.3, false, true);
+      brace.rotation.z = side * 0.56;
     }
 
+    // Layered Golden Thatched Roof with soft overhanging eaves & moss tufts
     const roofGroup = new THREE.Group();
-    roofGroup.position.set(0, 3.22, 0);
-    roofGroup.rotation.z = 0.042;
-    roofGroup.rotation.y = -0.018;
+    roofGroup.position.set(0, 3.3, 0);
 
-    const gableGeo = geo.custom('starter-house-gable', () => {
-      const gableShape = new THREE.Shape();
-      gableShape.moveTo(-3.2, 0);
-      gableShape.lineTo(3.2, 0);
-      gableShape.lineTo(0, 2.15);
-      gableShape.closePath();
-      const g = new THREE.ExtrudeGeometry(gableShape, { depth: 4.5, bevelEnabled: false });
-      g.translate(0, 0, -2.25);
+    const gableGeo = geo.custom('cottage-gable', () => {
+      const s = new THREE.Shape();
+      s.moveTo(-3.1, 0);
+      s.lineTo(3.1, 0);
+      s.lineTo(0, 2.35);
+      s.closePath();
+      const g = new THREE.ExtrudeGeometry(s, { depth: 4.62, bevelEnabled: false });
+      g.translate(0, 0, -2.31);
       return g;
     });
-    this.addShadowedMesh(roofGroup, gableGeo, weatheredWall, 0, 0, 0);
+    this.addShadowedMesh(roofGroup, gableGeo, this.mats.houseWall, 0, 0, 0);
 
-    const roofSlopeGeo = geo.box(4.05, 0.24, 5.55);
-    const slopeL = this.addShadowedMesh(roofGroup, roofSlopeGeo, oldRoofMat, -1.65, 1.12, 0.12);
-    slopeL.rotation.z = 0.6;
-    const slopeR = this.addShadowedMesh(roofGroup, roofSlopeGeo, oldRoofMat, 1.65, 1.12, 0.12);
-    slopeR.rotation.z = -0.6;
-    this.addShadowedMesh(roofGroup, geo.box(0.32, 0.24, 5.65), this.mats.woodDark, 0, 2.28, 0.12, false, true);
+    // Thick cosy thatch slopes (double-layered for plush overhang matching reference!)
+    const thatchSlopeGeo = geo.box(4.25, 0.44, 5.75);
+    const slopeL = this.addShadowedMesh(roofGroup, thatchSlopeGeo, this.mats.thatchRoof, -1.68, 1.18, 0.12);
+    slopeL.rotation.z = 0.62;
+    this.mats.attachOutline(slopeL, PALETTE.woodDark, 0.026);
+    const slopeR = this.addShadowedMesh(roofGroup, thatchSlopeGeo, this.mats.thatchRoof, 1.68, 1.18, 0.12);
+    slopeR.rotation.z = -0.62;
+    this.mats.attachOutline(slopeR, PALETTE.woodDark, 0.026);
+
+    // Rounded thatched ridge cap
+    const ridge = this.addShadowedMesh(roofGroup, geo.cylinder(0.32, 0.36, 5.85, 8), this.mats.thatchRoof, 0, 2.42, 0.12);
+    ridge.rotation.x = Math.PI / 2;
+    this.mats.attachOutline(ridge, PALETTE.woodDark, 0.022);
+
+    // Cute front roof dormer window
+    const dormer = new THREE.Group();
+    dormer.position.set(0.15, 1.1, 1.82);
+    this.addShadowedMesh(dormer, geo.box(1.15, 0.92, 0.9), this.mats.houseWall, 0, 0, 0);
+    const dRoofL = this.addShadowedMesh(dormer, geo.box(0.85, 0.22, 1.15), this.mats.thatchRoof, -0.32, 0.58, 0.06);
+    dRoofL.rotation.z = 0.52;
+    const dRoofR = this.addShadowedMesh(dormer, geo.box(0.85, 0.22, 1.15), this.mats.thatchRoof, 0.32, 0.58, 0.06);
+    dRoofR.rotation.z = -0.52;
+    this.addShadowedMesh(dormer, geo.box(0.72, 0.64, 0.1), this.mats.woodDark, 0, 0.02, 0.44, false, false);
+    this.addShadowedMesh(dormer, geo.box(0.56, 0.48, 0.12), this.mats.windowGlow, 0, 0.02, 0.46, false, false);
+    roofGroup.add(dormer);
+
+    // Soft green moss tufts on thatch roof
+    for (const [mx, my, mz, ms] of [
+      [-1.7, 1.65, 1.2, 0.45],
+      [1.85, 1.4, -0.9, 0.4],
+      [-0.85, 2.25, -1.4, 0.36],
+    ] as [number, number, number, number][]) {
+      const moss = this.addShadowedMesh(roofGroup, geo.dodecahedron(ms, 0), this.mats.mossGreen, mx, my, mz, false, true);
+      moss.scale.set(1.4, 0.42, 1.2);
+    }
     house.add(roofGroup);
 
-    this.addShadowedMesh(house, geo.box(0.86, 2.45, 0.86), this.mats.stone, -1.85, 4.15, -1.05);
-    this.addShadowedMesh(house, geo.box(1.02, 0.2, 1.02), this.mats.stoneDark, -1.85, 5.38, -1.05, false, true);
-    this.chimneyOrigin.set(x - 1.85, 5.5, z - 1.05);
+    // Cobblestone chimney
+    const chimney = this.addShadowedMesh(house, geo.box(0.95, 2.75, 0.95), this.mats.stone, -1.95, 4.35, -1.05);
+    this.mats.attachOutline(chimney, PALETTE.stoneDeep, 0.022);
+    this.addShadowedMesh(house, geo.box(1.16, 0.22, 1.16), this.mats.stoneDark, -1.95, 5.75, -1.05, false, true);
+    this.chimneyOrigin.set(x - 1.95, 5.9, z - 1.05);
 
-    this.addShadowedMesh(house, geo.box(4.6, 0.3, 1.7), this.mats.woodMedium, 0, 0.15, 3.05, false, true);
-    this.addShadowedMesh(house, geo.box(1.9, 0.18, 0.62), this.mats.woodLight, 0, 0.09, 4.1, false, true);
-    const porchPostGeo = geo.box(0.18, 2.18, 0.18);
-    for (const px of [-2.05, -0.9, 0.9, 2.05]) {
-      this.addShadowedMesh(house, porchPostGeo, this.mats.woodDark, px, 1.36, 3.72);
+    // Front wooden porch, steps, hanging lantern & doormat
+    this.addShadowedMesh(house, geo.box(4.8, 0.34, 1.75), this.mats.woodMedium, 0, 0.17, 3.12, false, true);
+    this.addShadowedMesh(house, geo.box(2.05, 0.2, 0.68), this.mats.stone, 0, 0.1, 4.18, false, true);
+    // Woven doormat
+    this.addShadowedMesh(house, geo.box(1.22, 0.04, 0.66), this.mats.burlap, 0, 0.36, 3.02, false, true);
+
+    const porchPostGeo = geo.box(0.18, 2.22, 0.18);
+    for (const px of [-2.12, -0.96, 0.96, 2.12]) {
+      this.addShadowedMesh(house, porchPostGeo, this.mats.woodDark, px, 1.44, 3.82);
     }
-    const porchRoof = this.addShadowedMesh(house, geo.box(4.95, 0.18, 2.05), oldRoofMat, 0, 2.52, 3.15);
-    porchRoof.rotation.x = 0.22;
-    porchRoof.rotation.z = -0.025;
+    const porchRoof = this.addShadowedMesh(house, geo.box(5.15, 0.28, 2.15), this.mats.thatchRoof, 0, 2.66, 3.22);
+    porchRoof.rotation.x = 0.24;
+    this.mats.attachOutline(porchRoof, PALETTE.woodDark, 0.02);
 
-    this.addShadowedMesh(house, geo.box(1.32, 2.18, 0.14), this.mats.woodDark, 0, 1.44, 2.28, false, true);
-    this.addShadowedMesh(house, geo.box(1.06, 1.98, 0.18), agedPlank, 0, 1.38, 2.31, false, true);
-    this.addShadowedMesh(house, geo.sphere(0.065, 6, 6), this.mats.tractorYellow, 0.34, 1.35, 2.43, false, false);
+    // Hanging glowing porch lantern
+    this.addShadowedMesh(house, geo.cylinder(0.025, 0.025, 0.34, 5), this.mats.metalDark, 0.85, 2.38, 3.65, false, false);
+    this.addShadowedMesh(house, geo.box(0.2, 0.26, 0.2), this.mats.lanternGlow, 0.85, 2.12, 3.65, false, false);
 
-    const winFrameGeo = geo.box(1.02, 1.02, 0.12);
-    const winPaneGeo = geo.box(0.76, 0.76, 0.16);
-    const shutterGeo = geo.box(0.24, 0.96, 0.1);
+    // Round-topped wooden front door with iron hinge straps & brass knob
+    this.addShadowedMesh(house, geo.box(1.34, 2.12, 0.14), this.mats.woodDark, 0, 1.44, 2.32, false, true);
+    this.addShadowedMesh(house, geo.box(1.08, 1.88, 0.18), this.mats.woodMedium, 0, 1.36, 2.35, false, true);
+    const doorArch = this.addShadowedMesh(house, geo.cylinder(0.54, 0.54, 0.18, 10), this.mats.woodMedium, 0, 2.18, 2.35, false, true);
+    doorArch.rotation.x = Math.PI / 2;
+    this.addShadowedMesh(house, geo.box(0.52, 0.07, 0.22), this.mats.metalDark, -0.26, 1.72, 2.36, false, false);
+    this.addShadowedMesh(house, geo.box(0.52, 0.07, 0.22), this.mats.metalDark, -0.26, 0.96, 2.36, false, false);
+    this.addShadowedMesh(house, geo.sphere(0.068, 6, 6), this.mats.tractorYellow, 0.35, 1.34, 2.48, false, false);
+
+    // Shuttered cottage windows with wooden flower boxes & blooming flowers
+    const winFrameGeo = geo.box(1.06, 1.06, 0.12);
+    const winPaneGeo = geo.box(0.8, 0.8, 0.16);
+    const shutterGeo = geo.box(0.28, 1.02, 0.09);
     const addWindow = (wx: number, wy: number, wz: number, rotY = 0) => {
       const wg = new THREE.Group();
       wg.position.set(wx, wy, wz);
       wg.rotation.y = rotY;
       this.addShadowedMesh(wg, winFrameGeo, this.mats.woodDark, 0, 0, 0, false, true);
       this.addShadowedMesh(wg, winPaneGeo, this.mats.windowGlow, 0, 0, 0.02, false, false);
-      this.addShadowedMesh(wg, shutterGeo, agedPlank, -0.64, 0, 0.03, false, true);
-      this.addShadowedMesh(wg, shutterGeo, agedPlank, 0.64, 0, 0.03, false, true);
+      // Cross muntin bars
+      this.addShadowedMesh(wg, geo.box(0.84, 0.06, 0.19), this.mats.woodDark, 0, 0, 0.02, false, false);
+      this.addShadowedMesh(wg, geo.box(0.06, 0.84, 0.19), this.mats.woodDark, 0, 0, 0.02, false, false);
+      // Sage green shutters
+      this.addShadowedMesh(wg, shutterGeo, this.mats.shutterGreen, -0.68, 0, 0.04, false, true);
+      this.addShadowedMesh(wg, shutterGeo, this.mats.shutterGreen, 0.68, 0, 0.04, false, true);
+      // Flower box under window sill
+      this.addShadowedMesh(wg, geo.box(1.12, 0.22, 0.32), this.mats.woodMedium, 0, -0.64, 0.14, false, true);
+      this.addShadowedMesh(wg, geo.dodecahedron(0.14, 0), this.mats.leafBright, -0.32, -0.46, 0.18, false, false);
+      this.addShadowedMesh(wg, geo.dodecahedron(0.14, 0), this.mats.leafSunlit, 0.28, -0.46, 0.18, false, false);
+      this.addShadowedMesh(wg, geo.sphere(0.08, 5, 5), this.mats.blossomPink, -0.12, -0.42, 0.22, false, false);
+      this.addShadowedMesh(wg, geo.sphere(0.08, 5, 5), this.mats.dandelionYellow, 0.16, -0.43, 0.22, false, false);
       house.add(wg);
     };
-    addWindow(-1.7, 1.72, 2.27, 0);
-    addWindow(1.7, 1.72, 2.27, 0);
-    addWindow(2.82, 1.72, 0, Math.PI / 2);
+    addWindow(-1.78, 1.86, 2.31, 0);
+    addWindow(1.78, 1.86, 2.31, 0);
+    addWindow(2.86, 1.86, 0, Math.PI / 2);
+    addWindow(-2.86, 1.86, 0, -Math.PI / 2);
+
+    // Climbing ivy creeping up the cottage stone corners
+    const ivySpots: [number, number, number][] = [
+      [-2.88, 0.9, 1.75],
+      [-2.88, 1.45, 1.55],
+      [-2.88, 2.05, 1.8],
+      [-2.86, 2.65, 1.4],
+      [2.88, 0.95, 1.82],
+      [2.88, 1.55, 1.6],
+    ];
+    for (const [ix, iy, iz] of ivySpots) {
+      this.addShadowedMesh(house, geo.dodecahedron(0.24, 0), this.mats.leafMid, ix, iy, iz, false, false);
+    }
+
+    // Cozy storytelling yard props beside the cottage
+    const firewood = buildFirewoodStack(this.mats);
+    firewood.position.set(-3.45, 0, 0.6);
+    firewood.rotation.y = Math.PI / 2;
+    house.add(firewood);
+
+    const wheelbarrow = buildWheelbarrowProp(this.mats);
+    wheelbarrow.position.set(3.55, 0, 1.55);
+    wheelbarrow.rotation.y = -0.55;
+    house.add(wheelbarrow);
+
+    const waterCan = buildWateringCanProp(this.mats);
+    waterCan.position.set(-2.65, 0, 3.65);
+    house.add(waterCan);
+
+    const washLine = buildWashingLineProp(this.mats);
+    washLine.position.set(-5.6, 0, -2.5);
+    washLine.rotation.y = 0.28;
+    house.add(washLine);
+
+    const cottageCrate = buildProduceCrateProp(this.mats);
+    cottageCrate.position.set(2.8, 0, 3.45);
+    cottageCrate.rotation.y = 0.22;
+    house.add(cottageCrate);
+
+    // Cozy lamp post illuminating the front path
+    const yardLamp = buildLampPostProp(this.mats);
+    yardLamp.position.set(2.9, 0, 5.2);
+    yardLamp.rotation.y = Math.PI;
+    house.add(yardLamp);
 
     freezeStaticHierarchy(house);
     this.group.add(house);
@@ -437,19 +830,11 @@ export class RanchWorld {
       id: 'col-starter-house',
       x,
       z: z + 0.65,
-      halfW: 3.15,
-      halfD: 3.45,
+      halfW: 3.2,
+      halfD: 3.55,
     });
   }
 
-  /**
-   * Builds the 5 core Stage 3 farmstead props inside the starter 25m yard:
-   * 1. Stone Water Well (refills watering can)
-   * 2. Small Ranch Pond (refills watering can)
-   * 3. Wooden Shipping Box (right of farmhouse — sells crops at 6:00 AM)
-   * 4. Storage Chest (left of farmhouse — extra item storage)
-   * 5. Seed Shop Crate & Sign (along the front path — buy crop seeds)
-   */
   private buildFarmsteadUtilityProps(): void {
     const propsGroup = new THREE.Group();
     propsGroup.name = 'static-farmstead-props';
@@ -467,57 +852,105 @@ export class RanchWorld {
       radius: 1.25,
     });
 
-    // 2. Small Ranch Pond (recessed water disc + stone rim + lily pads)
+    // 2. Storybook Pastel Pond + Gentle Winding Stream with Foam, Mossy Stones, Reeds & Lily Pads
     const pond = new THREE.Group();
     pond.position.set(this.pondPos.x, 0, this.pondPos.z);
-    const pondBed = new THREE.Mesh(geo.cylinder(3.15, 3.35, 0.08, 16), this.mats.sandShore);
+    const pondBed = new THREE.Mesh(geo.cylinder(4.2, 4.5, 0.08, 18), this.mats.sandShore);
     pondBed.position.y = 0.02;
     pondBed.receiveShadow = true;
     pond.add(pondBed);
 
-    this.pondWaterMesh = new THREE.Mesh(geo.cylinder(2.75, 2.75, 0.06, 16), this.mats.waterPond);
-    this.pondWaterMesh.position.y = 0.055;
+    this.pondWaterMesh = new THREE.Mesh(geo.cylinder(3.75, 3.75, 0.06, 18), this.mats.waterPond);
+    this.pondWaterMesh.position.y = 0.06;
     this.pondWaterMesh.receiveShadow = true;
     pond.add(this.pondWaterMesh);
 
-    const rimRockGeo = geo.dodecahedron(0.45, 0);
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2 + 0.2;
+    const pondFoam = new THREE.Mesh(
+      geo.custom('pond-foam-ring', () => new THREE.RingGeometry(3.35, 3.78, 22)),
+      this.mats.foamRing
+    );
+    pondFoam.rotation.x = -Math.PI / 2;
+    pondFoam.position.y = 0.095;
+    pond.add(pondFoam);
+
+    // Gentle pastel stream meandering east from the pond toward the forest edge
+    const streamGroup = new THREE.Group();
+    for (let s = 0; s < 6; s++) {
+      const sx = 3.6 + s * 2.45;
+      const sz = Math.sin(s * 0.65) * 1.45;
+      const seg = new THREE.Mesh(geo.cylinder(1.12, 1.2, 0.05, 10), this.mats.waterPond);
+      seg.position.set(sx, 0.055, sz);
+      seg.scale.set(1.45, 1, 0.85);
+      streamGroup.add(seg);
+      const bank = new THREE.Mesh(geo.cylinder(1.38, 1.48, 0.03, 10), this.mats.sandShore);
+      bank.position.set(sx, 0.02, sz);
+      bank.scale.set(1.48, 1, 0.9);
+      pond.add(bank);
+    }
+    this.streamWaterMesh = new THREE.Mesh(geo.box(0.01, 0.01, 0.01), this.mats.waterPond);
+    this.streamWaterMesh.visible = false;
+    pond.add(streamGroup, this.streamWaterMesh);
+
+    // Mossy stones & stepping stones around pond rim
+    const rimRockGeo = geo.dodecahedron(0.48, 0);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.15;
+      if (Math.abs(a) < 0.32) continue; // leave stream outlet clear
       const rk = this.addShadowedMesh(
         pond,
         rimRockGeo,
         i % 2 === 0 ? this.mats.stone : this.mats.stoneDark,
-        Math.cos(a) * 2.95,
-        0.18,
-        Math.sin(a) * 2.95,
+        Math.cos(a) * 3.95,
+        0.2,
+        Math.sin(a) * 3.95,
         true,
         true
       );
-      rk.scale.set(1.2, 0.55, 1.0);
+      rk.scale.set(1.25, 0.56, 1.05);
       rk.rotation.y = a;
+      if (i % 3 === 0) {
+        const moss = this.addShadowedMesh(pond, geo.dodecahedron(0.24, 0), this.mats.mossGreen, Math.cos(a) * 3.92, 0.42, Math.sin(a) * 3.92, false, false);
+        moss.scale.set(1.2, 0.35, 1.0);
+      }
     }
-    const padGeo = geo.cylinder(0.36, 0.36, 0.03, 7);
-    this.addShadowedMesh(pond, padGeo, this.mats.lilyPad, -0.9, 0.095, -0.5, false, false);
-    this.addShadowedMesh(pond, padGeo, this.mats.lilyPad, 0.85, 0.095, 0.7, false, false);
-    this.addShadowedMesh(pond, geo.cone(0.14, 0.16, 5), this.mats.blossomPink, 0.85, 0.16, 0.7, false, false);
+
+    // Cattail reeds around shore
+    for (let r = 0; r < 10; r++) {
+      const ra = 1.2 + r * 0.48;
+      const rx = Math.cos(ra) * 3.65;
+      const rz = Math.sin(ra) * 3.65;
+      this.addShadowedMesh(pond, geo.cylinder(0.025, 0.035, 0.95, 5), this.mats.leafMid, rx, 0.48, rz, false, false);
+      if (r % 2 === 0) {
+        this.addShadowedMesh(pond, geo.cylinder(0.055, 0.055, 0.24, 5), this.mats.woodDark, rx, 0.88, rz, false, false);
+      }
+    }
+
+    // Lily pads + pink blossoms
+    const padGeo = geo.cylinder(0.42, 0.42, 0.03, 8);
+    this.addShadowedMesh(pond, padGeo, this.mats.lilyPad, -1.25, 0.1, -0.75, false, false);
+    this.addShadowedMesh(pond, padGeo, this.mats.lilyPad, 1.1, 0.1, 0.95, false, false);
+    this.addShadowedMesh(pond, padGeo, this.mats.lilyPad, -0.35, 0.1, 1.4, false, false);
+    this.addShadowedMesh(pond, geo.cone(0.16, 0.18, 6), this.mats.blossomPink, 1.1, 0.18, 0.95, false, false);
+    this.addShadowedMesh(pond, geo.cone(0.14, 0.16, 6), this.mats.daisyWhite, -1.25, 0.18, -0.75, false, false);
+
     this.group.add(pond);
     this.colliders.push({
       kind: 'circle',
       id: 'col-starter-pond',
       x: this.pondPos.x,
       z: this.pondPos.z,
-      radius: 2.55,
+      radius: 3.45,
     });
 
-    // 3. Wooden Shipping Box (next to farmhouse right side)
+    // 3. Wooden Shipping Box
     const ship = new THREE.Group();
     ship.position.set(this.shippingBoxPos.x, 0, this.shippingBoxPos.z);
-    this.addShadowedMesh(ship, geo.box(1.55, 0.92, 1.05), this.mats.woodMedium, 0, 0.46, 0);
+    const shipBody = this.addShadowedMesh(ship, geo.box(1.55, 0.92, 1.05), this.mats.woodMedium, 0, 0.46, 0);
+    this.mats.attachOutline(shipBody, PALETTE.woodDark, 0.018);
     const lid = this.addShadowedMesh(ship, geo.box(1.66, 0.16, 1.15), this.mats.woodLight, 0, 0.98, 0);
     lid.rotation.x = -0.06;
     this.addShadowedMesh(ship, geo.box(1.62, 0.1, 0.08), this.mats.woodDark, 0, 0.22, 0.52, false, true);
     this.addShadowedMesh(ship, geo.box(1.62, 0.1, 0.08), this.mats.woodDark, 0, 0.72, 0.52, false, true);
-    // Gold coin emblem on front
     const coinBadge = this.addShadowedMesh(
       ship,
       geo.cylinder(0.22, 0.22, 0.06, 10),
@@ -539,12 +972,12 @@ export class RanchWorld {
       halfD: 0.68,
     });
 
-    // 4. Storage Chest (left of farmhouse porch)
+    // 4. Storage Chest
     const chest = new THREE.Group();
     chest.position.set(this.storageChestPos.x, 0, this.storageChestPos.z);
-    this.addShadowedMesh(chest, geo.box(1.38, 0.76, 0.88), this.mats.woodDark, 0, 0.38, 0);
+    const chestBody = this.addShadowedMesh(chest, geo.box(1.38, 0.76, 0.88), this.mats.woodDark, 0, 0.38, 0);
+    this.mats.attachOutline(chestBody, PALETTE.woodDark, 0.018);
     this.addShadowedMesh(chest, geo.box(1.42, 0.22, 0.92), this.mats.woodMedium, 0, 0.84, 0);
-    // Iron bands & brass lock clasp
     for (const bx of [-0.46, 0.46]) {
       this.addShadowedMesh(chest, geo.box(0.1, 0.96, 0.94), this.mats.metalDark, bx, 0.48, 0, false, true);
     }
@@ -559,12 +992,12 @@ export class RanchWorld {
       halfD: 0.6,
     });
 
-    // 5. Seed Shop Crate & Awning Sign (along east side of front path)
+    // 5. Seed Shop Crate & Awning
     const shop = new THREE.Group();
     shop.position.set(this.seedShopPos.x, 0, this.seedShopPos.z);
-    this.addShadowedMesh(shop, geo.box(1.9, 0.92, 1.05), this.mats.woodLight, 0, 0.46, 0);
+    const shopCounter = this.addShadowedMesh(shop, geo.box(1.9, 0.92, 1.05), this.mats.woodLight, 0, 0.46, 0);
+    this.mats.attachOutline(shopCounter, PALETTE.woodDark, 0.018);
     this.addShadowedMesh(shop, geo.box(2.02, 0.1, 1.18), this.mats.woodMedium, 0, 0.96, 0, false, true);
-    // Corner posts + striped mini awning
     for (const px of [-0.9, 0.9]) {
       this.addShadowedMesh(shop, geo.box(0.11, 2.25, 0.11), this.mats.woodDark, px, 1.12, -0.42);
     }
@@ -574,7 +1007,6 @@ export class RanchWorld {
       const st = this.addShadowedMesh(shop, stripeGeo, awningColors[i], -0.84 + i * 0.42, 2.24, 0.06);
       st.rotation.x = 0.24;
     }
-    // Display seed sacks resting on top of the crate counter
     const sack1 = buildItemMesh('seed_wheat', this.mats);
     sack1.position.set(-0.48, 1.0, 0.05);
     sack1.scale.setScalar(0.85);
@@ -596,16 +1028,54 @@ export class RanchWorld {
       halfD: 0.72,
     });
 
+    // 6. Cheerful scarecrow guarding the starter 3x3 farm field
+    const scarecrow = buildScarecrowProp(this.mats);
+    scarecrow.position.set(-11.4, 0, 4.5);
+    scarecrow.rotation.y = 0.45;
+    propsGroup.add(scarecrow);
+
+    // 7. Storybook Beehive & Hollow Mossy Log in the meadow
+    const beehive = buildBeehiveProp(this.mats);
+    beehive.position.set(14.8, 0, -13.6);
+    beehive.rotation.y = -0.45;
+    propsGroup.add(beehive);
+    this.colliders.push({
+      kind: 'circle',
+      id: 'col-beehive',
+      x: 14.8,
+      z: -13.6,
+      radius: 0.65,
+    });
+
+    const hollowLog = buildHollowMossyLog(this.mats);
+    hollowLog.position.set(20.5, 0, -4.5);
+    hollowLog.rotation.y = 0.35;
+    propsGroup.add(hollowLog);
+    this.colliders.push({
+      kind: 'box',
+      id: 'col-hollow-log',
+      x: 20.5,
+      z: -4.5,
+      halfW: 1.25,
+      halfD: 0.55,
+      rotationY: 0.35,
+    });
+
+    // Cozy wooden garden bench overlooking the pond
+    const bench = new THREE.Group();
+    bench.position.set(11.6, 0, 9.5);
+    bench.rotation.y = -0.65;
+    this.addShadowedMesh(bench, geo.box(1.5, 0.1, 0.52), this.mats.woodLight, 0, 0.46, 0);
+    this.addShadowedMesh(bench, geo.box(1.5, 0.42, 0.08), this.mats.woodMedium, 0, 0.78, -0.22);
+    for (const bx of [-0.62, 0.62]) {
+      this.addShadowedMesh(bench, geo.box(0.1, 0.46, 0.46), this.mats.woodDark, bx, 0.23, 0);
+    }
+    propsGroup.add(bench);
+
     freezeStaticHierarchy(propsGroup);
     this.group.add(propsGroup);
   }
 
-  /**
-   * Stage 4 props:
-   * - Vintage red Fuel Pump station near the farmhouse
-   * - Vehicle & Machinery Dealer stand along the front path
-   * - Buildable open-front Vehicle Garage shed (unlocked/built via Dealer or dev console)
-   */
   private buildStage4VehicleProps(): void {
     const vProps = new THREE.Group();
     vProps.name = 'static-vehicle-props';
@@ -615,14 +1085,13 @@ export class RanchWorld {
     const pump = new THREE.Group();
     pump.position.set(this.fuelPumpPos.x, 0, this.fuelPumpPos.z);
     this.addShadowedMesh(pump, geo.box(2.3, 0.14, 1.8), this.mats.stone, 0, 0.07, 0, false, true);
-    this.addShadowedMesh(pump, geo.box(0.84, 1.55, 0.58), this.mats.tractorRed, 0, 0.9, 0);
+    const pumpBody = this.addShadowedMesh(pump, geo.box(0.84, 1.55, 0.58), this.mats.tractorRed, 0, 0.9, 0);
+    this.mats.attachOutline(pumpBody, PALETTE.barnRedDeep, 0.018);
     this.addShadowedMesh(pump, geo.box(0.92, 0.18, 0.66), this.mats.barnTrim, 0, 1.72, 0, false, true);
     this.addShadowedMesh(pump, geo.box(0.56, 0.42, 0.08), this.mats.barnTrim, 0, 1.24, 0.3, false, false);
     this.addShadowedMesh(pump, geo.cylinder(0.22, 0.22, 0.12, 10), this.mats.tractorYellow, 0, 1.98, 0, false, false);
-    // Hose nozzle on right side
     this.addShadowedMesh(pump, geo.box(0.14, 0.56, 0.12), this.mats.tireRubber, 0.48, 1.05, 0.05, false, false);
     this.addShadowedMesh(pump, geo.box(0.16, 0.12, 0.24), this.mats.metalSteel, 0.48, 1.32, 0.12, false, false);
-    // Steel bollard guard posts
     for (const bx of [-0.92, 0.92]) {
       this.addShadowedMesh(pump, geo.cylinder(0.08, 0.09, 0.85, 6), this.mats.tractorYellow, bx, 0.48, 0.62);
     }
@@ -636,7 +1105,7 @@ export class RanchWorld {
       halfD: 0.78,
     });
 
-    // 2. Vehicle & Machinery Dealer Sign Stand
+    // 2. Vehicle & Machinery Dealer Stand
     const dealer = new THREE.Group();
     dealer.position.set(this.dealerPos.x, 0, this.dealerPos.z);
     this.addShadowedMesh(dealer, geo.box(2.6, 0.14, 1.5), this.mats.stone, 0, 0.07, 0, false, true);
@@ -644,17 +1113,15 @@ export class RanchWorld {
       this.addShadowedMesh(dealer, geo.box(0.16, 2.35, 0.16), this.mats.woodDark, px, 1.2, -0.35);
     }
     this.addShadowedMesh(dealer, geo.box(2.45, 1.25, 0.16), this.mats.woodMedium, 0, 1.88, -0.35);
-    const dealerTex = this.createSignTexture('VEHICLE DEALER', 'TRACTORS & GEAR', 'Press E to Browse', '#274c35', '#ffd059');
-    const dealerFaceMat = new THREE.MeshStandardMaterial({
-      ...(dealerTex ? { map: dealerTex } : { color: 0x274c35 }),
-      roughness: 0.8,
+    const dealerTex = this.createSignTexture('VEHICLE DEALER', 'TRACTORS & GEAR', 'Press E to Browse', '#f7eed8', '#3c6e3b', '#5c361d', '#7b532f');
+    const dealerFaceMat = new THREE.MeshBasicMaterial({
+      ...(dealerTex ? { map: dealerTex } : { color: 0xf7eed8 }),
     });
     this.mats.disposables.push(dealerFaceMat);
     const face = new THREE.Mesh(geo.custom('dealer-sign-face', () => new THREE.PlaneGeometry(2.26, 1.08)), dealerFaceMat);
     face.position.set(0, 1.88, -0.26);
     dealer.add(face);
-    // Little roof overhang & display crate
-    const canopy = this.addShadowedMesh(dealer, geo.box(2.75, 0.12, 0.95), this.mats.roofTerracotta, 0, 2.58, -0.18);
+    const canopy = this.addShadowedMesh(dealer, geo.box(2.75, 0.14, 0.95), this.mats.roofTerracotta, 0, 2.58, -0.18);
     canopy.rotation.x = 0.22;
     this.addShadowedMesh(dealer, geo.box(0.85, 0.56, 0.56), this.mats.tractorGreen, 0, 0.36, 0.25);
     this.addShadowedMesh(dealer, geo.cylinder(0.18, 0.18, 0.14, 8), this.mats.tractorYellow, -0.28, 0.24, 0.56, false, false).rotation.x = Math.PI / 2;
@@ -672,16 +1139,14 @@ export class RanchWorld {
     freezeStaticHierarchy(vProps);
     this.group.add(vProps);
 
-    // 3. Buildable Drive-In Vehicle Garage Shed (hidden until built, open front at +Z!)
+    // 3. Drive-In Vehicle Garage
     this.garageGroup.name = 'ranch-vehicle-garage';
     this.garageGroup.position.set(this.garagePos.x, 0, this.garagePos.z);
     const shed = WORLD_CATALOG.garage.build(this.mats);
     this.garageGroup.add(shed);
-    // Painted nameplate texture on garage header
-    const garageTex = this.createSignTexture('RANCH GARAGE', 'VEHICLE BAY', 'Protected Parking', '#8c2d20', '#ffe7a0');
-    const garageFaceMat = new THREE.MeshStandardMaterial({
-      ...(garageTex ? { map: garageTex } : { color: 0x8c2d20 }),
-      roughness: 0.75,
+    const garageTex = this.createSignTexture('RANCH GARAGE', 'VEHICLE BAY', 'Protected Parking', '#f7eed8', '#9c392d', '#5c361d', '#6b482e');
+    const garageFaceMat = new THREE.MeshBasicMaterial({
+      ...(garageTex ? { map: garageTex } : { color: 0xf7eed8 }),
     });
     this.mats.disposables.push(garageFaceMat);
     const gSign = new THREE.Mesh(geo.custom('garage-sign-face', () => new THREE.PlaneGeometry(3.0, 0.54)), garageFaceMat);
@@ -692,10 +1157,6 @@ export class RanchWorld {
     this.group.add(this.garageGroup);
   }
 
-  /**
-   * Stage 5 prop:
-   * - Animal Market Stall with blue/white striped awning, hay bale, egg basket, and painted sign.
-   */
   private buildStage5AnimalMarketProp(): void {
     const stallGroup = new THREE.Group();
     stallGroup.name = 'static-animal-market';
@@ -703,31 +1164,26 @@ export class RanchWorld {
 
     const stall = new THREE.Group();
     stall.position.set(this.animalMarketPos.x, 0, this.animalMarketPos.z);
-
-    // Stone base pad & wooden counter
     this.addShadowedMesh(stall, geo.box(2.7, 0.12, 1.45), this.mats.stone, 0, 0.06, 0, false, true);
-    this.addShadowedMesh(stall, geo.box(2.4, 0.88, 1.0), this.mats.woodMedium, 0, 0.5, 0);
+    const cnt = this.addShadowedMesh(stall, geo.box(2.4, 0.88, 1.0), this.mats.woodMedium, 0, 0.5, 0);
+    this.mats.attachOutline(cnt, PALETTE.woodDark, 0.018);
     this.addShadowedMesh(stall, geo.box(2.58, 0.11, 1.16), this.mats.woodLight, 0, 0.96, 0, false, true);
 
-    // Posts + striped sky-blue & cream awning
-    const awningBlue = this.mats.getFlatMaterial(0x2e6ba8, 0.8);
     for (const px of [-1.14, 1.14]) {
       this.addShadowedMesh(stall, geo.box(0.13, 2.35, 0.13), this.mats.woodDark, px, 1.2, -0.42);
       this.addShadowedMesh(stall, geo.box(0.13, 2.1, 0.13), this.mats.woodDark, px, 1.08, 0.44);
     }
     const stripeGeo = geo.box(0.46, 0.1, 1.48);
     for (let i = 0; i < 6; i++) {
-      const mat = i % 2 === 0 ? awningBlue : this.mats.awningWhite;
+      const mat = i % 2 === 0 ? this.mats.awningBlue : this.mats.awningWhite;
       const st = this.addShadowedMesh(stall, stripeGeo, mat, -1.15 + i * 0.46, 2.34, 0.04);
       st.rotation.x = 0.22;
     }
 
-    // Backboard with crisp painted ANIMAL MARKET sign
     this.addShadowedMesh(stall, geo.box(2.26, 0.96, 0.12), this.mats.woodDark, 0, 1.66, -0.44);
-    const marketTex = this.createSignTexture('ANIMAL MARKET', 'LIVESTOCK & PENS', 'Press E to Browse', '#21456b', '#ffe074');
-    const marketFaceMat = new THREE.MeshStandardMaterial({
-      ...(marketTex ? { map: marketTex } : { color: 0x21456b }),
-      roughness: 0.78,
+    const marketTex = this.createSignTexture('ANIMAL MARKET', 'LIVESTOCK & PENS', 'Press E to Browse', '#f7eed8', '#3e6288', '#5c361d', '#6b482e');
+    const marketFaceMat = new THREE.MeshBasicMaterial({
+      ...(marketTex ? { map: marketTex } : { color: 0xf7eed8 }),
     });
     this.mats.disposables.push(marketFaceMat);
     const signFace = new THREE.Mesh(
@@ -737,7 +1193,6 @@ export class RanchWorld {
     signFace.position.set(0, 1.66, -0.37);
     stall.add(signFace);
 
-    // Display props on counter: mini hay bundle + egg basket
     const hayProp = buildItemMesh('hay', this.mats);
     hayProp.position.set(-0.66, 1.04, 0.08);
     hayProp.scale.setScalar(0.8);
@@ -760,12 +1215,6 @@ export class RanchWorld {
     this.group.add(stallGroup);
   }
 
-  /**
-   * Stage 6 stations:
-   * - Temporary Building Supply Stall near the farmhouse (buy materials directly)
-   * - Sawmill Workbench (craft Logs -> Planks & Roof Shingles)
-   * - Stonecutter Bench (craft Stone & Sand -> Gravel, Bricks, Cement & Asphalt)
-   */
   private buildStage6ConstructionStations(): void {
     const stationsGroup = new THREE.Group();
     stationsGroup.name = 'static-stage6-stations';
@@ -775,26 +1224,26 @@ export class RanchWorld {
     const stall = new THREE.Group();
     stall.position.set(this.buildingSupplyPos.x, 0, this.buildingSupplyPos.z);
     this.addShadowedMesh(stall, geo.box(2.7, 0.12, 1.45), this.mats.stone, 0, 0.06, 0, false, true);
-    this.addShadowedMesh(stall, geo.box(2.4, 0.88, 1.0), this.mats.woodMedium, 0, 0.5, 0);
+    const cnt = this.addShadowedMesh(stall, geo.box(2.4, 0.88, 1.0), this.mats.woodMedium, 0, 0.5, 0);
+    this.mats.attachOutline(cnt, PALETTE.woodDark, 0.018);
     this.addShadowedMesh(stall, geo.box(2.58, 0.11, 1.16), this.mats.woodLight, 0, 0.96, 0, false, true);
 
-    const awningOrange = this.mats.getFlatMaterial(0xd97706, 0.78);
+    const awningTerracotta = this.mats.roofTerracotta;
     for (const px of [-1.14, 1.14]) {
       this.addShadowedMesh(stall, geo.box(0.13, 2.35, 0.13), this.mats.woodDark, px, 1.2, -0.42);
       this.addShadowedMesh(stall, geo.box(0.13, 2.1, 0.13), this.mats.woodDark, px, 1.08, 0.44);
     }
     const stripeGeo = geo.box(0.46, 0.1, 1.48);
     for (let i = 0; i < 6; i++) {
-      const mat = i % 2 === 0 ? awningOrange : this.mats.awningWhite;
+      const mat = i % 2 === 0 ? awningTerracotta : this.mats.awningWhite;
       const st = this.addShadowedMesh(stall, stripeGeo, mat, -1.15 + i * 0.46, 2.34, 0.04);
       st.rotation.x = 0.22;
     }
 
     this.addShadowedMesh(stall, geo.box(2.26, 0.96, 0.12), this.mats.woodDark, 0, 1.66, -0.44);
-    const supplyTex = this.createSignTexture('BUILDING SUPPLY', 'LUMBER & MASONRY', 'Press E to Buy', '#5c3416', '#fde047');
-    const supplyFaceMat = new THREE.MeshStandardMaterial({
-      ...(supplyTex ? { map: supplyTex } : { color: 0x5c3416 }),
-      roughness: 0.78,
+    const supplyTex = this.createSignTexture('BUILDING SUPPLY', 'LUMBER & MASONRY', 'Press E to Buy', '#f7eed8', '#9c4e24', '#5c361d', '#6b482e');
+    const supplyFaceMat = new THREE.MeshBasicMaterial({
+      ...(supplyTex ? { map: supplyTex } : { color: 0xf7eed8 }),
     });
     this.mats.disposables.push(supplyFaceMat);
     const signFace = new THREE.Mesh(
@@ -857,39 +1306,29 @@ export class RanchWorld {
     this.group.add(stationsGroup);
   }
 
-  /**
-   * Choppable small trees (Axe -> Logs) and mineable rocks (Pickaxe -> Stone & Gravel)
-   * scattered inside the starter ranch perimeter that regrow each morning.
-   */
   private buildHarvestableResourceNodes(): void {
     const { geo } = this.mats;
-    const treeCoords: [number, number][] = [
-      [-13.5, 4.2],
-      [-14.2, 9.8],
-      [-6.5, 13.8],
-      [13.4, -2.5],
-      [14.2, 11.4],
-      [7.2, 14.5],
+    const treeCoords: [number, number, StorybookTreeSpecies][] = [
+      [-15.5, 4.6, 'pine'],
+      [-17.2, 11.4, 'oak'],
+      [-8.8, 17.5, 'birch'],
+      [14.8, -4.2, 'pine'],
+      [16.2, 16.4, 'oak'],
+      [9.4, 19.2, 'birch'],
     ];
     const rockCoords: [number, number][] = [
-      [-12.8, 12.6],
-      [12.8, -7.2],
-      [15.6, 2.2],
-      [-2.5, 15.2],
-      [10.2, 12.2],
+      [-14.8, 15.6],
+      [14.8, -8.8],
+      [18.8, 1.4],
+      [-5.2, 20.6],
+      [12.4, 15.8],
     ];
 
-    treeCoords.forEach(([x, z], idx) => {
-      const root = new THREE.Group();
-      root.position.set(x, 0, z);
-      // Stump stays visible after chopping
-      this.addShadowedMesh(root, geo.cylinder(0.22, 0.28, 0.38, 6), this.mats.bark, 0, 0.19, 0);
-      const bodyGroup = new THREE.Group();
-      this.addShadowedMesh(bodyGroup, geo.cylinder(0.18, 0.24, 1.45, 6), this.mats.bark, 0, 1.0, 0);
-      this.addShadowedMesh(bodyGroup, geo.cone(1.05, 1.55, 7), this.mats.pineLeaves, 0, 2.05, 0);
-      this.addShadowedMesh(bodyGroup, geo.cone(0.75, 1.25, 7), this.mats.oakLeaves, 0, 2.95, 0);
-      root.add(bodyGroup);
-      this.group.add(root);
+    treeCoords.forEach(([x, z, sp], idx) => {
+      const built = buildStorybookTree(sp, this.mats, idx + 4, true);
+      built.root.position.set(x, 0, z);
+      built.root.scale.setScalar(0.76);
+      this.group.add(built.root);
 
       this.resourceNodes.push({
         id: `res-tree-${idx}`,
@@ -900,22 +1339,24 @@ export class RanchWorld {
         maxHp: 3,
         depleted: false,
         shakeTimer: 0,
-        root,
-        bodyGroup,
+        root: built.root,
+        bodyGroup: built.canopyGroup,
       });
     });
 
     rockCoords.forEach(([x, z], idx) => {
       const root = new THREE.Group();
       root.position.set(x, 0, z);
-      // Small pebble rubble stays visible when mined
       this.addShadowedMesh(root, geo.dodecahedron(0.32, 0), this.mats.stoneDark, -0.25, 0.14, 0.1, false, true);
       const bodyGroup = new THREE.Group();
       const main = this.addShadowedMesh(bodyGroup, geo.dodecahedron(0.68, 0), this.mats.stone, 0, 0.42, 0);
-      main.scale.set(1.25, 0.85, 1.05);
+      main.scale.set(1.28, 0.82, 1.05);
       main.rotation.y = idx * 1.1;
+      this.mats.attachOutline(main, PALETTE.stoneDeep, 0.02);
       const side = this.addShadowedMesh(bodyGroup, geo.dodecahedron(0.42, 0), this.mats.stoneDark, 0.48, 0.28, 0.22);
       side.scale.set(1.1, 0.78, 1.0);
+      const moss = this.addShadowedMesh(bodyGroup, geo.dodecahedron(0.26, 0), this.mats.mossGreen, 0.05, 0.78, 0, false, false);
+      moss.scale.set(1.3, 0.35, 1.1);
       root.add(bodyGroup);
       this.group.add(root);
 
@@ -932,6 +1373,137 @@ export class RanchWorld {
         bodyGroup,
       });
     });
+  }
+
+  /**
+   * Populates the orchard (west-north), flower meadow (east), pond willow, saplings,
+   * and the tidy uneven ring of near-border forest trees (left, right, back, and flanking the gate).
+   * Each near-border tree is an individual object with separate stumpGroup + canopyGroup ready for Stage 8!
+   */
+  private buildRanchOrchardMeadowAndBorderForest(): { x: number; z: number }[] {
+    const blossomSpots: { x: number; z: number }[] = [];
+    const propGroup = new THREE.Group();
+    propGroup.name = 'storybook-orchard-and-border';
+
+    // 1. Orchard grove (apple, pear, pink blossom & saplings in NW meadow)
+    const orchardSpecs: [number, number, StorybookTreeSpecies, number][] = [
+      [-22.5, -14.5, 'apple', 1.08],
+      [-28.2, -11.0, 'pear', 1.02],
+      [-25.5, -20.5, 'blossom', 1.06],
+      [-19.2, -21.0, 'apple', 1.0],
+      [-31.5, -17.5, 'apple', 1.12],
+      [-20.8, -8.5, 'sapling', 1.05],
+      [-24.2, -5.8, 'sapling', 0.95],
+      // Iconic willow beside the pond
+      [21.6, 11.2, 'willow', 1.1],
+      // Blossom accent near cottage & flower meadow
+      [15.8, -17.5, 'blossom', 1.05],
+      [25.5, -12.8, 'blossom', 1.0],
+      [26.0, -3.5, 'pear', 1.04],
+      [-15.2, 26.5, 'apple', 1.02],
+      [16.5, 27.5, 'blossom', 1.06],
+    ];
+
+    orchardSpecs.forEach(([tx, tz, sp, sc], idx) => {
+      const built = buildStorybookTree(sp, this.mats, idx + 20, true);
+      built.root.position.set(tx, getTerrainHeight(tx, tz), tz);
+      built.root.scale.setScalar(sc);
+      built.root.rotation.y = (idx * 1.37) % (Math.PI * 2);
+      this.group.add(built.root);
+      this.forestSystem.registerSwayTree(built);
+      if (sp === 'blossom') blossomSpots.push({ x: tx, z: tz });
+      if (sp !== 'sapling') {
+        this.colliders.push({
+          kind: 'circle',
+          id: `col-orchard-tree-${idx}`,
+          x: tx,
+          z: tz,
+          radius: 0.65 * sc,
+        });
+      }
+    });
+
+    // 2. Near-Border Individual Forest Trees (tidy uneven clearing perimeter, Stage 8 chop-ready!)
+    const borderSpecies: StorybookTreeSpecies[] = ['oak', 'pine', 'birch', 'apple', 'blossom', 'pear', 'oak', 'pine'];
+    const speciesLabel: Record<StorybookTreeSpecies, string> = {
+      apple: 'Apple Tree',
+      blossom: 'Blossom Tree',
+      oak: 'Woodland Oak',
+      pear: 'Pear Tree',
+      birch: 'Silver Birch',
+      pine: 'Forest Pine',
+      willow: 'Weeping Willow',
+      sapling: 'Young Sapling',
+    };
+
+    const borderCount = 38;
+    for (let i = 0; i < borderCount; i++) {
+      const angle = (i / borderCount) * Math.PI * 2;
+      const baseR = getOrganicRanchRadius(angle, 48.5) + ((i * 19) % 7) * 0.65;
+      const tx = Math.cos(angle) * baseR;
+      const tz = Math.sin(angle) * baseR;
+
+      // Leave the southern Wooden Entrance Gate & drive opening wide and inviting
+      if (tz > RANCH_GATE_Z - 7 && Math.abs(tx) < 10.5) continue;
+
+      const sp = borderSpecies[i % borderSpecies.length];
+      const sc = 0.96 + ((i * 13) % 10) * 0.032;
+      const built = buildStorybookTree(sp, this.mats, i + 100, i % 2 === 0);
+      built.root.position.set(tx, getTerrainHeight(tx, tz), tz);
+      built.root.scale.setScalar(sc);
+      built.root.rotation.y = i * 1.1;
+      this.group.add(built.root);
+      this.forestSystem.registerSwayTree(built);
+      if (sp === 'blossom') blossomSpots.push({ x: tx, z: tz });
+
+      this.forestBorderTrees.push({
+        id: `forest-border-tree-${i}`,
+        species: sp,
+        displayName: speciesLabel[sp],
+        x: tx,
+        z: tz,
+        tree: built,
+      });
+
+      this.colliders.push({
+        kind: 'circle',
+        id: `col-border-tree-${i}`,
+        x: tx,
+        z: tz,
+        radius: 0.72 * sc,
+      });
+
+      // Tuck berry bushes & ferns around the forest edge
+      if (i % 2 === 0) {
+        const bx = tx * 0.94;
+        const bz = tz * 0.94;
+        const bush =
+          i % 6 === 0
+            ? buildBerryBush(this.mats, i)
+            : i % 6 === 2
+              ? buildFlowerBush(this.mats, i % 4 === 0, i)
+              : buildFernCluster(this.mats);
+        bush.position.set(bx, getTerrainHeight(bx, bz), bz);
+        bush.rotation.y = i * 0.9;
+        propGroup.add(bush);
+      }
+    }
+
+    // 3. Cozy lamp posts lining the drive toward the entrance gate
+    for (const [lx, lz, rot] of [
+      [-3.1, 14.5, 0],
+      [3.1, 24.0, Math.PI],
+      [-3.1, 33.5, 0],
+    ] as [number, number, number][]) {
+      const lamp = buildLampPostProp(this.mats);
+      lamp.position.set(lx, 0, lz);
+      lamp.rotation.y = rot;
+      propGroup.add(lamp);
+    }
+
+    freezeStaticHierarchy(propGroup);
+    this.group.add(propGroup);
+    return blossomSpots;
   }
 
   public hitResourceNode(nodeId: string): {
@@ -980,7 +1552,9 @@ export class RanchWorld {
     middle: string,
     footer: string,
     bgHex: string,
-    titleHex: string
+    titleHex: string,
+    middleHex = '#5c3a21',
+    footerHex = '#567844'
   ): THREE.CanvasTexture | null {
     if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
@@ -990,18 +1564,22 @@ export class RanchWorld {
     if (ctx) {
       ctx.fillStyle = bgHex;
       ctx.fillRect(0, 0, 512, 256);
-      ctx.strokeStyle = '#e8c474';
-      ctx.lineWidth = 12;
+      ctx.strokeStyle = '#6b482e';
+      ctx.lineWidth = 10;
       ctx.strokeRect(10, 10, 492, 236);
+      ctx.strokeStyle = '#c9a675';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(22, 22, 468, 212);
+
       ctx.fillStyle = titleHex;
-      ctx.font = 'bold 42px Fredoka, Nunito, sans-serif';
+      ctx.font = 'bold 42px Fraunces, Fredoka, Georgia, serif';
       ctx.textAlign = 'center';
-      ctx.fillText(title, 256, 84);
-      ctx.fillStyle = '#fff5e0';
-      ctx.font = 'bold 34px Fredoka, Nunito, sans-serif';
+      ctx.fillText(title, 256, 86);
+      ctx.fillStyle = middleHex;
+      ctx.font = 'bold 32px Fredoka, Nunito, sans-serif';
       ctx.fillText(middle, 256, 146);
-      ctx.fillStyle = '#d6f5c6';
-      ctx.font = 'bold 26px Nunito, sans-serif';
+      ctx.fillStyle = footerHex;
+      ctx.font = 'bold 25px Nunito, sans-serif';
       ctx.fillText(footer, 256, 204);
     }
     const tex = new THREE.CanvasTexture(canvas);
@@ -1011,7 +1589,6 @@ export class RanchWorld {
     return tex;
   }
 
-  /** Shows/hides the drive-in garage and registers its 3 outer wall colliders (leaving the front bay open!). */
   public setGarageBuilt(built: boolean): void {
     if (this.garageBuilt === built) return;
     this.garageBuilt = built;
@@ -1038,7 +1615,6 @@ export class RanchWorld {
     return this.garageBuilt;
   }
 
-  /** Checks whether a vehicle center (x, z) is parked inside the open-front Garage bay. */
   public isInsideGarage(x: number, z: number): boolean {
     if (!this.garageBuilt) return false;
     return (
@@ -1049,7 +1625,7 @@ export class RanchWorld {
   }
 
   private buildChimneySmoke(): void {
-    const puffGeo = this.mats.geo.dodecahedron(0.32, 0);
+    const puffGeo = this.mats.geo.dodecahedron(0.34, 1);
     const puffCount = 6;
     for (let i = 0; i < puffCount; i++) {
       const mesh = new THREE.Mesh(puffGeo, this.mats.smokePuff);
@@ -1058,178 +1634,33 @@ export class RanchWorld {
       this.group.add(mesh);
       this.chimneyPuffs.push({
         mesh,
-        age: (i / puffCount) * 3.6,
-        life: 3.6,
+        age: (i / puffCount) * 3.8,
+        life: 3.8,
         driftX: 0.35 + (i % 3) * 0.14,
         driftZ: -0.18 + (i % 2) * 0.22,
       });
     }
   }
 
-  private buildStarterEdgeScenery(): void {
-    const sceneryGroup = new THREE.Group();
-    sceneryGroup.name = 'static-edge-scenery';
-    const { geo } = this.mats;
-
-    const pineSpecs: [number, number, number][] = [
-      [-15.5, -14.5, 1.1],
-      [-20.5, -3.5, 1.0],
-      [15.5, -15.0, 1.15],
-      [20.2, -2.5, 0.98],
-      [-17.5, 12.5, 1.05],
-      [16.8, 13.5, 1.12],
-      [3.5, -19.5, 1.08],
-    ];
-
-    const oakSpecs: [number, number, number][] = [
-      [-11.5, -17.5, 1.0],
-      [18.6, 8.2, 1.05],
-      [-19.0, 5.8, 0.96],
-    ];
-
-    const trunkGeo = geo.cylinder(0.26, 0.42, 1.85, 6);
-    const pine1 = geo.cone(1.7, 2.25, 7);
-    const pine2 = geo.cone(1.3, 1.95, 7);
-    const pine3 = geo.cone(0.84, 1.55, 7);
-
-    for (let i = 0; i < pineSpecs.length; i++) {
-      const [tx, tz, sc] = pineSpecs[i];
-      const tree = new THREE.Group();
-      tree.position.set(tx, 0, tz);
-      tree.scale.setScalar(sc);
-      this.addShadowedMesh(tree, trunkGeo, this.mats.bark, 0, 0.92, 0);
-      this.addShadowedMesh(tree, pine1, this.mats.pineLeaves, 0, 2.35, 0);
-      this.addShadowedMesh(tree, pine2, this.mats.pineLeaves, 0, 3.55, 0);
-      this.addShadowedMesh(tree, pine3, this.mats.pineLeaves, 0, 4.65, 0, false, true);
-      sceneryGroup.add(tree);
-      this.colliders.push({ kind: 'circle', id: `col-edge-pine-${i}`, x: tx, z: tz, radius: 0.72 * sc });
-    }
-
-    const oakCrown = geo.dodecahedron(1.4, 0);
-    const oakSub = geo.dodecahedron(0.95, 0);
-    for (let i = 0; i < oakSpecs.length; i++) {
-      const [tx, tz, sc] = oakSpecs[i];
-      const tree = new THREE.Group();
-      tree.position.set(tx, 0, tz);
-      tree.scale.setScalar(sc);
-      this.addShadowedMesh(tree, trunkGeo, this.mats.bark, 0, 0.92, 0);
-      this.addShadowedMesh(tree, oakCrown, this.mats.oakLeaves, 0, 2.8, 0);
-      this.addShadowedMesh(tree, oakSub, this.mats.oakLeaves, 0.85, 2.5, 0.42, false, true);
-      this.addShadowedMesh(tree, oakSub, this.mats.oakLeaves, -0.78, 2.6, -0.38, false, true);
-      sceneryGroup.add(tree);
-      this.colliders.push({ kind: 'circle', id: `col-edge-oak-${i}`, x: tx, z: tz, radius: 0.75 * sc });
-    }
-
-    const rockGeo = geo.dodecahedron(0.9, 0);
-    const rockSpecs: [number, number, number][] = [
-      [-12.5, 16.5, 1.1],
-      [11.2, 17.8, 1.15],
-      [14.5, -10.5, 1.0],
-      [-18.8, -8.4, 1.1],
-      [-4.2, -18.8, 0.95],
-    ];
-    for (let i = 0; i < rockSpecs.length; i++) {
-      const [rx, rz, sc] = rockSpecs[i];
-      const rk = this.addShadowedMesh(sceneryGroup, rockGeo, this.mats.stoneDark, rx, 0.44 * sc, rz);
-      rk.scale.set(sc * 1.22, sc * 0.72, sc * 1.05);
-      rk.rotation.y = i * 1.3;
-      this.colliders.push({ kind: 'circle', id: `col-edge-rock-${i}`, x: rx, z: rz, radius: 0.95 * sc });
-    }
-
-    freezeStaticHierarchy(sceneryGroup);
-    this.group.add(sceneryGroup);
-  }
-
-  private createExpansionSignTexture(): THREE.CanvasTexture | null {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#5c3c22';
-      ctx.fillRect(0, 0, 512, 256);
-      ctx.strokeStyle = '#e8c474';
-      ctx.lineWidth = 12;
-      ctx.strokeRect(10, 10, 492, 236);
-
-      ctx.fillStyle = '#ffd059';
-      ctx.font = 'bold 42px Fredoka, Nunito, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('MEADOW ZONE', 256, 86);
-
-      ctx.fillStyle = '#8ef08a';
-      ctx.font = 'bold 40px Fredoka, Nunito, sans-serif';
-      ctx.fillText(`${CONFIG.farming.landExpansionPrice} COINS`, 256, 148);
-
-      ctx.fillStyle = '#fff5e0';
-      ctx.font = 'bold 28px Nunito, sans-serif';
-      ctx.fillText('Press E to Expand Land', 256, 206);
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(4, this.mats.maxAnisotropy);
-    this.mats.disposables.push(tex);
-    return tex;
-  }
-
+  /**
+   * Builds charming wooden expansion signposts along the eastern & northwestern meadow edges
+   * (leaving the southern Entrance Gate open and natural, no harsh ring barrier!).
+   */
   private buildStarterLockedBarrier(): void {
     this.starterBarrierGroup.name = 'starter-land-barrier';
-    const r = CONFIG.world.starterPlayableRadius + 0.35;
-    const segments = 32;
     const { geo } = this.mats;
 
-    const postGeo = geo.cylinder(0.14, 0.17, 1.35, 6);
-    const segLen = (2 * Math.PI * r) / segments;
-    const ropeGeo = geo.cylinder(0.055, 0.055, segLen + 0.12, 6);
-
-    const postsMesh = new THREE.InstancedMesh(postGeo, this.mats.woodDark, segments);
-    postsMesh.castShadow = true;
-    postsMesh.receiveShadow = true;
-
-    const ropesMesh = new THREE.InstancedMesh(ropeGeo, this.mats.rope, segments * 2);
-    ropesMesh.castShadow = false;
-    ropesMesh.receiveShadow = false;
-
-    const dummy = new THREE.Object3D();
-    let ropeIdx = 0;
-
-    for (let i = 0; i < segments; i++) {
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      const px = Math.cos(a1) * r;
-      const pz = Math.sin(a1) * r;
-
-      dummy.rotation.order = 'XYZ';
-      dummy.position.set(px, 0.675, pz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      postsMesh.setMatrixAt(i, dummy.matrix);
-
-      const mx = (Math.cos(a1) + Math.cos(a2)) * 0.5 * r;
-      const mz = (Math.sin(a1) + Math.sin(a2)) * 0.5 * r;
-      const dirAngle = Math.atan2(Math.cos(a2) - Math.cos(a1), Math.sin(a2) - Math.sin(a1));
-
-      dummy.rotation.order = 'YXZ';
-      for (const ry of [0.95, 0.52]) {
-        dummy.position.set(mx, ry, mz);
-        dummy.rotation.set(Math.PI / 2, dirAngle, 0);
-        dummy.updateMatrix();
-        ropesMesh.setMatrixAt(ropeIdx++, dummy.matrix);
-      }
-    }
-
-    postsMesh.instanceMatrix.needsUpdate = true;
-    ropesMesh.instanceMatrix.needsUpdate = true;
-    postsMesh.computeBoundingSphere();
-    ropesMesh.computeBoundingSphere();
-    this.starterBarrierGroup.add(postsMesh, ropesMesh);
-
-    const signTex = this.createExpansionSignTexture();
-    const signFaceMat = new THREE.MeshStandardMaterial({
-      ...(signTex ? { map: signTex } : { color: 0x5c3c22 }),
-      roughness: 0.82,
+    const signTex = this.createSignTexture(
+      'MEADOW EXPANSION',
+      `${CONFIG.farming.landExpansionPrice} COINS`,
+      'Press E to Expand Ranch',
+      '#f7eed8',
+      '#5c361d',
+      '#4f7d3a',
+      '#7a5230'
+    );
+    const signFaceMat = new THREE.MeshBasicMaterial({
+      ...(signTex ? { map: signTex } : { color: 0xf7eed8 }),
     });
     this.mats.disposables.push(signFaceMat);
 
@@ -1239,24 +1670,22 @@ export class RanchWorld {
 
     const buildSign = (sx: number, sz: number, rotY: number) => {
       const sign = new THREE.Group();
-      sign.position.set(sx, 0, sz);
+      sign.position.set(sx, getTerrainHeight(sx, sz), sz);
       sign.rotation.y = rotY;
       this.addShadowedMesh(sign, signPostGeo, this.mats.woodDark, -1.18, 1.15, 0);
       this.addShadowedMesh(sign, signPostGeo, this.mats.woodDark, 1.18, 1.15, 0);
       this.addShadowedMesh(sign, signBoardGeo, this.mats.woodMedium, 0, 1.85, 0);
       const face = new THREE.Mesh(signFaceGeo, signFaceMat);
       face.position.set(0, 1.85, 0.09);
-      face.castShadow = false;
-      face.receiveShadow = false;
       sign.add(face);
       this.starterBarrierGroup.add(sign);
     };
 
-    buildSign(0, r - 0.55, Math.PI);
-    buildSign(r - 0.55, 2.5, -Math.PI / 2);
+    const r = CONFIG.world.starterPlayableRadius - 3.0;
+    buildSign(r, 2.5, -Math.PI / 2);
     const nwAngle = -Math.PI * 0.66;
-    const nwX = Math.cos(nwAngle) * (r - 0.55);
-    const nwZ = Math.sin(nwAngle) * (r - 0.55);
+    const nwX = Math.cos(nwAngle) * r;
+    const nwZ = Math.sin(nwAngle) * r;
     buildSign(nwX, nwZ, Math.atan2(-nwX, -nwZ));
 
     freezeStaticHierarchy(this.starterBarrierGroup);
@@ -1265,6 +1694,18 @@ export class RanchWorld {
 
   public setStarterBarrierVisible(visible: boolean): void {
     this.starterBarrierGroup.visible = visible;
+  }
+
+  public setGrassDensity(density: number): void {
+    this.forestSystem.setGrassDensity(density);
+  }
+
+  public setParticlesEnabled(enabled: boolean): void {
+    this.particlesEnabled = enabled;
+    this.wildlifeSystem.setEnabled(enabled);
+    for (const p of this.chimneyPuffs) {
+      p.mesh.visible = enabled;
+    }
   }
 
   // --- Dynamic Bobbing World Item Drops ---
@@ -1282,7 +1723,7 @@ export class RanchWorld {
     const id = `world-item-${this.groundItemCounter}`;
 
     const root = new THREE.Group();
-    root.position.set(x, 0, z);
+    root.position.set(x, getTerrainHeight(x, z), z);
 
     const innerMesh = buildItemMesh(itemId, this.mats);
     innerMesh.scale.setScalar(0.85);
@@ -1360,7 +1801,7 @@ export class RanchWorld {
     this.spawnCounter += 1;
     const instanceId = `spawned-${catalogId}-${this.spawnCounter}`;
     const mesh = entry.build(this.mats);
-    mesh.position.set(position.x, position.y ?? 0, position.z);
+    mesh.position.set(position.x, position.y ?? getTerrainHeight(position.x, position.z), position.z);
     mesh.rotation.y = rotationY;
     this.spawnedGroup.add(mesh);
     const bladesRef = mesh.userData.windmillBlades as THREE.Object3D | undefined;
@@ -1465,34 +1906,54 @@ export class RanchWorld {
     return count;
   }
 
-  public update(dt: number, lanternGlow: number): void {
+  public update(
+    dt: number,
+    lanternGlow: number,
+    lighting?: DayNightLighting,
+    centerX = 0,
+    centerZ = 0,
+    rainBlend = 0,
+    treeSwayEnabled = true
+  ): void {
     this.worldTime += dt;
 
-    if (this.oceanMesh) {
-      this.oceanMesh.position.y = -1.65 + Math.sin(this.worldTime * 1.1) * 0.08;
+    if (lighting) {
+      this.skySystem.update(dt, lighting, centerX, centerZ, rainBlend);
     }
-    if (this.foamRingMesh) {
-      const s = 1 + Math.sin(this.worldTime * 1.3) * 0.008;
-      this.foamRingMesh.scale.set(s, s, 1);
+
+    this.forestSystem.update(this.worldTime, treeSwayEnabled);
+    this.wildlifeSystem.update(this.worldTime, lanternGlow);
+
+    // Smooth double gate leaf swing animation
+    const targetSwing = this.gateOpen ? 1 : 0;
+    this.gateSwingProgress += (targetSwing - this.gateSwingProgress) * (1 - Math.exp(-5.8 * dt));
+    const swingAngle = this.gateSwingProgress * 1.48; // ~85 degrees inward swing
+    if (this.gateLeftPivot && this.gateRightPivot) {
+      this.gateLeftPivot.rotation.y = swingAngle;
+      this.gateRightPivot.rotation.y = -swingAngle;
     }
+
     if (this.pondWaterMesh) {
-      this.pondWaterMesh.position.y = 0.055 + Math.sin(this.worldTime * 2.1) * 0.012;
+      this.pondWaterMesh.position.y = 0.06 + Math.sin(this.worldTime * 2.1) * 0.012;
     }
 
-    this.mats.windowGlow.emissiveIntensity = 0.14 + lanternGlow * 1.45;
+    this.mats.windowGlow.emissiveIntensity = 0.16 + lanternGlow * 1.35;
+    this.mats.lanternGlow.emissiveIntensity = 0.35 + lanternGlow * 1.65;
 
-    for (let i = 0; i < this.chimneyPuffs.length; i++) {
-      const p = this.chimneyPuffs[i];
-      p.age = (p.age + dt) % p.life;
-      const t = p.age / p.life;
-      p.mesh.position.set(
-        this.chimneyOrigin.x + p.driftX * t * 2.2 + Math.sin(this.worldTime * 1.5 + i) * 0.14,
-        this.chimneyOrigin.y + t * 3.8,
-        this.chimneyOrigin.z + p.driftZ * t * 1.8
-      );
-      const scale = (0.45 + t * 1.35) * Math.sin(Math.min(1, t * 1.1) * Math.PI);
-      p.mesh.scale.setScalar(Math.max(0.05, scale));
-      p.mesh.rotation.set(this.worldTime * 0.6 + i, this.worldTime * 0.4, 0);
+    if (this.particlesEnabled) {
+      for (let i = 0; i < this.chimneyPuffs.length; i++) {
+        const p = this.chimneyPuffs[i];
+        p.age = (p.age + dt) % p.life;
+        const t = p.age / p.life;
+        p.mesh.position.set(
+          this.chimneyOrigin.x + p.driftX * t * 2.3 + Math.sin(this.worldTime * 1.4 + i) * 0.14,
+          this.chimneyOrigin.y + t * 3.9,
+          this.chimneyOrigin.z + p.driftZ * t * 1.8
+        );
+        const scale = (0.45 + t * 1.35) * Math.sin(Math.min(1, t * 1.1) * Math.PI);
+        p.mesh.scale.setScalar(Math.max(0.05, scale));
+        p.mesh.rotation.set(this.worldTime * 0.55 + i, this.worldTime * 0.35, 0);
+      }
     }
 
     for (const node of this.resourceNodes) {
@@ -1504,7 +1965,6 @@ export class RanchWorld {
       }
     }
 
-    // Bobbing & pickup-pop animation on ground items
     for (let i = this.groundItems.length - 1; i >= 0; i--) {
       const g = this.groundItems[i];
       if (g.dropCooldown > 0) g.dropCooldown = Math.max(0, g.dropCooldown - dt);

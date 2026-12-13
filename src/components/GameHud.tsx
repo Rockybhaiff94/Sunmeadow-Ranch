@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Backpack, BookOpen, Hammer, HelpCircle, Pause, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  Backpack,
+  BookOpen,
+  Hammer,
+  HelpCircle,
+  Pause,
+  Settings,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { CropId, HudSnapshot } from '../game/config';
 import { CROP_IDS, CROPS } from '../game/crops';
 import { ITEMS, isSeedItem } from '../game/items';
@@ -20,6 +31,7 @@ interface GameHudProps {
   onDismissTutorial: () => void;
   onToggleHelp: () => void;
   onToggleMute: () => void;
+  onOpenSettings: () => void;
   onPause: () => void;
   onExecuteCommand: (command: string) => void;
   onCloseConsole: () => void;
@@ -39,6 +51,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onDismissTutorial,
   onToggleHelp,
   onToggleMute,
+  onOpenSettings,
   onPause,
   onExecuteCommand,
   onCloseConsole,
@@ -113,11 +126,30 @@ export const GameHud: React.FC<GameHudProps> = ({
             opacity: ft.opacity,
             color: ft.color,
           }}
-          className="fixed left-0 top-0 pointer-events-none font-['Fredoka'] text-base font-bold drop-shadow-[0_2px_3px_rgba(20,10,4,0.92)] whitespace-nowrap will-change-transform"
+          className="fixed left-0 top-0 pointer-events-none font-['Fredoka'] text-base font-bold drop-shadow-[0_2px_3px_rgba(52,32,14,0.88)] whitespace-nowrap will-change-transform"
         >
           {ft.text}
         </div>
       ))}
+
+      {/* Stage 7: Subtle Storybook Villager Nameplates */}
+      {hud.activeModal === null &&
+        hud.npcLabels.map((npc) => (
+          <div
+            key={npc.id}
+            style={{
+              transform: `translate(${Math.round(npc.screen.x)}px, ${Math.round(
+                npc.screen.y
+              )}px) translate(-50%, -115%)`,
+            }}
+            className="fixed left-0 top-0 pointer-events-none will-change-transform"
+          >
+            <div className="px-2.5 py-0.5 rounded-xl bg-[#fbf5e6]/92 border border-[#8f6741] text-[#4a301d] shadow-sm text-center whitespace-nowrap">
+              <span className="font-['Fredoka'] text-xs font-bold">{npc.name}</span>
+              <span className="text-[10px] font-bold text-[#8a603b] ml-1.5">{npc.role}</span>
+            </div>
+          </div>
+        ))}
 
       {/* Stage 6: Floating Construction Site Progress Badges */}
       {hud.activeModal === null &&
@@ -202,16 +234,16 @@ export const GameHud: React.FC<GameHudProps> = ({
           }}
           className="fixed left-0 top-0 pointer-events-none will-change-transform"
         >
-          <div className="px-3 py-1.5 rounded-xl border-2 border-[#e8c682]/85 bg-[#281a10]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.48)] min-w-[138px]">
+          <div className="storybook-panel px-3 py-1.5 rounded-xl min-w-[144px]">
             <div className="flex items-center justify-between gap-2 mb-1">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#f7d06b] leading-none">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#6e421b] leading-none">
                 {hud.plotHover.isWithered
                   ? 'Withered'
                   : hud.plotHover.cropName ?? 'Tilled Soil'}
               </span>
               <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums">
                 <WaterDropIcon className="w-3.5 h-3.5" wet={hud.plotHover.isWet} />
-                <span className={hud.plotHover.isWet ? 'text-[#8ad9ff]' : 'text-[#bda78c]'}>
+                <span className={hud.plotHover.isWet ? 'text-[#2879a8]' : 'text-[#9a7f64]'}>
                   {hud.plotHover.waterPct}%
                 </span>
               </span>
@@ -219,21 +251,21 @@ export const GameHud: React.FC<GameHudProps> = ({
 
             {hud.plotHover.cropName && !hud.plotHover.isWithered && (
               <div className="flex items-center gap-1.5">
-                <div className="flex-1 h-2 rounded-full bg-[#19100a] overflow-hidden border border-[#e6c484]/25">
+                <div className="flex-1 h-2 rounded-full bg-[#e6d5b3] overflow-hidden border border-[#b89365]">
                   <div
                     style={{ width: `${hud.plotHover.growthPct}%` }}
                     className={`h-full transition-all ${
-                      hud.plotHover.isReady ? 'bg-[#f7c948]' : 'bg-[#63c754]'
+                      hud.plotHover.isReady ? 'bg-[#d9952b]' : 'bg-[#63a355]'
                     }`}
                   />
                 </div>
-                <span className="text-[10px] font-extrabold tabular-nums text-[#fff3d2]">
+                <span className="text-[10px] font-extrabold tabular-nums text-[#4a301d]">
                   {hud.plotHover.isReady ? 'READY' : `${hud.plotHover.growthPct}%`}
                 </span>
               </div>
             )}
             {hud.plotHover.isWithered && (
-              <div className="text-[10.5px] font-bold text-[#e69a82]">Clear with Hoe or Sickle</div>
+              <div className="text-[10.5px] font-bold text-[#a84232]">Clear with Hoe or Sickle</div>
             )}
           </div>
         </div>
@@ -370,13 +402,15 @@ export const GameHud: React.FC<GameHudProps> = ({
           }}
           className="fixed left-0 top-0 pointer-events-none will-change-transform"
         >
-          <div className="px-3.5 py-1.5 rounded-xl border-2 border-[#f4d48c] bg-[#2f1f13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.48)] text-center whitespace-nowrap">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#f7cb5e] leading-none mb-0.5">
+          <div className="storybook-panel px-3.5 py-1.5 rounded-xl text-center whitespace-nowrap">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#9c5722] leading-none mb-0.5">
               {hud.activePrompt.label}
             </div>
-            <div className="text-[13px] font-bold leading-tight">{hud.activePrompt.actionHint}</div>
+            <div className="text-[13px] font-extrabold text-[#452d1b] leading-tight">
+              {hud.activePrompt.actionHint}
+            </div>
           </div>
-          <div className="w-2.5 h-2.5 bg-[#2f1f13] border-r-2 border-b-2 border-[#f4d48c] rotate-45 mx-auto -mt-1.5" />
+          <div className="w-2.5 h-2.5 bg-[#fbf5e6] border-r-2 border-b-2 border-[#754f30] rotate-45 mx-auto -mt-1.5" />
         </div>
       )}
 
@@ -607,17 +641,18 @@ export const GameHud: React.FC<GameHudProps> = ({
           !hud.buildPlacement &&
           hud.buildToolMode === 'none' &&
           !hud.buildMenuOpen &&
+          hud.settings.gameplay.tutorialHints &&
           !hud.tutorial.dismissed &&
           !hud.tutorial.completed && (
           <div
             data-testid="tutorial-bar"
             data-ui-interactive="true"
-            className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border-2 border-[#f4d48c]/85 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_8px_20px_rgba(16,9,3,0.42)]"
+            className="pointer-events-auto storybook-panel flex items-center gap-2.5 px-3.5 py-2 rounded-2xl"
           >
-            <span className="px-2 py-0.5 rounded-lg bg-[#523721] border border-[#f7c948]/55 text-[#ffe18c] text-[10px] font-extrabold uppercase tracking-wider shrink-0 tabular-nums">
+            <span className="px-2 py-0.5 rounded-lg bg-[#efe0c2] border border-[#c8a577] text-[#8a5220] text-[10px] font-extrabold uppercase tracking-wider shrink-0 tabular-nums">
               {hud.tutorial.stepIndex + 1}/{hud.tutorial.totalSteps}
             </span>
-            <span className="text-[12.5px] font-bold leading-snug text-[#fff6e3]">
+            <span className="text-[12.5px] font-bold leading-snug text-[#4a301d]">
               {hud.tutorial.text}
             </span>
             <button
@@ -629,7 +664,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }}
               aria-label="Dismiss Tutorial"
               title="Dismiss Tutorial (T)"
-              className="w-6 h-6 rounded-lg bg-[#462f1e] hover:bg-[#5c3e27] text-[#e6c484] flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-6 h-6 rounded-lg bg-[#efe0c2] hover:bg-[#e3cfa7] text-[#6e4b2c] flex items-center justify-center shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -639,14 +674,14 @@ export const GameHud: React.FC<GameHudProps> = ({
         {hud.unlockBanner && (
           <div
             data-testid="unlock-banner"
-            className="px-4 py-2.5 rounded-2xl border-2 border-[#ffe28a] bg-[#3b2612]/96 text-[#fff8e6] shadow-[0_12px_28px_rgba(12,6,2,0.58)] flex items-center gap-2.5"
+            className="storybook-panel px-4 py-2.5 rounded-2xl border-[#c98532] flex items-center gap-2.5"
           >
-            <Sparkles className="w-5 h-5 text-[#ffd24d] shrink-0" />
+            <Sparkles className="w-5 h-5 text-[#c97e24] shrink-0" />
             <div className="leading-tight">
-              <div className="font-['Fredoka'] text-base font-bold text-[#ffe28a]">
+              <div className="font-storybook text-base font-bold text-[#6e3d14]">
                 {hud.unlockBanner.title}
               </div>
-              <div className="text-xs font-semibold text-[#f7e8ca]">{hud.unlockBanner.subtitle}</div>
+              <div className="text-xs font-bold text-[#5e4128]">{hud.unlockBanner.subtitle}</div>
             </div>
           </div>
         )}
@@ -654,17 +689,17 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* TOP LEFT: Coins + Level/XP Bar + F3 Debug */}
       <div className="fixed top-4 left-4 flex flex-col items-start gap-2">
-        <div className="flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.38)] min-w-[178px]">
+        <div className="storybook-panel flex flex-col gap-1.5 px-3.5 py-2 rounded-2xl min-w-[182px]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CoinIcon className="w-7 h-7 text-[14px]" />
               <div className="flex flex-col leading-none">
-                <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484]">
+                <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#8a5e36]">
                   Coins
                 </span>
                 <span
                   data-testid="hud-coins"
-                  className="font-['Fredoka'] text-[22px] font-bold tabular-nums text-[#fff6df] mt-0.5"
+                  className="font-['Fredoka'] text-[22px] font-bold tabular-nums text-[#452d1b] mt-0.5"
                 >
                   {Math.round(hud.coins)}
                 </span>
@@ -675,8 +710,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                 key={hud.coinDeltaSeq}
                 className={`font-['Fredoka'] text-sm font-bold tabular-nums px-1.5 py-0.5 rounded-md ${
                   hud.coinDelta > 0
-                    ? 'bg-[#2a4d2c] text-[#98f29b]'
-                    : 'bg-[#542820] text-[#ffb0a2]'
+                    ? 'bg-[#dcf2d8] text-[#285e22]'
+                    : 'bg-[#f8dcd6] text-[#993326]'
                 }`}
               >
                 {hud.coinDelta > 0 ? `+${hud.coinDelta}` : hud.coinDelta}
@@ -685,19 +720,19 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Farmer Level & XP Bar */}
-          <div className="pt-1 border-t border-[#e6c484]/20">
+          <div className="pt-1 border-t border-[#d8bc93]">
             <div className="flex items-center justify-between text-[10.5px] font-extrabold mb-1">
-              <span data-testid="hud-level" className="text-[#f7c948] uppercase tracking-wider">
+              <span data-testid="hud-level" className="text-[#9c5722] uppercase tracking-wider">
                 Lv. {hud.level}
               </span>
-              <span className="text-[#d6be96] tabular-nums">
+              <span className="text-[#78573b] tabular-nums">
                 {hud.xp} / {hud.xpForNextLevel} XP
               </span>
             </div>
-            <div className="w-full h-2 rounded-full bg-[#1a110a] overflow-hidden border border-[#e6c484]/25">
+            <div className="w-full h-2 rounded-full bg-[#e6d5b3] overflow-hidden border border-[#c29f70]">
               <div
                 style={{ width: `${Math.round(hud.xpProgress * 100)}%` }}
-                className="h-full bg-[#5ec756] transition-all duration-300"
+                className="h-full bg-[#63a355] transition-all duration-300"
               />
             </div>
           </div>
@@ -713,16 +748,16 @@ export const GameHud: React.FC<GameHudProps> = ({
             {hud.notifications.slice(0, 3).map((n) => {
               const accent =
                 n.tone === 'warn'
-                  ? 'border-l-[#e86048] text-[#ffd7ce]'
+                  ? 'border-l-[#cc5441] text-[#80291c]'
                   : n.tone === 'happy'
-                    ? 'border-l-[#63c754] text-[#d6fad4]'
+                    ? 'border-l-[#5ea150] text-[#295c22]'
                     : n.tone === 'product'
-                      ? 'border-l-[#f7c948] text-[#fff0bf]'
-                      : 'border-l-[#e6c484] text-[#f5e7cc]';
+                      ? 'border-l-[#cc8a29] text-[#6e4510]'
+                      : 'border-l-[#9c7046] text-[#4a301d]';
               return (
                 <div
                   key={n.id}
-                  className={`px-3 py-1.5 rounded-xl border border-[#e6c484]/40 border-l-4 bg-[#261910]/92 text-[11.5px] font-bold leading-snug shadow-md ${accent}`}
+                  className={`px-3 py-1.5 rounded-xl border border-[#c8a577] border-l-4 bg-[#fbf5e6]/95 text-[11.5px] font-bold leading-snug shadow-sm ${accent}`}
                 >
                   {n.text}
                 </div>
@@ -764,15 +799,15 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="fixed top-4 right-4 flex items-center gap-2">
         <div
           data-testid="hud-clock"
-          className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 text-[#fff7e7] shadow-[0_6px_18px_rgba(16,9,3,0.38)]"
+          className="storybook-panel flex items-center gap-2.5 px-3.5 py-2 rounded-2xl"
         >
           {hud.isRaining ? <RainIcon className="w-5 h-5" /> : <SunMoonIcon isNight={hud.isNight} />}
           <div className="flex flex-col leading-none">
-            <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484]">
+            <span className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#8a5e36]">
               Day {hud.day}
               {hud.isRaining ? ' · Rain' : ''}
             </span>
-            <span className="font-['Fredoka'] text-[18px] font-bold tabular-nums text-[#fff6df] mt-0.5">
+            <span className="font-['Fredoka'] text-[18px] font-bold tabular-nums text-[#452d1b] mt-0.5">
               {hud.timeText}
             </span>
           </div>
@@ -790,15 +825,15 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label="Open Build Menu"
             title="Build Menu (B)"
-            className={`relative h-10 px-2.5 rounded-xl border-2 flex items-center gap-1.5 shadow-md transition-colors cursor-pointer ${
+            className={`relative h-10 px-2.5 rounded-xl border-2 flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer ${
               hud.buildMenuOpen || hud.buildPlacement || hud.buildToolMode !== 'none'
-                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
-                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+                ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                : 'border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d]'
             }`}
           >
-            <Hammer className="w-4 h-4 text-[#f7c948]" />
+            <Hammer className="w-4 h-4" />
             <span className="font-['Fredoka'] text-xs font-bold tracking-wide">Build</span>
-            <span className="px-1 py-0.2 rounded bg-[#1e130b] text-[9.5px] font-extrabold text-[#e6c484]">
+            <span className="px-1 py-0.2 rounded bg-[#e8d5b0] text-[9.5px] font-extrabold text-[#5c3d24]">
               B
             </span>
           </button>
@@ -814,15 +849,15 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label="Open Ranch Book"
             title="Ranch Book — Animals (K)"
-            className={`relative w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+            className={`relative w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-sm transition-colors cursor-pointer ${
               hud.activeModal === 'ranch_book'
-                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
-                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+                ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                : 'border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d]'
             }`}
           >
             <BookOpen className="w-5 h-5" />
             {hud.animals.length > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#f7c948] border border-[#3d250f] text-[#2b1a0c] text-[10px] font-extrabold leading-[16px] text-center tabular-nums">
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#d98524] border border-[#6e3d12] text-[#fffaf0] text-[10px] font-extrabold leading-[16px] text-center tabular-nums">
                 {hud.animals.length}
               </span>
             )}
@@ -839,10 +874,10 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label="Open Inventory"
             title="Inventory (I / Tab)"
-            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-sm transition-colors cursor-pointer ${
               hud.activeModal === 'inventory'
-                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
-                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+                ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                : 'border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d]'
             }`}
           >
             <Backpack className="w-5 h-5" />
@@ -858,13 +893,33 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label="Toggle Controls Help"
             title="Controls Help (H)"
-            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-md transition-colors cursor-pointer ${
+            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-sm transition-colors cursor-pointer ${
               hud.showHelp
-                ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe8a3]'
-                : 'border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2]'
+                ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                : 'border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d]'
             }`}
           >
             <HelpCircle className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-ui-interactive="true"
+            data-testid="btn-hud-settings"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSettings();
+            }}
+            aria-label="Open Settings"
+            title="Settings"
+            className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shadow-sm transition-colors cursor-pointer ${
+              hud.activeModal === 'settings'
+                ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                : 'border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d]'
+            }`}
+          >
+            <Settings className="w-5 h-5" />
           </button>
 
           <button
@@ -877,9 +932,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label={hud.muted ? 'Unmute Audio' : 'Mute Audio'}
             title="Mute / Unmute (M)"
-            className="w-10 h-10 rounded-xl border-2 border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2] flex items-center justify-center shadow-md transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-xl border-2 border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d] flex items-center justify-center shadow-sm transition-colors cursor-pointer"
           >
-            {hud.muted ? <VolumeX className="w-5 h-5 text-[#eb7c6c]" /> : <Volume2 className="w-5 h-5" />}
+            {hud.muted ? <VolumeX className="w-5 h-5 text-[#c24a38]" /> : <Volume2 className="w-5 h-5" />}
           </button>
 
           <button
@@ -892,7 +947,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             }}
             aria-label="Pause Game"
             title="Pause (Esc)"
-            className="w-10 h-10 rounded-xl border-2 border-[#e6c484]/75 bg-[#2d1e13]/90 hover:bg-[#422c1b] text-[#f5e3c2] flex items-center justify-center shadow-md transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-xl border-2 border-[#754f30] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#4a301d] flex items-center justify-center shadow-sm transition-colors cursor-pointer"
           >
             <Pause className="w-5 h-5" />
           </button>
@@ -902,7 +957,24 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Collapsible In-Game Controls Help Panel (Toggle with H) */}
       {hud.showHelp && (
         <div className="fixed top-[74px] right-4">
-          <ControlsHelpPanel compact onClose={onToggleHelp} />
+          <ControlsHelpPanel compact controls={hud.settings.controls} onClose={onToggleHelp} />
+        </div>
+      )}
+
+      {/* Optional Virtual Drag Joystick Visual (only appears when user enables Mouse Drag Joystick in Settings) */}
+      {hud.stickActive && (
+        <div
+          aria-hidden="true"
+          className="fixed bottom-8 left-8 w-20 h-20 rounded-full border-2 border-[#754f30] bg-[#fbf5e6]/80 flex items-center justify-center shadow-md pointer-events-none"
+        >
+          <div
+            style={{
+              transform: `translate(${Math.round(hud.stickX * 24)}px, ${Math.round(
+                hud.stickY * 24
+              )}px)`,
+            }}
+            className="w-7 h-7 rounded-full bg-[#c96636] border-2 border-[#6e2c14] shadow-sm"
+          />
         </div>
       )}
 
@@ -912,7 +984,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           role="status"
           aria-live="polite"
           data-testid="hud-toast"
-          className={`fixed left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl border-2 border-[#f4d48c] bg-[#2d1e13]/94 text-[#fff7e6] font-['Fredoka'] text-[15px] font-semibold tracking-wide shadow-[0_8px_20px_rgba(16,9,3,0.42)] whitespace-nowrap z-30 ${
+          className={`storybook-panel fixed left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl font-['Fredoka'] text-[15px] font-semibold tracking-wide text-[#452d1b] whitespace-nowrap z-30 ${
             hud.buildMenuOpen ? 'bottom-[388px]' : 'bottom-[134px]'
           }`}
         >
@@ -1201,7 +1273,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5">
         <div className="flex items-center gap-2 flex-wrap justify-center">
           {!hud.driving && heldDef && (
-            <div className="px-3 py-0.5 rounded-lg bg-[#2d1e13]/92 border border-[#e6c484]/55 text-[#ffe6a7] text-xs font-bold tracking-wide">
+            <div className="storybook-panel px-3 py-0.5 rounded-lg text-[#553821] text-xs font-extrabold tracking-wide">
               {heldDef.name}
               {heldStack && heldStack.count > 1 ? ` (x${heldStack.count})` : ''} · Left-Click to Use
             </div>
@@ -1211,13 +1283,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           {holdingWaterCan && (
             <div
               data-testid="water-can-bar"
-              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#203342]/92 border border-[#72c6f5]/70 text-[#dff5ff] text-xs font-bold"
+              className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#edf6fb] border-2 border-[#5b9ec7] text-[#225273] text-xs font-extrabold shadow-sm"
             >
               <WaterDropIcon className="w-3.5 h-3.5" wet={hud.waterLevel > 0} />
-              <div className="w-16 h-2 rounded-full bg-[#101c26] overflow-hidden">
+              <div className="w-16 h-2 rounded-full bg-[#cce4f2] overflow-hidden">
                 <div
                   style={{ width: `${waterPct}%` }}
-                  className="h-full bg-[#4fc3f7] transition-all"
+                  className="h-full bg-[#4ea8de] transition-all"
                 />
               </div>
               <span className="tabular-nums text-[11px]">{waterPct}%</span>
@@ -1226,7 +1298,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Quick Seed Selector when player owns multiple seed types */}
           {holdingSeed && ownedSeedTypes.length > 1 && (
-            <div className="pointer-events-auto flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#2d1e13]/92 border border-[#e6c484]/50">
+            <div className="pointer-events-auto storybook-panel flex items-center gap-1 px-2 py-0.5 rounded-lg">
               {ownedSeedTypes.map(({ cropId }) => (
                 <button
                   key={cropId}
@@ -1237,10 +1309,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                     e.currentTarget.blur();
                     onSelectSeedCrop(cropId);
                   }}
-                  className={`px-1.5 py-0.5 rounded text-[11px] font-bold transition-colors cursor-pointer ${
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-extrabold transition-colors cursor-pointer ${
                     hud.selectedSeedId === cropId
-                      ? 'bg-[#f7c948] text-[#2d1e13]'
-                      : 'text-[#e8d5b5] hover:bg-[#49301e]'
+                      ? 'bg-[#c96636] text-[#fffaf0]'
+                      : 'text-[#5c3d24] hover:bg-[#efe0c0]'
                   }`}
                 >
                   {CROPS[cropId].name}
@@ -1250,11 +1322,11 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        {/* 9-Slot Hotbar */}
+        {/* 9-Slot Cream-Paper Hotbar */}
         <div
           role="toolbar"
           aria-label="Inventory Hotbar"
-          className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl border-2 border-[#e6c484]/80 bg-[#2d1e13]/92 shadow-[0_8px_22px_rgba(16,9,3,0.45)]"
+          className="pointer-events-auto storybook-panel flex items-center gap-1.5 p-1.5 rounded-2xl"
         >
           {hud.slots.slice(0, 9).map((slot, idx) => {
             const active = idx === hud.selectedSlot;
@@ -1276,24 +1348,24 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }}
                 className={`relative w-[50px] h-[50px] rounded-xl border-2 flex items-center justify-center transition-transform cursor-pointer ${
                   active
-                    ? 'border-[#f7c948] bg-[#523721] -translate-y-0.5 shadow-[inset_0_0_0_1px_rgba(255,235,165,0.45)]'
-                    : 'border-[#7a583a] bg-[#3a2618] hover:bg-[#472f1e]'
+                    ? 'border-[#c96636] bg-[#f7e2b5] -translate-y-0.5 shadow-[inset_0_0_0_1px_rgba(201,102,54,0.3)]'
+                    : 'border-[#c5a173] bg-[#f3e6cb] hover:bg-[#ebd8b2]'
                 }`}
               >
-                <span className="absolute top-0.5 left-1 text-[9.5px] font-extrabold text-[#e6c484]/80 leading-none tabular-nums">
+                <span className="absolute top-0.5 left-1 text-[9.5px] font-extrabold text-[#8a613b] leading-none tabular-nums">
                   {idx + 1}
                 </span>
                 {slot && <ItemIcon kind={slot.itemId} className="w-7 h-7 mt-0.5" />}
                 {slot && slot.count > 1 && (
-                  <span className="absolute bottom-0.5 right-1 px-1 rounded bg-[#1d120a]/90 text-[#fff6df] text-[9.5px] font-extrabold leading-tight tabular-nums">
+                  <span className="absolute bottom-0.5 right-1 px-1 rounded bg-[#6b482e] text-[#fffaf0] text-[9.5px] font-extrabold leading-tight tabular-nums">
                     {slot.count}
                   </span>
                 )}
                 {isWaterCanSlot && (
-                  <span className="absolute bottom-1 left-1.5 right-1.5 h-1 rounded-full bg-[#13222e] overflow-hidden">
+                  <span className="absolute bottom-1 left-1.5 right-1.5 h-1 rounded-full bg-[#cce4f2] overflow-hidden">
                     <span
                       style={{ width: `${waterPct}%` }}
-                      className="block h-full bg-[#4fc3f7]"
+                      className="block h-full bg-[#4ea8de]"
                     />
                   </span>
                 )}

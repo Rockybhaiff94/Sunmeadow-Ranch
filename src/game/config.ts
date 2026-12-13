@@ -4,12 +4,15 @@
  * LandManager, and WORLD_CATALOG while adding farming, crops, inventory, economy, weather & saving.
  */
 
+import type { GameSettings } from './settings';
+
 export const CONFIG = {
   world: {
-    islandRadius: 56,
-    starterPlayableRadius: 25,
-    meadowPlayableRadius: 38,
-    fullPlayableRadius: 51.5,
+    islandRadius: 112,
+    starterPlayableRadius: 46,
+    meadowPlayableRadius: 72,
+    fullPlayableRadius: 98,
+    terrainSize: 420,
     waterRadius: 280,
   },
   farming: {
@@ -164,12 +167,12 @@ export const CONFIG = {
   },
   rendering: {
     shadowMapSize: 1024,
-    shadowBounds: 28,
+    shadowBounds: 32,
     shadowNear: 8,
-    shadowFar: 105,
-    fogNear: 64,
-    fogFar: 185,
-    toneMappingExposure: 0.96,
+    shadowFar: 120,
+    fogNear: 78,
+    fogFar: 225,
+    toneMappingExposure: 1.0,
   },
 } as const;
 
@@ -189,7 +192,8 @@ export type ActiveModal =
   | 'ranch_book'
   | 'rename_animal'
   | 'building_supply'
-  | 'crafting';
+  | 'crafting'
+  | 'settings';
 
 export type BuildGridMode = 'normal' | 'fine' | 'free';
 export type BuildToolMode = 'none' | 'place' | 'demolish' | 'move' | 'rotate' | 'paint';
@@ -350,7 +354,9 @@ export interface InteractableEntry {
     | 'sawmill'
     | 'stonecutter'
     | 'construction_site'
-    | 'resource_node';
+    | 'resource_node'
+    | 'ranch_gate'
+    | 'forest_tree';
   x: number;
   y: number;
   z: number;
@@ -532,6 +538,18 @@ export interface HudSnapshot {
   allBuildUnlocked: boolean;
   instantBuild: boolean;
   craftingStationKind: 'sawmill' | 'stonecutter' | 'all';
+  // Stage 7: Storybook Art, Settings, Forest Gate & Villager Nameplates
+  settings: GameSettings;
+  gateOpen: boolean;
+  npcLabels: NpcLabelHud[];
+  activeQualityPreset: 'low' | 'medium' | 'high';
+}
+
+export interface NpcLabelHud {
+  id: string;
+  name: string;
+  role: string;
+  screen: ScreenAnchor;
 }
 
 export interface BuildPlacementHudState {

@@ -4,10 +4,12 @@ import type { AnimalId, StructureTypeId } from './game/animalLogic';
 import type { ContainerKind } from './game/inventory';
 import type { AttachmentId, VehicleId } from './game/vehiclePhysics';
 import { RanchGame } from './game/game';
+import { DEFAULT_SETTINGS, type GameSettings, type QualityPreset } from './game/settings';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { BuildMenu } from './components/BuildMenu';
 import { BuildingInfoPanel } from './components/BuildingInfoPanel';
+import { SettingsModal } from './components/SettingsModal';
 import { TitleAndPauseOverlay } from './components/TitleAndPauseOverlay';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -112,6 +114,10 @@ const INITIAL_HUD: HudSnapshot = {
   allBuildUnlocked: false,
   instantBuild: false,
   craftingStationKind: 'all',
+  settings: DEFAULT_SETTINGS,
+  gateOpen: false,
+  npcLabels: [],
+  activeQualityPreset: 'medium',
 };
 
 export default function App() {
@@ -141,10 +147,10 @@ export default function App() {
     };
   }, []);
 
-  // Bind Enter / Space on Title screen for instant start handshake
+  // Bind Enter / Space on Title screen for instant start handshake (unless Settings is open)
   useEffect(() => {
     const onTitleKey = (e: KeyboardEvent) => {
-      if (hud.mode !== 'title') return;
+      if (hud.mode !== 'title' || hud.activeModal !== null) return;
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         gameRef.current?.startGame();
@@ -152,7 +158,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onTitleKey);
     return () => window.removeEventListener('keydown', onTitleKey);
-  }, [hud.mode]);
+  }, [hud.mode, hud.activeModal]);
 
   const handleStart = useCallback(() => {
     gameRef.current?.startGame();
@@ -378,10 +384,43 @@ export default function App() {
     gameRef.current?.craftMissingForBlueprint(buildId);
   }, []);
 
+  // Stage 7: Settings callbacks
+  const handleOpenSettings = useCallback(() => {
+    gameRef.current?.openSettings();
+  }, []);
+
+  const handleUpdateSettings = useCallback((next: GameSettings) => {
+    gameRef.current?.updateSettings(next);
+  }, []);
+
+  const handleApplyQualityPreset = useCallback((preset: QualityPreset) => {
+    gameRef.current?.applyGraphicsPreset(preset);
+  }, []);
+
+  const handleResetSettings = useCallback(() => {
+    gameRef.current?.resetSettings();
+  }, []);
+
   return (
     <main className="relative w-screen h-screen overflow-hidden">
       {/* Isolated WebGL canvas mount — React HUD state updates never tear down or reset the 3D scene */}
       <div ref={canvasMountRef} className="fixed inset-0 z-0 w-full h-full" />
+
+      {/* Toggleable Storybook Paper Grain & Soft Vignette Overlays (zero backdrop-filter) */}
+      {hud.settings.graphics.paperGrain && (
+        <div
+          aria-hidden="true"
+          data-testid="storybook-paper-grain"
+          className="fixed inset-0 z-10 pointer-events-none storybook-paper-grain"
+        />
+      )}
+      {hud.settings.graphics.vignette && (
+        <div
+          aria-hidden="true"
+          data-testid="storybook-vignette"
+          className="fixed inset-0 z-10 pointer-events-none storybook-vignette"
+        />
+      )}
 
       <GameHud
         hud={hud}
@@ -397,6 +436,7 @@ export default function App() {
         onDismissTutorial={handleDismissTutorial}
         onToggleHelp={handleToggleHelp}
         onToggleMute={handleToggleMute}
+        onOpenSettings={handleOpenSettings}
         onPause={handlePause}
         onExecuteCommand={handleExecuteCommand}
         onCloseConsole={handleCloseConsole}
@@ -454,10 +494,21 @@ export default function App() {
         onCraftRecipe={handleCraftRecipe}
       />
 
+      {hud.activeModal === 'settings' && (
+        <SettingsModal
+          settings={hud.settings}
+          onUpdate={handleUpdateSettings}
+          onApplyPreset={handleApplyQualityPreset}
+          onResetAll={handleResetSettings}
+          onClose={handleCloseModal}
+        />
+      )}
+
       <TitleAndPauseOverlay
         hud={hud}
         onStart={handleStart}
         onResume={handleResume}
+        onOpenSettings={handleOpenSettings}
         onSaveGame={handleSaveGame}
         onLoadGame={handleLoadGame}
         onRestart={handleRestart}

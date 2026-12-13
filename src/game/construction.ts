@@ -159,7 +159,7 @@ export class ConstructionManager {
 
   // Overhead electric pole wires
   private readonly wireGroup = new THREE.Group();
-  private readonly wireMat: THREE.MeshStandardMaterial;
+  private readonly wireMat: THREE.Material;
 
   // Placement ghost & line preview
   private readonly ghostContainer = new THREE.Group();

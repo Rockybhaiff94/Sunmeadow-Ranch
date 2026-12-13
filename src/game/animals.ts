@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
 import type { MaterialLibrary } from './materials';
 import { moveWithSliding, shortestAngleDelta } from './physics';
+import { getTerrainHeight } from './terrain';
 import {
   ANIMALS,
   type AnimalAIState,
@@ -41,6 +42,8 @@ export interface AnimalRig {
   saddlePoint: THREE.Object3D | null;
   sickIcon: THREE.Group;
   warnIcon: THREE.Group;
+  heartIcon: THREE.Group;
+  sleepIcon: THREE.Group;
   baseBodyY: number;
 }
 
@@ -137,11 +140,19 @@ function makeLegPivot(
   return pivot;
 }
 
-function buildStatusIcons(mats: MaterialLibrary, heightOffset: number): { sickIcon: THREE.Group; warnIcon: THREE.Group } {
+function buildStatusIcons(
+  mats: MaterialLibrary,
+  heightOffset: number
+): {
+  sickIcon: THREE.Group;
+  warnIcon: THREE.Group;
+  heartIcon: THREE.Group;
+  sleepIcon: THREE.Group;
+} {
   const { geo } = mats;
   const sickIcon = new THREE.Group();
   sickIcon.position.set(0, heightOffset, 0);
-  const sickMat = mats.getFlatMaterial(0x6ad455, 0.72);
+  const sickMat = mats.getFlatMaterial(0x7ac968, 0.72);
   addPart(sickIcon, geo.dodecahedron(0.14, 0), sickMat, 0, 0, 0, false, false);
   addPart(sickIcon, geo.dodecahedron(0.1, 0), sickMat, -0.11, -0.03, 0.04, false, false);
   addPart(sickIcon, geo.dodecahedron(0.09, 0), sickMat, 0.11, -0.02, -0.03, false, false);
@@ -149,12 +160,48 @@ function buildStatusIcons(mats: MaterialLibrary, heightOffset: number): { sickIc
 
   const warnIcon = new THREE.Group();
   warnIcon.position.set(0, heightOffset + 0.2, 0);
-  const warnMat = mats.getFlatMaterial(0xffb72b, 0.45);
+  const warnMat = mats.getFlatMaterial(0xf4b644, 0.45);
   addPart(warnIcon, geo.box(0.08, 0.24, 0.08), warnMat, 0, 0.12, 0, false, false);
   addPart(warnIcon, geo.box(0.08, 0.08, 0.08), warnMat, 0, -0.07, 0, false, false);
   warnIcon.visible = false;
 
-  return { sickIcon, warnIcon };
+  // Storybook floating pink heart emote (petted / joyful)
+  const heartIcon = new THREE.Group();
+  heartIcon.position.set(0, heightOffset + 0.18, 0);
+  const heartMat = mats.getFlatMaterial(0xe86e82, 0.55);
+  addPart(heartIcon, geo.sphere(0.085, 7, 6), heartMat, -0.065, 0.05, 0, false, false);
+  addPart(heartIcon, geo.sphere(0.085, 7, 6), heartMat, 0.065, 0.05, 0, false, false);
+  const tip = addPart(heartIcon, geo.cone(0.12, 0.18, 4), heartMat, 0, -0.05, 0, false, false);
+  tip.rotation.z = Math.PI;
+  heartIcon.visible = false;
+
+  // Soft pastel sleeping Zzz bubbles
+  const sleepIcon = new THREE.Group();
+  sleepIcon.position.set(0, heightOffset + 0.1, 0);
+  const zMat = mats.getFlatMaterial(0xc8d8f0, 0.5);
+  addPart(sleepIcon, geo.sphere(0.055, 6, 5), zMat, -0.07, -0.05, 0, false, false);
+  addPart(sleepIcon, geo.sphere(0.075, 6, 5), zMat, 0.02, 0.07, 0, false, false);
+  addPart(sleepIcon, geo.sphere(0.095, 6, 5), zMat, 0.12, 0.21, 0, false, false);
+  sleepIcon.visible = false;
+
+  return { sickIcon, warnIcon, heartIcon, sleepIcon };
+}
+
+function addGlossyEye(
+  parent: THREE.Object3D,
+  mats: MaterialLibrary,
+  eyeMat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  size = 0.036,
+  facingSide = false
+): void {
+  const { geo } = mats;
+  addPart(parent, geo.sphere(size, 6, 5), eyeMat, x, y, z, false, false);
+  const ox = facingSide ? (x >= 0 ? size * 0.68 : -size * 0.68) : size * 0.34;
+  const oz = facingSide ? size * 0.28 : size * 0.68;
+  addPart(parent, geo.box(size * 0.55, size * 0.55, size * 0.45), mats.awningWhite, x + ox, y + size * 0.38, z + oz, false, false);
 }
 
 /**
@@ -208,14 +255,16 @@ export function buildAnimalModel(
     iconHeight = 1.05;
     bodyPivot.position.y = baseBodyY;
 
-    // Plump oval body
-    const torso = addPart(bodyPivot, geo.dodecahedron(0.24, 0), featherMat, 0, 0.04, 0);
-    torso.scale.set(0.95, 0.88, 1.22);
+    // Plump oval body with warm storybook outline
+    const torso = addPart(bodyPivot, geo.dodecahedron(0.24, 1), featherMat, 0, 0.04, 0);
+    torso.scale.set(0.95, 0.88, 1.24);
+    mats.attachOutline(torso, variant % 2 === 0 ? 0xfbf6ea : 0xb86e3b, 0.015);
 
-    // Tail feathers
+    // Layered tail feathers
     tailPivot = new THREE.Group();
     tailPivot.position.set(0, 0.12, -0.24);
-    addPart(tailPivot, geo.cone(0.11, 0.24, 4), wingMat, 0, 0.08, -0.06, false, true).rotation.x = -0.65;
+    addPart(tailPivot, geo.cone(0.11, 0.25, 4), wingMat, 0, 0.08, -0.06, false, true).rotation.x = -0.65;
+    addPart(tailPivot, geo.cone(0.08, 0.2, 4), featherMat, 0, 0.14, -0.04, false, true).rotation.x = -0.4;
     bodyPivot.add(tailPivot);
 
     // Small flapping wings
@@ -228,15 +277,16 @@ export function buildAnimalModel(
       wings.push(wp);
     }
 
-    // Head with comb, wattle, beak, eyes
+    // Head with comb, wattle, beak, glossy eyes
     headPivot.position.set(0, 0.16, 0.22);
-    addPart(headPivot, geo.box(0.2, 0.22, 0.21), featherMat, 0, 0.08, 0.02);
+    const chHead = addPart(headPivot, geo.dodecahedron(0.135, 1), featherMat, 0, 0.09, 0.02);
+    mats.attachOutline(chHead, variant % 2 === 0 ? 0xfbf6ea : 0xb86e3b, 0.014);
     const beak = addPart(headPivot, geo.cone(0.05, 0.14, 4), beakMat, 0, 0.07, 0.17, false, false);
     beak.rotation.x = Math.PI / 2;
-    addPart(headPivot, geo.box(0.05, 0.1, 0.14), combMat, 0, 0.22, 0.02, false, false);
+    addPart(headPivot, geo.box(0.05, 0.11, 0.14), combMat, 0, 0.22, 0.02, false, false);
     addPart(headPivot, geo.box(0.05, 0.07, 0.05), combMat, 0, -0.01, 0.13, false, false);
-    for (const ex of [-0.105, 0.105]) {
-      addPart(headPivot, geo.box(0.025, 0.04, 0.04), eyeMat, ex, 0.11, 0.08, false, false);
+    for (const ex of [-0.11, 0.11]) {
+      addGlossyEye(headPivot, mats, eyeMat, ex, 0.11, 0.08, 0.026, true);
     }
     bodyPivot.add(headPivot);
 
@@ -260,36 +310,42 @@ export function buildAnimalModel(
     const bareBody = addPart(bodyPivot, geo.box(0.46, 0.4, 0.82), skinMat, 0, 0.04, 0);
     bareBody.receiveShadow = true;
 
-    // Overlapping fluffy wool spheres (scales down smoothly when sheared!)
+    // Overlapping cloud-like fluffy wool puffs (scales down smoothly when sheared!)
     woolGroup = new THREE.Group();
     const puffs: [number, number, number, number][] = [
-      [0, 0.08, 0.02, 0.42],
-      [0, 0.1, -0.26, 0.36],
-      [0, 0.1, 0.26, 0.35],
-      [-0.22, 0.06, -0.04, 0.31],
-      [0.22, 0.06, -0.04, 0.31],
-      [0, 0.24, 0, 0.3],
+      [0, 0.08, 0.02, 0.44],
+      [0, 0.1, -0.28, 0.38],
+      [0, 0.1, 0.28, 0.37],
+      [-0.24, 0.06, -0.04, 0.33],
+      [0.24, 0.06, -0.04, 0.33],
+      [0, 0.26, 0, 0.32],
+      [-0.18, 0.2, 0.2, 0.24],
+      [0.18, 0.2, -0.2, 0.24],
     ];
-    for (const [px, py, pz, r] of puffs) {
-      addPart(woolGroup, geo.dodecahedron(r, 0), woolMat, px, py, pz);
+    for (let i = 0; i < puffs.length; i++) {
+      const [px, py, pz, r] = puffs[i];
+      const puff = addPart(woolGroup, geo.dodecahedron(r, 1), woolMat, px, py, pz);
+      if (i === 0) mats.attachOutline(puff, 0xf7f2e4, 0.018);
     }
     bodyPivot.add(woolGroup);
 
     // Fluffy bobtail
     tailPivot = new THREE.Group();
     tailPivot.position.set(0, 0.08, -0.52);
-    addPart(tailPivot, geo.dodecahedron(0.14, 0), woolMat, 0, -0.04, -0.06, false, true);
+    addPart(tailPivot, geo.dodecahedron(0.15, 1), woolMat, 0, -0.04, -0.06, false, true);
     bodyPivot.add(tailPivot);
 
-    // Dark head + wool tuft + floppy ears
+    // Dark expressive head + fluffy wool forelock + floppy ears + glossy eyes
     headPivot.position.set(0, 0.14, 0.52);
-    addPart(headPivot, geo.box(0.32, 0.3, 0.38), faceMat, 0, 0.02, 0.12);
-    addPart(headPivot, geo.dodecahedron(0.16, 0), woolMat, 0, 0.18, 0.04, false, true);
+    const shHead = addPart(headPivot, geo.dodecahedron(0.21, 1), faceMat, 0, 0.02, 0.12);
+    shHead.scale.set(0.92, 0.88, 1.12);
+    mats.attachOutline(shHead, 0x3a3431, 0.015);
+    addPart(headPivot, geo.dodecahedron(0.17, 1), woolMat, 0, 0.18, 0.05, false, true);
     for (const side of [-1, 1]) {
-      const ear = addPart(headPivot, geo.box(0.16, 0.07, 0.1), faceMat, side * 0.22, 0.1, 0.05, false, false);
+      const ear = addPart(headPivot, geo.box(0.16, 0.075, 0.1), faceMat, side * 0.22, 0.1, 0.05, false, false);
       ear.rotation.z = side * -0.35;
       ears.push(ear);
-      addPart(headPivot, geo.box(0.03, 0.05, 0.05), mats.barnTrim, side * 0.16, 0.06, 0.22, false, false);
+      addGlossyEye(headPivot, mats, eyeMat, side * 0.13, 0.06, 0.24, 0.032, false);
     }
     bodyPivot.add(headPivot);
 
@@ -312,12 +368,17 @@ export function buildAnimalModel(
     iconHeight = 1.95;
     bodyPivot.position.y = baseBodyY;
 
-    // Broad spotted torso
-    addPart(bodyPivot, geo.box(0.84, 0.72, 1.48), coatMat, 0, 0.06, 0);
+    // Broad spotted torso + brass cowbell
+    const cowTorso = addPart(bodyPivot, geo.box(0.84, 0.72, 1.48), coatMat, 0, 0.06, 0);
+    mats.attachOutline(cowTorso, 0xf7f3eb, 0.022);
     addPart(bodyPivot, geo.box(0.86, 0.4, 0.48), patchMat, 0, 0.14, -0.24, false, true);
     addPart(bodyPivot, geo.box(0.45, 0.36, 0.42), patchMat, 0.22, 0.16, 0.34, false, true);
+    addPart(bodyPivot, geo.box(0.38, 0.28, 0.35), patchMat, -0.26, 0.05, 0.14, false, true);
     // Pink udder underneath
     addPart(bodyPivot, geo.box(0.38, 0.18, 0.38), snoutMat, 0, -0.34, -0.28, false, false);
+    // Red collar + brass cowbell
+    addPart(bodyPivot, geo.box(0.56, 0.1, 0.12), mats.barnRed, 0, 0.12, 0.74, false, false);
+    addPart(bodyPivot, geo.cone(0.075, 0.13, 6), mats.tractorYellow, 0, -0.02, 0.8, false, false);
 
     // Swinging tail with tuft
     tailPivot = new THREE.Group();
@@ -326,17 +387,19 @@ export function buildAnimalModel(
     addPart(tailPivot, geo.dodecahedron(0.09, 0), patchMat, 0, -0.58, -0.05, false, false);
     bodyPivot.add(tailPivot);
 
-    // Head with wide pink muzzle, horns, ears
+    // Head with wide pink muzzle, nostrils, horns, ears, glossy eyes
     headPivot.position.set(0, 0.2, 0.78);
-    addPart(headPivot, geo.box(0.48, 0.46, 0.52), coatMat, 0, 0.04, 0.16);
+    const cowHead = addPart(headPivot, geo.box(0.48, 0.46, 0.52), coatMat, 0, 0.04, 0.16);
+    mats.attachOutline(cowHead, 0xf7f3eb, 0.018);
     addPart(headPivot, geo.box(0.44, 0.24, 0.22), snoutMat, 0, -0.08, 0.46, false, true);
     for (const side of [-1, 1]) {
+      addPart(headPivot, geo.box(0.045, 0.045, 0.03), eyeMat, side * 0.11, -0.05, 0.57, false, false);
       const horn = addPart(headPivot, geo.cone(0.055, 0.22, 5), hornMat, side * 0.22, 0.32, 0.1, false, false);
       horn.rotation.z = side * -0.35;
       const ear = addPart(headPivot, geo.box(0.18, 0.09, 0.1), patchMat, side * 0.31, 0.16, 0.08, false, false);
       ear.rotation.z = side * -0.2;
       ears.push(ear);
-      addPart(headPivot, geo.box(0.04, 0.06, 0.05), eyeMat, side * 0.245, 0.1, 0.3, false, false);
+      addGlossyEye(headPivot, mats, eyeMat, side * 0.23, 0.1, 0.32, 0.04, true);
     }
     bodyPivot.add(headPivot);
 
@@ -357,9 +420,10 @@ export function buildAnimalModel(
     iconHeight = 1.25;
     bodyPivot.position.y = baseBodyY;
 
-    // Round plump body
-    const body = addPart(bodyPivot, geo.dodecahedron(0.42, 0), pinkMat, 0, 0.05, 0);
+    // Round plump body with warm outline
+    const body = addPart(bodyPivot, geo.dodecahedron(0.42, 1), pinkMat, 0, 0.05, 0);
     body.scale.set(0.95, 0.82, 1.38);
+    mats.attachOutline(body, 0xf4a4b0, 0.018);
 
     // Curly tail
     tailPivot = new THREE.Group();
@@ -368,15 +432,18 @@ export function buildAnimalModel(
     curl.rotation.y = Math.PI / 2;
     bodyPivot.add(tailPivot);
 
-    // Head + prominent snout + floppy ears
+    // Head + prominent snout + nostrils + floppy ears + glossy eyes
     headPivot.position.set(0, 0.1, 0.52);
-    addPart(headPivot, geo.box(0.44, 0.4, 0.42), pinkMat, 0, 0.02, 0.14);
-    addPart(headPivot, geo.box(0.24, 0.18, 0.15), snoutMat, 0, -0.05, 0.39, false, false);
+    const pigHead = addPart(headPivot, geo.dodecahedron(0.26, 1), pinkMat, 0, 0.02, 0.14);
+    pigHead.scale.set(1.05, 0.94, 0.98);
+    mats.attachOutline(pigHead, 0xf4a4b0, 0.016);
+    addPart(headPivot, geo.box(0.24, 0.17, 0.15), snoutMat, 0, -0.05, 0.39, false, false);
     for (const side of [-1, 1]) {
-      const ear = addPart(headPivot, geo.box(0.13, 0.13, 0.08), snoutMat, side * 0.19, 0.21, 0.12, false, false);
-      ear.rotation.x = 0.35;
+      addPart(headPivot, geo.box(0.035, 0.045, 0.03), eyeMat, side * 0.055, -0.045, 0.465, false, false);
+      const ear = addPart(headPivot, geo.box(0.14, 0.14, 0.08), snoutMat, side * 0.19, 0.21, 0.12, false, false);
+      ear.rotation.x = 0.38;
       ears.push(ear);
-      addPart(headPivot, geo.box(0.04, 0.05, 0.04), eyeMat, side * 0.18, 0.08, 0.34, false, false);
+      addGlossyEye(headPivot, mats, eyeMat, side * 0.15, 0.08, 0.33, 0.034, false);
     }
     bodyPivot.add(headPivot);
 
@@ -397,8 +464,9 @@ export function buildAnimalModel(
     iconHeight = 2.45;
     bodyPivot.position.y = baseBodyY;
 
-    // Sleek torso
-    addPart(bodyPivot, geo.box(0.74, 0.68, 1.62), coatMat, 0, 0.04, 0);
+    // Sleek torso with warm outline
+    const horseTorso = addPart(bodyPivot, geo.box(0.74, 0.68, 1.62), coatMat, 0, 0.04, 0);
+    mats.attachOutline(horseTorso, coatHex, 0.022);
 
     // Built-in saddle attachment point (ready for Stage 6+ horse riding!)
     saddlePoint = new THREE.Object3D();
@@ -409,20 +477,22 @@ export function buildAnimalModel(
     // Flowing tail
     tailPivot = new THREE.Group();
     tailPivot.position.set(0, 0.16, -0.82);
-    addPart(tailPivot, geo.box(0.14, 0.72, 0.15), maneMat, 0, -0.34, -0.06, false, true);
+    addPart(tailPivot, geo.box(0.15, 0.74, 0.16), maneMat, 0, -0.34, -0.06, false, true);
     bodyPivot.add(tailPivot);
 
-    // Arched neck, head, mane, perky ears
+    // Arched neck, head, white forehead blaze, mane, perky ears, glossy eyes
     headPivot.position.set(0, 0.22, 0.68);
     const neck = addPart(headPivot, geo.box(0.36, 0.76, 0.4), coatMat, 0, 0.28, 0.1);
     neck.rotation.x = 0.38;
-    const mane = addPart(headPivot, geo.box(0.12, 0.72, 0.16), maneMat, 0, 0.36, -0.06, false, true);
+    const mane = addPart(headPivot, geo.box(0.13, 0.74, 0.18), maneMat, 0, 0.36, -0.06, false, true);
     mane.rotation.x = 0.38;
-    addPart(headPivot, geo.box(0.34, 0.34, 0.66), coatMat, 0, 0.64, 0.38);
+    const hHead = addPart(headPivot, geo.box(0.34, 0.34, 0.66), coatMat, 0, 0.64, 0.38);
+    mats.attachOutline(hHead, coatHex, 0.018);
+    addPart(headPivot, geo.box(0.11, 0.08, 0.44), mats.awningWhite, 0, 0.78, 0.46, false, false);
     for (const side of [-1, 1]) {
       const ear = addPart(headPivot, geo.cone(0.06, 0.18, 4), coatMat, side * 0.12, 0.88, 0.22, false, false);
       ears.push(ear);
-      addPart(headPivot, geo.box(0.04, 0.06, 0.05), eyeMat, side * 0.175, 0.68, 0.46, false, false);
+      addGlossyEye(headPivot, mats, eyeMat, side * 0.165, 0.68, 0.48, 0.038, true);
     }
     bodyPivot.add(headPivot);
 
@@ -448,10 +518,12 @@ export function buildAnimalModel(
     iconHeight = 1.2;
     bodyPivot.position.y = baseBodyY;
 
-    addPart(bodyPivot, geo.box(0.38, 0.34, 0.72), furMat, 0, 0.04, 0);
+    const dogBody = addPart(bodyPivot, geo.box(0.38, 0.34, 0.72), furMat, 0, 0.04, 0);
+    mats.attachOutline(dogBody, variant % 2 === 0 ? 0xc98a42 : 0x523929, 0.016);
     addPart(bodyPivot, geo.box(0.34, 0.26, 0.22), chestMat, 0, 0.02, 0.28, false, true);
-    // Red collar
+    // Red collar + gold bone tag
     addPart(bodyPivot, geo.box(0.36, 0.1, 0.12), collarMat, 0, 0.14, 0.32, false, false);
+    addPart(bodyPivot, geo.sphere(0.04, 6, 5), mats.tractorYellow, 0, 0.08, 0.39, false, false);
 
     // Happy wagging tail
     tailPivot = new THREE.Group();
@@ -460,16 +532,18 @@ export function buildAnimalModel(
     tailMesh.rotation.x = -0.55;
     bodyPivot.add(tailPivot);
 
-    // Expressive head + snout + perky ears
+    // Expressive head + snout + happy pink tongue + perky ears + glossy eyes
     headPivot.position.set(0, 0.2, 0.36);
-    addPart(headPivot, geo.box(0.3, 0.28, 0.32), furMat, 0, 0.06, 0.1);
+    const dogHead = addPart(headPivot, geo.dodecahedron(0.19, 1), furMat, 0, 0.06, 0.1);
+    mats.attachOutline(dogHead, variant % 2 === 0 ? 0xc98a42 : 0x523929, 0.015);
     addPart(headPivot, geo.box(0.18, 0.14, 0.22), chestMat, 0, 0.01, 0.32, false, false);
     addPart(headPivot, geo.box(0.08, 0.06, 0.05), eyeMat, 0, 0.05, 0.43, false, false);
+    addPart(headPivot, geo.box(0.06, 0.07, 0.04), mats.cheekRosy, 0, -0.06, 0.39, false, false);
     for (const side of [-1, 1]) {
       const ear = addPart(headPivot, geo.cone(0.06, 0.16, 4), furMat, side * 0.12, 0.25, 0.08, false, false);
       ear.rotation.z = side * -0.18;
       ears.push(ear);
-      addPart(headPivot, geo.box(0.035, 0.05, 0.04), eyeMat, side * 0.11, 0.1, 0.26, false, false);
+      addGlossyEye(headPivot, mats, eyeMat, side * 0.1, 0.1, 0.25, 0.032, false);
     }
     bodyPivot.add(headPivot);
 
@@ -480,8 +554,8 @@ export function buildAnimalModel(
     legs.br = makeLegPivot(bodyPivot, legGeo, furMat, 0.13, -0.12, -0.22, 0.38, false);
   }
 
-  const { sickIcon, warnIcon } = buildStatusIcons(mats, iconHeight);
-  root.add(sickIcon, warnIcon);
+  const { sickIcon, warnIcon, heartIcon, sleepIcon } = buildStatusIcons(mats, iconHeight);
+  root.add(sickIcon, warnIcon, heartIcon, sleepIcon);
 
   return {
     root,
@@ -495,6 +569,8 @@ export function buildAnimalModel(
     saddlePoint,
     sickIcon,
     warnIcon,
+    heartIcon,
+    sleepIcon,
     baseBodyY,
   };
 }
@@ -1064,7 +1140,7 @@ export class Animal {
       this.stridePhase += distMoved * strideFactor;
     }
 
-    this.rig.root.position.set(this.x, 0, this.z);
+    this.rig.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
     this.rig.root.rotation.y = this.yaw;
 
     // 5. Smooth Procedural Animation Blending
@@ -1210,7 +1286,7 @@ export class Animal {
       this.rig.wings[1].rotation.z = -flap;
     }
 
-    // Status icons (sick green cloud & unenclosed warning)
+    // Status & storybook emote icons (sick cloud, unenclosed warning, pet heart, sleep Zzz)
     this.rig.sickIcon.visible = this.stats.sick;
     if (this.stats.sick) {
       this.rig.sickIcon.rotation.y = this.idleTime * 1.4;
@@ -1219,6 +1295,20 @@ export class Animal {
     this.rig.warnIcon.visible = !this.stats.sick && this.unenclosedWarning;
     if (this.rig.warnIcon.visible) {
       this.rig.warnIcon.position.y = this.rig.baseBodyY + 0.92 + Math.sin(this.idleTime * 4) * 0.06;
+    }
+    const showHeart = !this.stats.sick && this.petBounceTimer > 0;
+    this.rig.heartIcon.visible = showHeart;
+    if (showHeart) {
+      const progress = 1 - this.petBounceTimer / 0.45;
+      this.rig.heartIcon.position.y = this.rig.baseBodyY + 0.85 + progress * 0.45;
+      this.rig.heartIcon.rotation.y = this.idleTime * 3.2;
+    }
+    const showSleep = !this.stats.sick && !showHeart && this.aiState === 'sleep';
+    this.rig.sleepIcon.visible = showSleep;
+    if (showSleep) {
+      const bob = (this.idleTime * 0.65) % 1;
+      this.rig.sleepIcon.position.y = this.rig.baseBodyY + 0.68 + bob * 0.28;
+      this.rig.sleepIcon.rotation.y = Math.sin(this.idleTime * 1.1) * 0.3;
     }
   }
 

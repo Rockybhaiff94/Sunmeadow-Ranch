@@ -1,11 +1,16 @@
+import type { AudioSettings } from './settings';
+
 /**
- * Zero-dependency Web Audio API procedural sound synthesizer for Sunmeadow Ranch (Stage 3).
- * Features a master volume gain node, farming tool foley (hoe thud, water splash, sickle rustle,
- * seed scatter), pickups, coin chime, level-up fanfare, and continuous soft ambient wind + rain loop.
+ * Zero-dependency Web Audio API procedural sound synthesizer for Sunmeadow Ranch (Stage 7).
+ * Features 4 independent volume buses (Master, Music, Effects, Ambient), gentle storybook
+ * pentatonic acoustic pluck music, farming/animal/vehicle/construction foley, and ambient wind/rain.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private effectsGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private ambientGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private windGain: GainNode | null = null;
@@ -19,8 +24,15 @@ export class AudioEngine {
   private engineGain: GainNode | null = null;
   private engineStarted = false;
 
+  // Stage 7: Cozy acoustic pluck music timer
+  private musicAccum = 0;
+  private musicNoteIdx = 0;
+
   public muted = false;
   public masterVolume = 0.75;
+  public musicVolume = 0.45;
+  public effectsVolume = 0.8;
+  public ambientVolume = 0.65;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -32,8 +44,20 @@ export class AudioEngine {
         try {
           this.ctx = new AudioCtx();
           this.masterGain = this.ctx.createGain();
-          this.masterGain.gain.value = this.masterVolume;
+          this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
           this.masterGain.connect(this.ctx.destination);
+
+          this.effectsGain = this.ctx.createGain();
+          this.effectsGain.gain.value = this.effectsVolume;
+          this.effectsGain.connect(this.masterGain);
+
+          this.musicGain = this.ctx.createGain();
+          this.musicGain.gain.value = this.musicVolume;
+          this.musicGain.connect(this.masterGain);
+
+          this.ambientGain = this.ctx.createGain();
+          this.ambientGain.gain.value = this.ambientVolume;
+          this.ambientGain.connect(this.masterGain);
         } catch {
           return null;
         }
@@ -47,8 +71,8 @@ export class AudioEngine {
 
   private getOutput(): AudioNode | null {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return null;
-    return this.masterGain;
+    if (!ctx || !this.effectsGain) return null;
+    return this.effectsGain;
   }
 
   private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -64,7 +88,7 @@ export class AudioEngine {
   }
 
   private ensureAmbientLoop(): void {
-    if (this.ambientStarted || !this.ctx || !this.masterGain) return;
+    if (this.ambientStarted || !this.ctx || !this.ambientGain) return;
     this.ambientStarted = true;
     const ctx = this.ctx;
     const noise = this.ensureNoiseBuffer(ctx);
@@ -81,7 +105,7 @@ export class AudioEngine {
     this.windGain.gain.value = 0.0;
     windSrc.connect(windFilter);
     windFilter.connect(this.windGain);
-    this.windGain.connect(this.masterGain);
+    this.windGain.connect(this.ambientGain);
     windSrc.start();
 
     // Soft rain patter (higher bandpass filtered noise)
@@ -96,8 +120,23 @@ export class AudioEngine {
     this.rainGain.gain.value = 0.0;
     rainSrc.connect(rainFilter);
     rainFilter.connect(this.rainGain);
-    this.rainGain.connect(this.masterGain);
+    this.rainGain.connect(this.ambientGain);
     rainSrc.start();
+  }
+
+  public applySettings(audio: AudioSettings): void {
+    this.muted = audio.muted;
+    this.masterVolume = Math.max(0, Math.min(1, audio.masterVolume));
+    this.musicVolume = Math.max(0, Math.min(1, audio.musicVolume));
+    this.effectsVolume = Math.max(0, Math.min(1, audio.effectsVolume));
+    this.ambientVolume = Math.max(0, Math.min(1, audio.ambientVolume));
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      this.masterGain?.gain.setTargetAtTime(this.muted ? 0 : this.masterVolume, now, 0.03);
+      this.musicGain?.gain.setTargetAtTime(this.musicVolume, now, 0.04);
+      this.effectsGain?.gain.setTargetAtTime(this.effectsVolume, now, 0.04);
+      this.ambientGain?.gain.setTargetAtTime(this.ambientVolume, now, 0.04);
+    }
   }
 
   public setMasterVolume(vol: number): void {
@@ -123,18 +162,42 @@ export class AudioEngine {
     return this.muted;
   }
 
-  /** Smoothly drives ambient breeze & rain loop volumes during gameplay; silences on pause/title. */
-  public updateAmbience(isPlaying: boolean, rainBlend: number): void {
+  /** Smoothly drives ambient breeze, rain loop & gentle pastoral acoustic music during gameplay. */
+  public updateAmbience(isPlaying: boolean, rainBlend: number, dt = 0.016): void {
     if (!this.ctx || !this.masterGain) return;
     if (isPlaying && !this.ambientStarted && !this.muted) {
       this.ensureAmbientLoop();
     }
-    if (!this.windGain || !this.rainGain) return;
-    const now = this.ctx.currentTime;
-    const targetWind = isPlaying && !this.muted ? 0.022 : 0;
-    const targetRain = isPlaying && !this.muted ? 0.075 * Math.max(0, Math.min(1, rainBlend)) : 0;
-    this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
-    this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+    if (this.windGain && this.rainGain) {
+      const now = this.ctx.currentTime;
+      const targetWind = isPlaying && !this.muted ? 0.025 : 0;
+      const targetRain = isPlaying && !this.muted ? 0.075 * Math.max(0, Math.min(1, rainBlend)) : 0;
+      this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
+      this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+    }
+
+    // Gentle storybook acoustic harp/guitar lullaby notes when music volume > 0
+    if (isPlaying && !this.muted && this.musicVolume > 0.01 && this.musicGain) {
+      this.musicAccum += dt;
+      if (this.musicAccum >= 1.35) {
+        this.musicAccum = 0;
+        const melody = [261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 392.0, 523.25, 440.0, 392.0, 329.63];
+        const freq = melody[this.musicNoteIdx % melody.length];
+        this.musicNoteIdx = (this.musicNoteIdx + 1) % melody.length;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0005, now);
+        gain.gain.linearRampToValueAtTime(0.028, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0005, now + 1.15);
+        osc.connect(gain);
+        gain.connect(this.musicGain);
+        osc.start(now);
+        osc.stop(now + 1.2);
+      }
+    }
   }
 
   public playFootstep(sprinting: boolean): void {

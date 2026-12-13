@@ -18,6 +18,7 @@ import {
 } from './vehiclePhysics';
 import { dampScalar } from './physics';
 import { disposeUnsharedGeometries } from './renderOpt';
+import { getTerrainHeight } from './terrain';
 
 export interface VehicleRigParts {
   bodyGroup: THREE.Group; // Leans into turns & rocks on accel/braking
@@ -30,6 +31,7 @@ export interface VehicleRigParts {
   horseLegs: THREE.Group[]; // [FL, FR, BL, BR] for horse_cart
   horseHead: THREE.Group | null;
   bedCargoMeshes: THREE.Object3D[];
+  pennantPivot: THREE.Group | null;
 }
 
 export interface SerializedVehicleData {
@@ -111,14 +113,68 @@ function addSteerableWheel(
   );
   hub.rotation.z = Math.PI / 2;
 
-  // Lug/spoke bar so wheel rotation is immediately legible from top-down camera
+  // Lug/spoke bar + storybook tyre tread ribs so wheel rotation pops cleanly from top-down camera
   addPart(spinGroup, mats.geo.box(width + 0.07, radius * 1.15, 0.08), mats.metalDark, 0, 0, 0, false, false);
+  for (let t = 0; t < 6; t++) {
+    const a = (t / 6) * Math.PI * 2;
+    const rib = addPart(
+      spinGroup,
+      mats.geo.box(width + 0.03, 0.06, 0.08),
+      mats.metalDark,
+      0,
+      Math.cos(a) * radius,
+      Math.sin(a) * radius,
+      false,
+      false
+    );
+    rib.rotation.x = a;
+  }
 
   if (steerable) {
     parts.frontSteerPivots.push(pivot);
     parts.frontSpinMeshes.push(spinGroup);
   } else {
     parts.rearSpinMeshes.push(spinGroup);
+  }
+}
+
+function addStorybookAccents(
+  bodyGroup: THREE.Group,
+  mats: MaterialLibrary,
+  opts: {
+    platePos?: [number, number, number];
+    flagPos?: [number, number, number];
+    flagColor?: number;
+    cupPos?: [number, number, number];
+    windscreenShinePos?: [number, number, number];
+  },
+  parts: VehicleRigParts
+): void {
+  const { geo } = mats;
+  if (opts.platePos) {
+    const [px, py, pz] = opts.platePos;
+    addPart(bodyGroup, geo.box(0.46, 0.16, 0.04), mats.awningWhite, px, py, pz, false, false);
+    addPart(bodyGroup, geo.box(0.36, 0.04, 0.05), mats.denim, px, py, pz - 0.008, false, false);
+  }
+  if (opts.cupPos) {
+    const [cx, cy, cz] = opts.cupPos;
+    addPart(bodyGroup, geo.cylinder(0.055, 0.05, 0.1, 7), mats.barnRed, cx, cy, cz, false, false);
+  }
+  if (opts.windscreenShinePos) {
+    const [sx, sy, sz] = opts.windscreenShinePos;
+    const shine = addPart(bodyGroup, geo.box(0.1, 0.48, 0.03), mats.awningWhite, sx, sy, sz, false, false);
+    shine.rotation.z = -0.35;
+  }
+  if (opts.flagPos) {
+    const [fx, fy, fz] = opts.flagPos;
+    addPart(bodyGroup, geo.cylinder(0.02, 0.022, 0.65, 6), mats.metalSteel, fx, fy + 0.32, fz, false, false);
+    const pivot = new THREE.Group();
+    pivot.position.set(fx, fy + 0.56, fz);
+    const flagMat = mats.getFlatMaterial(opts.flagColor ?? 0xdc6244, 0.85);
+    const pennant = addPart(pivot, geo.cone(0.11, 0.34, 3), flagMat, 0, 0, -0.17, false, false);
+    pennant.rotation.x = -Math.PI / 2;
+    bodyGroup.add(pivot);
+    parts.pennantPivot = pivot;
   }
 }
 
@@ -185,6 +241,7 @@ export function buildVehicleModel(vehicleId: VehicleId, mats: MaterialLibrary): 
     horseLegs: [],
     horseHead: null,
     bedCargoMeshes: [],
+    pennantPivot: null,
   };
 
   const spec = VEHICLES[vehicleId];
@@ -192,9 +249,10 @@ export function buildVehicleModel(vehicleId: VehicleId, mats: MaterialLibrary): 
 
   if (vehicleId === 'small_tractor') {
     addShadowBlob(root, 1.45, 2.05, mats);
-    // Chassis + open green hood with yellow stripe & grille
+    // Chassis + open green hood with yellow stripe, warm outline & grille
     addPart(bodyGroup, geo.box(1.22, 0.36, 2.75), mats.metalDark, 0, 0.62, 0.02);
-    addPart(bodyGroup, geo.box(1.16, 0.82, 1.56), mats.tractorGreen, 0, 1.18, 0.72);
+    const hood = addPart(bodyGroup, geo.box(1.16, 0.82, 1.56), mats.tractorGreen, 0, 1.18, 0.72);
+    mats.attachOutline(hood, 0x4f9452, 0.022);
     addPart(bodyGroup, geo.box(1.2, 0.14, 1.48), mats.tractorYellow, 0, 1.24, 0.72, false, true);
     addPart(bodyGroup, geo.box(0.95, 0.64, 0.12), mats.metalDark, 0, 1.16, 1.52, false, false);
     // Open cab platform, fenders, ROPS roll bar, cushioned seat
@@ -212,6 +270,13 @@ export function buildVehicleModel(vehicleId: VehicleId, mats: MaterialLibrary): 
     // Front & rear hitch bars
     addPart(bodyGroup, geo.box(0.42, 0.14, 0.34), mats.metalSteel, 0, 0.56, 1.58, false, false);
     addPart(bodyGroup, geo.box(0.46, 0.16, 0.36), mats.metalSteel, 0, 0.54, -1.52, false, false);
+    // Storybook licence plate, coffee mug & fluttering pennant
+    addStorybookAccents(bodyGroup, mats, {
+      platePos: [0, 0.96, -1.36],
+      cupPos: [-0.46, 1.52, -0.45],
+      flagPos: [0.62, 2.4, -1.12],
+      flagColor: 0xe6b84c,
+    }, parts);
     // Steering wheel
     parts.steeringWheel = buildSteeringColumn(bodyGroup, mats, 0, 1.5, -0.1, -0.58);
     addHeadlights(bodyGroup, mats, spec.headlightPositions, 0.11, parts);
@@ -283,6 +348,12 @@ export function buildVehicleModel(vehicleId: VehicleId, mats: MaterialLibrary): 
       m.visible = false;
       parts.bedCargoMeshes.push(m);
     }
+    addStorybookAccents(bodyGroup, mats, {
+      platePos: [0, 0.78, -2.02],
+      windscreenShinePos: [-0.36, 1.66, 0.86],
+      flagPos: [0.76, 1.98, -0.52],
+      flagColor: 0xe6b84c,
+    }, parts);
     addHeadlights(bodyGroup, mats, spec.headlightPositions, 0.12, parts);
     addSteerableWheel(root, mats, -0.96, 0.48, -1.24, 0.48, 0.34, mats.metalSteel, false, parts);
     addSteerableWheel(root, mats, 0.96, 0.48, -1.24, 0.48, 0.34, mats.metalSteel, false, parts);
@@ -688,7 +759,8 @@ export class Vehicle {
     controls: VehicleControlInput,
     colliders: readonly Collider[],
     playableRadius: number,
-    effectiveHeadlightsOn: boolean
+    effectiveHeadlightsOn: boolean,
+    gateOpen = false
   ): VehicleStepResult {
     const res = stepVehicleKinematics(
       this.kinematics,
@@ -696,7 +768,8 @@ export class Vehicle {
       controls,
       dt,
       colliders,
-      playableRadius
+      playableRadius,
+      gateOpen
     );
 
     // Update attachment lift/lower animation or trailer articulated hinge
@@ -711,7 +784,11 @@ export class Vehicle {
           this.trailerState,
           dt
         );
-        this.attachmentVisual.root.position.set(this.trailerState.x, 0, this.trailerState.z);
+        this.attachmentVisual.root.position.set(
+          this.trailerState.x,
+          getTerrainHeight(this.trailerState.x, this.trailerState.z),
+          this.trailerState.z
+        );
         this.attachmentVisual.root.rotation.y = this.trailerState.yaw;
         for (const w of this.attachmentVisual.wheels) {
           w.rotation.x = this.trailerState.wheelSpin;
@@ -750,9 +827,16 @@ export class Vehicle {
       this.parts.combineReel.rotation.x += dt * reelSpeed;
     }
 
-    // Headlight emissive glow state
+    // Fluttering farm pennant flag on roof/rollbar
+    if (this.parts.pennantPivot) {
+      this.exhaustAccum += dt;
+      const flutterFreq = 3.5 + Math.abs(this.kinematics.speed) * 1.4;
+      this.parts.pennantPivot.rotation.y = Math.sin(this.exhaustAccum * flutterFreq) * 0.28;
+    }
+
+    // Headlight emissive glow state (storybook MeshToonMaterial)
     for (const lens of this.parts.headlightLenses) {
-      const mat = lens.material as THREE.MeshStandardMaterial;
+      const mat = lens.material as THREE.MeshToonMaterial;
       mat.emissiveIntensity = effectiveHeadlightsOn ? 2.2 : 0.18;
     }
 
@@ -761,7 +845,11 @@ export class Vehicle {
   }
 
   public syncTransform(): void {
-    this.root.position.set(this.kinematics.x, 0, this.kinematics.z);
+    this.root.position.set(
+      this.kinematics.x,
+      getTerrainHeight(this.kinematics.x, this.kinematics.z),
+      this.kinematics.z
+    );
     this.root.rotation.y = this.kinematics.yaw;
 
     // Body roll lean into turns & pitch rock on speed changes

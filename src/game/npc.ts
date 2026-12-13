@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG, type Collider } from './config';
 import type { MaterialLibrary } from './materials';
-import { dampAngle, moveWithSliding } from './physics';
+import { dampAngle, dampScalar, moveWithSliding } from './physics';
+import { getTerrainHeight } from './terrain';
 
 export interface NpcSpec {
   id: string;
@@ -14,11 +15,15 @@ export interface NpcSpec {
   homeZ: number;
   wanderRadius: number;
   lines: string[];
+  accessory?: 'sun_hat' | 'cap' | 'bandana' | 'glasses';
+  idleActivity?: 'wave' | 'stretch' | 'whistle' | 'inspect';
+  hairColor?: number;
+  hasApron?: boolean;
 }
 
 /**
- * Low-poly ranch villager NPC with random-waypoint wandering, idle pauses,
- * smooth turning, walk-cycle animation, and placeholder dialogue rotation.
+ * Storybook ranch villager NPC with random-waypoint wandering, expressive head tracking
+ * toward the player, varied idle animations, and friendly dialogue rotation.
  */
 export class NpcAgent {
   public readonly id: string;
@@ -34,6 +39,7 @@ export class NpcAgent {
   private readonly homeZ: number;
   private readonly wanderRadius: number;
   private readonly lines: string[];
+  private readonly idleActivity: 'wave' | 'stretch' | 'whistle' | 'inspect';
   private lineIndex = 0;
 
   private targetX: number;
@@ -43,8 +49,12 @@ export class NpcAgent {
 
   private walkPhase = 0;
   private idleTime = 0;
+  private headTurnY = 0;
+  private blinkTimer = 1.9;
 
   private readonly bodyGroup = new THREE.Group();
+  private readonly headPivot = new THREE.Group();
+  private readonly eyesGroup = new THREE.Group();
   private readonly leftLeg = new THREE.Group();
   private readonly rightLeg = new THREE.Group();
   private readonly leftArm = new THREE.Group();
@@ -61,17 +71,20 @@ export class NpcAgent {
     this.homeZ = spec.homeZ;
     this.wanderRadius = spec.wanderRadius;
     this.lines = spec.lines;
+    this.idleActivity = spec.idleActivity ?? 'wave';
     this.x = spec.homeX;
     this.z = spec.homeZ;
     this.targetX = spec.homeX;
     this.targetZ = spec.homeZ;
     this.seed = 400 + seedOffset * 97;
     this.pauseTimer = 1.2 + seedOffset * 0.7;
+    this.blinkTimer = 1.5 + seedOffset * 1.1;
 
     this.root.name = `npc-${spec.id}`;
+    const { geo } = mats;
 
     // Contact shadow
-    const shadow = new THREE.Mesh(mats.geo.circle(0.68, 14), mats.contactShadow);
+    const shadow = new THREE.Mesh(geo.circle(0.7, 14), mats.contactShadow);
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.048;
     shadow.renderOrder = 2;
@@ -80,14 +93,15 @@ export class NpcAgent {
     this.root.add(shadow);
     this.root.add(this.bodyGroup);
 
-    const shirtMat = mats.getFlatMaterial(spec.shirtColor, 0.82);
-    const hatMat = mats.getFlatMaterial(spec.hatColor, 0.86);
-
+    const shirtMat = mats.getFlatMaterial(spec.shirtColor, 0.85);
+    const hatMat = mats.getFlatMaterial(spec.hatColor, 0.88);
+    const hairMat = mats.getFlatMaterial(spec.hairColor ?? 0x5c3c24, 0.9);
+    const eyeMat = mats.getFlatMaterial(0x281e1a, 0.4);
     const skinMat = mats.skinTones[spec.skinIndex % mats.skinTones.length];
 
     // Legs
-    const legGeo = mats.geo.box(0.21, 0.44, 0.22);
-    const shoeGeo = mats.geo.box(0.22, 0.18, 0.28);
+    const legGeo = geo.box(0.21, 0.44, 0.22);
+    const shoeGeo = geo.box(0.22, 0.18, 0.29);
     const buildLeg = (xOff: number, pivot: THREE.Group) => {
       pivot.position.set(xOff, 0.62, 0);
       const leg = new THREE.Mesh(legGeo, mats.woodDark);
@@ -103,26 +117,35 @@ export class NpcAgent {
     buildLeg(-0.15, this.leftLeg);
     buildLeg(0.15, this.rightLeg);
 
-    // Shirt torso
-    const torso = new THREE.Mesh(mats.geo.box(0.6, 0.62, 0.35), shirtMat);
+    // Shirt torso with warm outline
+    const torso = new THREE.Mesh(geo.box(0.6, 0.62, 0.35), shirtMat);
     torso.position.y = 0.96;
     torso.castShadow = true;
     torso.receiveShadow = true;
+    mats.attachOutline(torso, spec.shirtColor, 0.016);
     this.bodyGroup.add(torso);
 
-    // Apron / scarf detail for variety
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.06), mats.awningWhite);
-    apron.position.set(0, 0.82, 0.19);
-    this.bodyGroup.add(apron);
+    // Apron or neckerchief detail for personality
+    if (spec.hasApron !== false) {
+      const apron = new THREE.Mesh(geo.box(0.42, 0.44, 0.06), mats.awningWhite);
+      apron.position.set(0, 0.82, 0.19);
+      this.bodyGroup.add(apron);
+    } else {
+      const scarf = new THREE.Mesh(geo.box(0.48, 0.11, 0.39), hatMat);
+      scarf.position.set(0, 1.24, 0);
+      this.bodyGroup.add(scarf);
+    }
 
     // Arms
+    const armGeo = geo.box(0.18, 0.38, 0.19);
+    const handGeo = geo.box(0.15, 0.15, 0.15);
     const buildArm = (xOff: number, pivot: THREE.Group) => {
       pivot.position.set(xOff, 1.18, 0);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.38, 0.19), shirtMat);
+      const arm = new THREE.Mesh(armGeo, shirtMat);
       arm.position.y = -0.17;
       arm.castShadow = true;
       pivot.add(arm);
-      const hand = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), skinMat);
+      const hand = new THREE.Mesh(handGeo, skinMat);
       hand.position.y = -0.4;
       pivot.add(hand);
       this.bodyGroup.add(pivot);
@@ -130,29 +153,80 @@ export class NpcAgent {
     buildArm(-0.4, this.leftArm);
     buildArm(0.4, this.rightArm);
 
-    // Head + hair/cap
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), skinMat);
-    head.position.y = 1.52;
-    head.castShadow = true;
-    this.bodyGroup.add(head);
+    // Expressive Head Pivot (smoothly turns to greet the player)
+    this.headPivot.position.set(0, 1.3, 0);
+    this.bodyGroup.add(this.headPivot);
 
-    const eyeGeo = new THREE.BoxGeometry(0.055, 0.065, 0.04);
-    for (const ex of [-0.1, 0.1]) {
-      const eye = new THREE.Mesh(eyeGeo, mats.tireRubber);
-      eye.position.set(ex, 1.54, 0.21);
-      this.bodyGroup.add(eye);
+    const head = new THREE.Mesh(geo.dodecahedron(0.245, 1), skinMat);
+    head.position.y = 0.24;
+    head.castShadow = true;
+    mats.attachOutline(head, 0xe8b992, 0.016);
+    this.headPivot.add(head);
+
+    // Glossy eyes with sparkle catchlights + rosy cheeks
+    this.eyesGroup.position.set(0, 0.26, 0.22);
+    this.headPivot.add(this.eyesGroup);
+    for (const ex of [-0.09, 0.09]) {
+      const eye = new THREE.Mesh(geo.sphere(0.032, 7, 6), eyeMat);
+      eye.scale.set(0.85, 1.15, 0.5);
+      eye.position.set(ex, 0, 0);
+      this.eyesGroup.add(eye);
+      const shine = new THREE.Mesh(geo.box(0.016, 0.016, 0.015), mats.awningWhite);
+      shine.position.set(ex + 0.01, 0.014, 0.012);
+      this.eyesGroup.add(shine);
+    }
+    for (const cx of [-0.145, 0.145]) {
+      const cheek = new THREE.Mesh(geo.sphere(0.04, 6, 5), mats.cheekRosy);
+      cheek.scale.set(1.1, 0.7, 0.35);
+      cheek.position.set(cx, 0.205, 0.2);
+      this.headPivot.add(cheek);
     }
 
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.16, 0.47), hatMat);
-    cap.position.set(0, 1.78, 0);
-    cap.castShadow = true;
-    this.bodyGroup.add(cap);
+    // Hair tuft
+    const hair = new THREE.Mesh(geo.box(0.42, 0.2, 0.24), hairMat);
+    hair.position.set(0, 0.27, -0.13);
+    this.headPivot.add(hair);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.22), hatMat);
-    visor.position.set(0, 1.72, 0.26);
-    this.bodyGroup.add(visor);
+    // Distinct headwear / accessory
+    const acc = spec.accessory ?? 'cap';
+    if (acc === 'sun_hat') {
+      const brim = new THREE.Mesh(geo.cylinder(0.5, 0.54, 0.055, 10), hatMat);
+      brim.position.y = 0.43;
+      brim.castShadow = true;
+      this.headPivot.add(brim);
+      const crown = new THREE.Mesh(geo.cylinder(0.24, 0.29, 0.19, 9), hatMat);
+      crown.position.y = 0.53;
+      this.headPivot.add(crown);
+      const flower = new THREE.Mesh(geo.dodecahedron(0.065, 0), mats.dandelionYellow);
+      flower.position.set(0.26, 0.48, 0.16);
+      this.headPivot.add(flower);
+    } else if (acc === 'bandana') {
+      const band = new THREE.Mesh(geo.cylinder(0.25, 0.26, 0.16, 9), hatMat);
+      band.position.y = 0.42;
+      this.headPivot.add(band);
+      const knot = new THREE.Mesh(geo.box(0.11, 0.09, 0.14), hatMat);
+      knot.position.set(0, 0.39, -0.26);
+      this.headPivot.add(knot);
+    } else if (acc === 'glasses') {
+      const hairTop = new THREE.Mesh(geo.box(0.45, 0.15, 0.43), hairMat);
+      hairTop.position.set(0, 0.45, -0.01);
+      this.headPivot.add(hairTop);
+      for (const gx of [-0.095, 0.095]) {
+        const rim = new THREE.Mesh(geo.torus(0.055, 0.012, 5, 10), mats.metalDark);
+        rim.position.set(gx, 0.26, 0.245);
+        this.headPivot.add(rim);
+      }
+    } else {
+      const cap = new THREE.Mesh(geo.box(0.45, 0.15, 0.45), hatMat);
+      cap.position.set(0, 0.46, 0);
+      cap.castShadow = true;
+      this.headPivot.add(cap);
+      const visor = new THREE.Mesh(geo.box(0.36, 0.05, 0.2), hatMat);
+      visor.position.set(0, 0.4, 0.24);
+      this.headPivot.add(visor);
+    }
 
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
   }
 
   private rand(): number {
@@ -178,6 +252,8 @@ export class NpcAgent {
   public update(dt: number, colliders: readonly Collider[], playerX: number, playerZ: number): void {
     this.idleTime += dt;
     let moving = false;
+
+    const distToPlayer = Math.hypot(playerX - this.x, playerZ - this.z);
 
     if (this.talkFreezeTimer > 0) {
       this.talkFreezeTimer -= dt;
@@ -217,7 +293,6 @@ export class NpcAgent {
         this.z = this.moveOut.z;
 
         if (hit && moved < step * 0.25) {
-          // Blocked by a building or rock — pause briefly and pick a new waypoint
           this.pauseTimer = 1.4;
         } else {
           moving = true;
@@ -228,18 +303,56 @@ export class NpcAgent {
       }
     }
 
+    // Periodic blink
+    this.blinkTimer -= dt;
+    if (this.blinkTimer < -0.14) {
+      this.blinkTimer = 2.6 + this.rand() * 2.8;
+    }
+    this.eyesGroup.scale.y = this.blinkTimer < 0 ? 0.14 : 1;
+
+    // Smooth head turning toward player when nearby
+    let targetHeadY = 0;
+    if (distToPlayer < 7.5) {
+      const desiredWorldYaw = Math.atan2(playerX - this.x, playerZ - this.z);
+      let rel = desiredWorldYaw - this.yaw;
+      while (rel > Math.PI) rel -= Math.PI * 2;
+      while (rel < -Math.PI) rel += Math.PI * 2;
+      targetHeadY = Math.max(-0.75, Math.min(0.75, rel));
+    } else if (!moving) {
+      targetHeadY = Math.sin(this.idleTime * 0.85) * 0.25;
+    }
+    this.headTurnY = dampScalar(this.headTurnY, targetHeadY, 6.5, dt);
+    this.headPivot.rotation.y = this.headTurnY;
+    this.headPivot.rotation.x =
+      !moving && this.idleActivity === 'whistle' ? Math.sin(this.idleTime * 3.8) * 0.08 : 0;
+
     const blend = moving ? 1 : 0;
     const swing = Math.sin(this.walkPhase) * 0.58 * blend;
     this.leftLeg.rotation.x = swing;
     this.rightLeg.rotation.x = -swing;
-    this.leftArm.rotation.x = -swing * 0.85;
-    this.rightArm.rotation.x = swing * 0.85;
+
+    // Friendly wave when greeting nearby player, or varied idle motions
+    const waving = !moving && (this.talkFreezeTimer > 0 || (distToPlayer < 4.5 && this.idleActivity === 'wave'));
+    if (waving) {
+      this.leftArm.rotation.x = 0.05;
+      this.rightArm.rotation.x = -2.35;
+      this.rightArm.rotation.z = -0.35 + Math.sin(this.idleTime * 8.5) * 0.35;
+    } else if (!moving && this.idleActivity === 'stretch') {
+      const stretch = Math.max(0, Math.sin(this.idleTime * 0.75));
+      this.leftArm.rotation.x = -stretch * 0.9;
+      this.rightArm.rotation.x = -stretch * 0.9;
+      this.rightArm.rotation.z = -0.08;
+    } else {
+      this.leftArm.rotation.x = -swing * 0.85;
+      this.rightArm.rotation.x = swing * 0.85;
+      this.rightArm.rotation.z = -0.05;
+    }
 
     this.bodyGroup.position.y = moving
       ? Math.abs(Math.sin(this.walkPhase)) * 0.07
       : Math.sin(this.idleTime * 2.2) * 0.02;
 
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
     this.root.rotation.y = this.yaw;
   }
 }

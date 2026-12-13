@@ -150,10 +150,10 @@ export class FarmFieldManager {
 
   private readonly mats: MaterialLibrary;
   private readonly highlightGroup = new THREE.Group();
-  private readonly wetSoilMat: THREE.MeshStandardMaterial;
-  private readonly wetFurrowMat: THREE.MeshStandardMaterial;
-  private readonly plotGrassMat: THREE.MeshStandardMaterial;
-  private readonly seedMoundMat: THREE.MeshStandardMaterial;
+  private readonly wetSoilMat: THREE.MeshToonMaterial;
+  private readonly wetFurrowMat: THREE.MeshToonMaterial;
+  private readonly plotGrassMat: THREE.MeshToonMaterial;
+  private readonly seedMoundMat: THREE.MeshToonMaterial;
   private readonly highlightMat: THREE.MeshBasicMaterial;
   private highlightedPlot: FarmPlotVisual | null = null;
   private animTime = 0;
@@ -162,10 +162,10 @@ export class FarmFieldManager {
     this.mats = mats;
     this.group.name = 'farm-fields';
 
-    this.wetSoilMat = mats.getFlatMaterial(0x3a2212, 0.72, 0.04);
-    this.wetFurrowMat = mats.getFlatMaterial(0x28160a, 0.75, 0.04);
-    this.plotGrassMat = mats.getFlatMaterial(0x55a83e, 0.94, 0.0);
-    this.seedMoundMat = mats.getFlatMaterial(0x7c5434, 0.96, 0.0);
+    this.wetSoilMat = mats.getPaintedMaterial(0x5e3f28, 'soil', 2, 2);
+    this.wetFurrowMat = mats.getPaintedMaterial(0x4b311e, 'soil', 2, 2);
+    this.plotGrassMat = mats.getPaintedMaterial(0x88b45a, 'grass', 2, 2);
+    this.seedMoundMat = mats.getPaintedMaterial(0x9a724d, 'soil', 1, 1);
 
     this.highlightMat = new THREE.MeshBasicMaterial({
       color: 0xffe066,
@@ -520,11 +520,14 @@ export class FarmFieldManager {
 
     let readyCount = 0;
     for (const pv of this.plots) {
+      const prevStage = pv.data.stage;
       const res = stepPlotGrowth(pv.data, dtGameMinutes, isNight, isRaining);
       if (res.visualChanged) {
         this.rebuildPlotVisual(pv);
-        if (res.becameReady) {
+        if (pv.data.stage !== prevStage || res.becameReady) {
           pv.bounceTimer = 0.38;
+        }
+        if (res.becameReady) {
           readyCount += 1;
         }
       }

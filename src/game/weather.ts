@@ -21,6 +21,7 @@ export class WeatherSystem {
 
   private checkAccumGameMin = 0;
   private rainRemainingGameMin = 0;
+  private particlesEnabled = true;
 
   constructor(dropCount = 260) {
     this.dropCount = dropCount;
@@ -31,24 +32,29 @@ export class WeatherSystem {
     this.dropSpeed = new Float32Array(dropCount);
 
     for (let i = 0; i < dropCount; i++) {
-      this.dropX[i] = (Math.random() - 0.5) * 44;
+      this.dropX[i] = (Math.random() - 0.5) * 48;
       this.dropY[i] = Math.random() * 20;
-      this.dropZ[i] = (Math.random() - 0.5) * 44;
-      this.dropSpeed[i] = 17 + Math.random() * 8;
+      this.dropZ[i] = (Math.random() - 0.5) * 48;
+      this.dropSpeed[i] = 15 + Math.random() * 7;
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     this.material = new THREE.LineBasicMaterial({
-      color: 0xcfe8ff,
+      color: 0xdbeeff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.48,
       depthWrite: false,
     });
 
     this.rainLines = new THREE.LineSegments(geo, this.material);
     this.rainLines.frustumCulled = false;
     this.rainLines.visible = false;
+  }
+
+  public setParticlesEnabled(enabled: boolean): void {
+    this.particlesEnabled = enabled;
+    if (!enabled) this.rainLines.visible = false;
   }
 
   public setRaining(active: boolean, durationGameMinutes = 140): void {
@@ -105,10 +111,10 @@ export class WeatherSystem {
       this.rainBlend = targetBlend;
     }
 
-    this.rainLines.visible = this.rainBlend > 0.04;
+    this.rainLines.visible = this.particlesEnabled && this.rainBlend > 0.04;
     if (!this.rainLines.visible) return { weatherChanged };
 
-    this.material.opacity = 0.52 * this.rainBlend;
+    this.material.opacity = 0.45 * this.rainBlend;
 
     const len = 0.72;
     const windX = -1.6;

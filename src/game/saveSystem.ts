@@ -9,7 +9,7 @@ import type { SerializedBuiltSite } from './construction';
 export const SAVE_STORAGE_KEY = 'sunmeadow_ranch_save_v3';
 
 export interface RanchSaveData {
-  version: 3 | 4 | 5 | 6;
+  version: 3 | 4 | 5 | 6 | 7;
   savedAt: number;
   coins: number;
   level: number;
@@ -40,6 +40,7 @@ export interface RanchSaveData {
   builtSites?: SerializedBuiltSite[];
   instantBuild?: boolean;
   allBuildUnlocked?: boolean;
+  gateOpen?: boolean;
 }
 
 export function serializeSaveData(data: RanchSaveData): string {
@@ -54,14 +55,15 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       (parsed.version !== 3 &&
         parsed.version !== 4 &&
         parsed.version !== 5 &&
-        parsed.version !== 6)
+        parsed.version !== 6 &&
+        parsed.version !== 7)
     )
       return null;
     if (typeof parsed.coins !== 'number' || !Number.isFinite(parsed.coins)) return null;
     if (typeof parsed.totalMinutes !== 'number' || !Number.isFinite(parsed.totalMinutes)) return null;
     if (!Array.isArray(parsed.inventorySlots) || !Array.isArray(parsed.plots)) return null;
     return {
-      version: 6,
+      version: 7,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
       coins: Math.max(0, Math.round(parsed.coins)),
       level: typeof parsed.level === 'number' ? Math.max(1, Math.floor(parsed.level)) : 1,
@@ -92,6 +94,7 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       builtSites: Array.isArray(parsed.builtSites) ? parsed.builtSites : [],
       instantBuild: Boolean(parsed.instantBuild),
       allBuildUnlocked: Boolean(parsed.allBuildUnlocked),
+      gateOpen: Boolean(parsed.gateOpen),
     };
   } catch {
     return null;

@@ -90,7 +90,9 @@ export function updateVirtualStick(
   stick: VirtualStickState,
   dt: number,
   decayRate: number = CONFIG.joystick.decayRate,
-  lowPassDamping: number = CONFIG.joystick.lowPassDamping
+  lowPassDamping: number = CONFIG.joystick.lowPassDamping,
+  maxRadius: number = CONFIG.joystick.maxRadius,
+  deadzone: number = CONFIG.joystick.deadzone
 ): void {
   if (stick.active) {
     const decay = Math.exp(-decayRate * dt);
@@ -105,7 +107,7 @@ export function updateVirtualStick(
     stick.y = 0;
   }
 
-  const target = getCurvedStickTarget(stick);
+  const target = getCurvedStickTarget(stick, maxRadius, deadzone);
   const alpha = 1 - Math.exp(-lowPassDamping * dt);
   stick.smoothX += (target.x - stick.smoothX) * alpha;
   stick.smoothY += (target.y - stick.smoothY) * alpha;
@@ -115,22 +117,39 @@ export function updateVirtualStick(
   }
 }
 
+export interface MoveKeyCodes {
+  moveForward: string;
+  moveBack: string;
+  moveLeft: string;
+  moveRight: string;
+  run: string;
+}
+
+const DEFAULT_MOVE_KEYS: MoveKeyCodes = {
+  moveForward: 'KeyW',
+  moveBack: 'KeyS',
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  run: 'ShiftLeft',
+};
+
 /**
- * Smoothly ramps keyboard WASD / Arrow input in and out using frame-rate-independent damping.
+ * Smoothly ramps keyboard WASD / custom binds / Arrow input in and out using frame-rate-independent damping.
  * Diagonal inputs are normalized so diagonal travel is never faster than straight movement.
  */
 export function updateKeyboardRamp(
   ramp: KeyboardRampState,
   keysDown: ReadonlySet<string>,
   dt: number,
-  damping: number = CONFIG.input.keyboardRampDamping
+  damping: number = CONFIG.input.keyboardRampDamping,
+  keys: MoveKeyCodes = DEFAULT_MOVE_KEYS
 ): void {
   let tx = 0;
   let tz = 0;
-  if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) tx -= 1;
-  if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) tx += 1;
-  if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) tz -= 1;
-  if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) tz += 1;
+  if (keysDown.has(keys.moveLeft) || keysDown.has('ArrowLeft')) tx -= 1;
+  if (keysDown.has(keys.moveRight) || keysDown.has('ArrowRight')) tx += 1;
+  if (keysDown.has(keys.moveForward) || keysDown.has('ArrowUp')) tz -= 1;
+  if (keysDown.has(keys.moveBack) || keysDown.has('ArrowDown')) tz += 1;
 
   if (tx !== 0 || tz !== 0) {
     const len = Math.hypot(tx, tz);
@@ -181,7 +200,8 @@ export function getNormalizedStick(stick: VirtualStickState): {
 export function resolveMovementIntent(
   keysDown: ReadonlySet<string>,
   stick: VirtualStickState,
-  keyboardRamp?: KeyboardRampState
+  keyboardRamp?: KeyboardRampState,
+  keys: MoveKeyCodes = DEFAULT_MOVE_KEYS
 ): MoveIntent {
   let kx = 0;
   let kz = 0;
@@ -200,10 +220,10 @@ export function resolveMovementIntent(
       kMag = 0;
     }
   } else {
-    if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) kx -= 1;
-    if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) kx += 1;
-    if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) kz -= 1;
-    if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) kz += 1;
+    if (keysDown.has(keys.moveLeft) || keysDown.has('ArrowLeft')) kx -= 1;
+    if (keysDown.has(keys.moveRight) || keysDown.has('ArrowRight')) kx += 1;
+    if (keysDown.has(keys.moveForward) || keysDown.has('ArrowUp')) kz -= 1;
+    if (keysDown.has(keys.moveBack) || keysDown.has('ArrowDown')) kz += 1;
     if (kx !== 0 || kz !== 0) {
       const len = Math.hypot(kx, kz);
       kx /= len;
@@ -212,7 +232,8 @@ export function resolveMovementIntent(
     }
   }
 
-  const sprinting = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+  const sprinting =
+    keysDown.has(keys.run) || keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
   const normStick = getNormalizedStick(stick);
 
   if (kMag === 0 && normStick.magnitude === 0) {

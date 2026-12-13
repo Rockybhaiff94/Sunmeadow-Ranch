@@ -3,18 +3,17 @@ import { CONFIG, type Collider, type ItemKind } from './config';
 import type { MaterialLibrary } from './materials';
 import { buildItemMesh } from './items';
 import { dampAngle, dampScalar, moveWithSliding } from './physics';
+import { getTerrainHeight } from './terrain';
 
 /**
- * Articulated Low-Poly Farmer Character (Stage 2 Smooth Movement & Joint Hierarchy).
+ * Articulated Storybook Farmer Character (Stage 7 Detail Pass + Stage 2 Joint Hierarchy).
  * Hierarchy of anatomical joint pivots:
- *   root -> hipsPivot -> torsoPivot -> headPivot (straw hat)
- *                                   -> leftShoulderPivot -> leftElbowPivot (hand)
- *                                   -> rightShoulderPivot -> rightElbowPivot (hand)
- *                                   -> carryAnchor
- *                     -> leftHipPivot -> leftKneePivot (boot)
- *                     -> rightHipPivot -> rightKneePivot (boot)
- * Every rotation pivots cleanly from its joint, walk/run cycle is driven by real ground
- * distance travelled with smooth idle/walk/run/carry blend weights and ~0.2s stop easing.
+ *   root -> hipsPivot -> torsoPivot -> headPivot (expressive eyes, rosy cheeks, hair, straw hat + ribbons)
+ *                                   -> leftShoulderPivot -> leftElbowPivot (gloved hand)
+ *                                   -> rightShoulderPivot -> rightElbowPivot (gloved hand)
+ *                                   -> carryAnchor / satchelPivot
+ *                     -> leftHipPivot -> leftKneePivot (laced boot)
+ *                     -> rightHipPivot -> rightKneePivot (laced boot)
  */
 export class PlayerController {
   public readonly root = new THREE.Group();
@@ -30,6 +29,9 @@ export class PlayerController {
   private readonly hipsPivot = new THREE.Group();
   private readonly torsoPivot = new THREE.Group();
   private readonly headPivot = new THREE.Group();
+  private readonly eyesGroup = new THREE.Group();
+  private readonly hatRibbonPivot = new THREE.Group();
+  private readonly satchelPivot = new THREE.Group();
   private readonly leftHipPivot = new THREE.Group();
   private readonly rightHipPivot = new THREE.Group();
   private readonly leftKneePivot = new THREE.Group();
@@ -51,6 +53,7 @@ export class PlayerController {
   // Animation state & smooth blend weights
   private stridePhase = 0;
   private idleTime = 0;
+  private blinkTimer = 2.4;
   private stepAccum = 0;
   private moveWeight = 0; // 0 = idle, 1 = full locomotion
   private runWeight = 0; // 0 = walk, 1 = run
@@ -87,9 +90,17 @@ export class PlayerController {
     this.root.name = 'player-farmer';
 
     const { geo } = mats;
+    const hairMat = mats.getFlatMaterial(0x6b4328, 0.9);
+    const shirtCheckMat = mats.getFlatMaterial(0xdfa65b, 0.85);
+    const patchMat = mats.getFlatMaterial(0x6c8ca8, 0.9);
+    const beltMat = mats.getFlatMaterial(0x5e3b22, 0.86);
+    const buckleMat = mats.getFlatMaterial(0xe5b953, 0.55);
+    const gloveMat = mats.getFlatMaterial(0xc28f58, 0.88);
+    const eyeDarkMat = mats.getFlatMaterial(0x281e1a, 0.4);
+    const eyeShineMat = mats.awningWhite;
 
     // Soft round shadow blob staying flat on the ground beneath the character
-    this.shadowDisc = new THREE.Mesh(geo.circle(0.76, 18), mats.contactShadow);
+    this.shadowDisc = new THREE.Mesh(geo.circle(0.78, 18), mats.contactShadow);
     this.shadowDisc.rotation.x = -Math.PI / 2;
     this.shadowDisc.position.y = 0.038;
     this.shadowDisc.renderOrder = 2;
@@ -101,25 +112,57 @@ export class PlayerController {
     this.hipsPivot.position.set(0, 0.72, 0);
     this.root.add(this.hipsPivot);
 
-    const pelvis = new THREE.Mesh(geo.box(0.62, 0.22, 0.38), mats.denim);
+    const pelvis = new THREE.Mesh(geo.box(0.62, 0.23, 0.38), mats.denim);
     pelvis.castShadow = true;
     pelvis.receiveShadow = true;
+    mats.attachOutline(pelvis, 0x4b6a8a, 0.016);
     this.hipsPivot.add(pelvis);
 
-    // 2. LEGS (Hip -> Upper Leg -> Knee -> Lower Leg + Boot)
+    // Warm leather belt + brass buckle
+    const belt = new THREE.Mesh(geo.box(0.65, 0.075, 0.41), beltMat);
+    belt.position.y = 0.08;
+    this.hipsPivot.add(belt);
+    const buckle = new THREE.Mesh(geo.box(0.11, 0.095, 0.06), buckleMat);
+    buckle.position.set(0, 0.08, 0.21);
+    this.hipsPivot.add(buckle);
+
+    // Bouncing leather farmer satchel on right hip
+    this.satchelPivot.position.set(0.35, 0.03, 0.02);
+    const satchelBody = new THREE.Mesh(geo.box(0.14, 0.24, 0.24), beltMat);
+    satchelBody.position.set(0.04, -0.09, 0);
+    satchelBody.castShadow = true;
+    mats.attachOutline(satchelBody, 0x5e3b22, 0.014);
+    this.satchelPivot.add(satchelBody);
+    const satchelFlap = new THREE.Mesh(geo.box(0.155, 0.1, 0.255), mats.woodMedium);
+    satchelFlap.position.set(0.04, -0.02, 0);
+    this.satchelPivot.add(satchelFlap);
+    const satchelClasp = new THREE.Mesh(geo.box(0.04, 0.05, 0.05), buckleMat);
+    satchelClasp.position.set(0.115, -0.07, 0);
+    this.satchelPivot.add(satchelClasp);
+    this.hipsPivot.add(this.satchelPivot);
+
+    // 2. LEGS (Hip -> Upper Leg -> Knee -> Lower Leg + Laced Boot)
     const upperLegGeo = geo.box(0.22, 0.34, 0.23);
     const lowerLegGeo = geo.box(0.19, 0.22, 0.2);
-    const bootGeo = geo.box(0.22, 0.16, 0.32);
+    const bootGeo = geo.box(0.22, 0.17, 0.33);
+    const bootSoleGeo = geo.box(0.24, 0.045, 0.35);
     const buildArticulatedLeg = (
       xOff: number,
       hipPivot: THREE.Group,
-      kneePivot: THREE.Group
+      kneePivot: THREE.Group,
+      withPatch: boolean
     ) => {
       hipPivot.position.set(xOff, -0.04, 0);
       const upperLeg = new THREE.Mesh(upperLegGeo, mats.denim);
       upperLeg.position.y = -0.17;
       upperLeg.castShadow = true;
       hipPivot.add(upperLeg);
+
+      if (withPatch) {
+        const kneePatch = new THREE.Mesh(geo.box(0.14, 0.13, 0.04), patchMat);
+        kneePatch.position.set(0, -0.27, 0.115);
+        hipPivot.add(kneePatch);
+      }
 
       kneePivot.position.set(0, -0.34, 0);
       const lowerLeg = new THREE.Mesh(lowerLegGeo, mats.denim);
@@ -128,15 +171,24 @@ export class PlayerController {
       kneePivot.add(lowerLeg);
 
       const boot = new THREE.Mesh(bootGeo, mats.boots);
-      boot.position.set(0, -0.26, 0.04);
+      boot.position.set(0, -0.26, 0.045);
       boot.castShadow = true;
       kneePivot.add(boot);
+
+      const sole = new THREE.Mesh(bootSoleGeo, beltMat);
+      sole.position.set(0, -0.335, 0.045);
+      kneePivot.add(sole);
+
+      // Laces highlight
+      const lace = new THREE.Mesh(geo.box(0.08, 0.08, 0.04), mats.strawHat);
+      lace.position.set(0, -0.22, 0.2);
+      kneePivot.add(lace);
 
       hipPivot.add(kneePivot);
       this.hipsPivot.add(hipPivot);
     };
-    buildArticulatedLeg(-0.16, this.leftHipPivot, this.leftKneePivot);
-    buildArticulatedLeg(0.16, this.rightHipPivot, this.rightKneePivot);
+    buildArticulatedLeg(-0.16, this.leftHipPivot, this.leftKneePivot, true);
+    buildArticulatedLeg(0.16, this.rightHipPivot, this.rightKneePivot, false);
 
     // 3. TORSO PIVOT (Waist joint slightly above pelvis)
     this.torsoPivot.position.set(0, 0.1, 0);
@@ -146,13 +198,27 @@ export class PlayerController {
     shirt.position.y = 0.28;
     shirt.castShadow = true;
     shirt.receiveShadow = true;
+    mats.attachOutline(shirt, 0xb85240, 0.016);
     this.torsoPivot.add(shirt);
 
-    const bib = new THREE.Mesh(geo.box(0.36, 0.34, 0.06), mats.denim);
+    // Subtle plaid shirt stripe + warm cream collar
+    const stripeH = new THREE.Mesh(geo.box(0.66, 0.055, 0.38), shirtCheckMat);
+    stripeH.position.y = 0.38;
+    this.torsoPivot.add(stripeH);
+    const collar = new THREE.Mesh(geo.box(0.32, 0.07, 0.32), mats.awningWhite);
+    collar.position.set(0, 0.55, 0.02);
+    this.torsoPivot.add(collar);
+
+    const bib = new THREE.Mesh(geo.box(0.38, 0.35, 0.06), mats.denim);
     bib.position.set(0, 0.24, 0.19);
     this.torsoPivot.add(bib);
 
-    const strapGeo = geo.box(0.08, 0.24, 0.39);
+    // Front pocket on overalls bib
+    const pocket = new THREE.Mesh(geo.box(0.18, 0.13, 0.04), patchMat);
+    pocket.position.set(0, 0.2, 0.215);
+    this.torsoPivot.add(pocket);
+
+    const strapGeo = geo.box(0.08, 0.25, 0.39);
     for (const sx of [-0.14, 0.14]) {
       const strap = new THREE.Mesh(strapGeo, mats.denim);
       strap.position.set(sx, 0.45, 0);
@@ -160,16 +226,17 @@ export class PlayerController {
     }
 
     const btnGeo = geo.box(0.055, 0.055, 0.04);
-    for (const bx of [-0.12, 0.12]) {
-      const btn = new THREE.Mesh(btnGeo, mats.tractorYellow);
+    for (const bx of [-0.13, 0.13]) {
+      const btn = new THREE.Mesh(btnGeo, buckleMat);
       btn.position.set(bx, 0.36, 0.22);
       this.torsoPivot.add(btn);
     }
 
-    // 4. ARMS (Shoulder -> Upper Arm -> Elbow -> Forearm + Hand)
-    const upperArmGeo = geo.box(0.18, 0.28, 0.19);
-    const forearmGeo = geo.box(0.15, 0.2, 0.16);
-    const handGeo = geo.box(0.15, 0.12, 0.15);
+    // 4. ARMS (Shoulder -> Rolled-Sleeve Upper Arm -> Elbow -> Forearm + Work Glove)
+    const upperArmGeo = geo.box(0.19, 0.27, 0.2);
+    const cuffGeo = geo.box(0.205, 0.06, 0.215);
+    const forearmGeo = geo.box(0.15, 0.19, 0.16);
+    const handGeo = geo.box(0.16, 0.14, 0.16);
     const buildArticulatedArm = (
       xOff: number,
       shoulderPivot: THREE.Group,
@@ -177,17 +244,21 @@ export class PlayerController {
     ) => {
       shoulderPivot.position.set(xOff, 0.49, 0);
       const upperArm = new THREE.Mesh(upperArmGeo, mats.barnRed);
-      upperArm.position.y = -0.14;
+      upperArm.position.y = -0.13;
       upperArm.castShadow = true;
       shoulderPivot.add(upperArm);
 
+      const cuff = new THREE.Mesh(cuffGeo, shirtCheckMat);
+      cuff.position.y = -0.25;
+      shoulderPivot.add(cuff);
+
       elbowPivot.position.set(0, -0.28, 0);
       const forearm = new THREE.Mesh(forearmGeo, mats.skinTones[0]);
-      forearm.position.y = -0.1;
+      forearm.position.y = -0.095;
       forearm.castShadow = true;
       elbowPivot.add(forearm);
 
-      const hand = new THREE.Mesh(handGeo, mats.skinTones[0]);
+      const hand = new THREE.Mesh(handGeo, gloveMat);
       hand.position.y = -0.22;
       elbowPivot.add(hand);
 
@@ -205,36 +276,98 @@ export class PlayerController {
     this.rightHandAnchor.position.set(0, -0.22, 0.08);
     this.rightElbowPivot.add(this.rightHandAnchor);
 
-    // 5. HEAD PIVOT (Neck joint at top of torso)
+    // 5. HEAD PIVOT (Storybook expressive head + rosy cheeks + hair + straw hat + fluttering ribbons)
     this.headPivot.position.set(0, 0.58, 0);
     this.torsoPivot.add(this.headPivot);
 
-    const head = new THREE.Mesh(geo.box(0.44, 0.42, 0.42), mats.skinTones[0]);
-    head.position.y = 0.21;
+    const head = new THREE.Mesh(geo.dodecahedron(0.26, 1), mats.skinTones[0]);
+    head.position.y = 0.24;
+    head.scale.set(1.04, 0.98, 0.98);
     head.castShadow = true;
+    mats.attachOutline(head, 0xf2c8a4, 0.016);
     this.headPivot.add(head);
 
-    const eyeGeo = geo.box(0.06, 0.07, 0.04);
-    for (const ex of [-0.1, 0.1]) {
-      const eye = new THREE.Mesh(eyeGeo, mats.tireRubber);
-      eye.position.set(ex, 0.24, 0.21);
-      this.headPivot.add(eye);
+    // Expressive glossy eyes with white sparkle catchlights inside eyesGroup (for smooth blinking)
+    this.eyesGroup.position.set(0, 0.26, 0.235);
+    this.headPivot.add(this.eyesGroup);
+    for (const ex of [-0.095, 0.095]) {
+      const eye = new THREE.Mesh(geo.sphere(0.036, 7, 6), eyeDarkMat);
+      eye.scale.set(0.85, 1.15, 0.5);
+      eye.position.set(ex, 0, 0);
+      this.eyesGroup.add(eye);
+
+      const shine = new THREE.Mesh(geo.box(0.018, 0.018, 0.016), eyeShineMat);
+      shine.position.set(ex + 0.012, 0.016, 0.014);
+      this.eyesGroup.add(shine);
+
+      // Gentle expressive eyebrows
+      const brow = new THREE.Mesh(geo.box(0.072, 0.02, 0.02), hairMat);
+      brow.position.set(ex, 0.068, -0.005);
+      brow.rotation.z = ex < 0 ? 0.12 : -0.12;
+      this.headPivot.add(brow);
+      brow.position.y += 0.26;
+      brow.position.z += 0.235;
     }
 
-    // Wide-brimmed straw hat with red ribbon band
-    const brim = new THREE.Mesh(geo.cylinder(0.55, 0.59, 0.06, 10), mats.strawHat);
-    brim.position.y = 0.42;
+    // Cute button nose, cheerful smile & rosy storybook cheeks
+    const nose = new THREE.Mesh(geo.sphere(0.028, 6, 5), mats.skinTones[1]);
+    nose.position.set(0, 0.22, 0.26);
+    this.headPivot.add(nose);
+
+    const smile = new THREE.Mesh(geo.box(0.09, 0.02, 0.02), beltMat);
+    smile.position.set(0, 0.165, 0.245);
+    this.headPivot.add(smile);
+
+    for (const cx of [-0.155, 0.155]) {
+      const cheek = new THREE.Mesh(geo.sphere(0.044, 6, 5), mats.cheekRosy);
+      cheek.scale.set(1.1, 0.72, 0.35);
+      cheek.position.set(cx, 0.205, 0.215);
+      this.headPivot.add(cheek);
+    }
+
+    // Layered storybook chestnut hair tufts under the hat
+    const hairBack = new THREE.Mesh(geo.box(0.46, 0.22, 0.24), hairMat);
+    hairBack.position.set(0, 0.26, -0.14);
+    this.headPivot.add(hairBack);
+    for (const hx of [-0.21, 0.21]) {
+      const sideLock = new THREE.Mesh(geo.box(0.09, 0.18, 0.16), hairMat);
+      sideLock.position.set(hx, 0.26, 0.03);
+      this.headPivot.add(sideLock);
+    }
+    const bangs = new THREE.Mesh(geo.box(0.32, 0.075, 0.11), hairMat);
+    bangs.position.set(-0.04, 0.38, 0.19);
+    bangs.rotation.z = 0.09;
+    this.headPivot.add(bangs);
+
+    // Wide-brimmed storybook straw hat with warm outline & fluttering red ribbon tails
+    const brim = new THREE.Mesh(geo.cylinder(0.56, 0.62, 0.065, 12), mats.strawHat);
+    brim.position.y = 0.43;
+    brim.rotation.x = -0.05;
     brim.castShadow = true;
+    mats.attachOutline(brim, 0xe8c77a, 0.016);
     this.headPivot.add(brim);
 
-    const crown = new THREE.Mesh(geo.cylinder(0.25, 0.31, 0.24, 9), mats.strawHat);
-    crown.position.y = 0.55;
+    const crown = new THREE.Mesh(geo.cylinder(0.24, 0.32, 0.25, 10), mats.strawHat);
+    crown.position.set(0, 0.56, -0.01);
     crown.castShadow = true;
+    mats.attachOutline(crown, 0xe8c77a, 0.016);
     this.headPivot.add(crown);
 
-    const hatBand = new THREE.Mesh(geo.cylinder(0.315, 0.32, 0.06, 9), mats.barnRed);
-    hatBand.position.y = 0.46;
+    const hatBand = new THREE.Mesh(geo.cylinder(0.32, 0.33, 0.065, 10), mats.barnRed);
+    hatBand.position.set(0, 0.47, -0.01);
     this.headPivot.add(hatBand);
+
+    // Fluttering hat ribbon tails at back of hat
+    this.hatRibbonPivot.position.set(0, 0.45, -0.32);
+    const tailL = new THREE.Mesh(geo.box(0.055, 0.24, 0.02), mats.barnRed);
+    tailL.position.set(-0.045, -0.1, -0.04);
+    tailL.rotation.set(0.32, 0, -0.16);
+    this.hatRibbonPivot.add(tailL);
+    const tailR = new THREE.Mesh(geo.box(0.05, 0.2, 0.02), mats.barnRed);
+    tailR.position.set(0.045, -0.08, -0.04);
+    tailR.rotation.set(0.38, 0, 0.18);
+    this.hatRibbonPivot.add(tailR);
+    this.headPivot.add(this.hatRibbonPivot);
 
     this.resetPosition();
   }
@@ -253,7 +386,7 @@ export class PlayerController {
     this.hopTimer = -1;
     this.squashX = 1;
     this.squashY = 1;
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
     this.root.rotation.y = this.yaw;
   }
 
@@ -265,7 +398,7 @@ export class PlayerController {
     this.vz = 0;
     this.yaw = yaw;
     this.speed = 0;
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
     this.root.rotation.y = this.yaw;
   }
 
@@ -338,7 +471,8 @@ export class PlayerController {
     magnitude: number,
     sprinting: boolean,
     colliders: readonly Collider[],
-    playableRadius: number
+    playableRadius: number,
+    gateOpen = false
   ): boolean {
     let stepped = false;
     this.idleTime += dt;
@@ -360,7 +494,7 @@ export class PlayerController {
       this.vz = 0;
     }
 
-    // 2. Single-pass sliding collision with skin width
+    // 2. Single-pass sliding collision with skin width & organic clearing/gate corridor
     const stepX = this.vx * dt;
     const stepZ = this.vz * dt;
     let actualDist = 0;
@@ -377,7 +511,8 @@ export class PlayerController {
         colliders,
         playableRadius,
         this.moveOut,
-        CONFIG.player.collisionSkinWidth
+        CONFIG.player.collisionSkinWidth,
+        gateOpen
       );
       const dx = this.moveOut.x - prevX;
       const dz = this.moveOut.z - prevZ;
@@ -402,7 +537,6 @@ export class PlayerController {
     }
 
     // 4. Distance-driven stride phase (zero moonwalking or foot sliding!)
-    // One full cycle = 2*PI radians over ~2.55m walking stride (slightly longer when sprinting)
     const strideLength = 2.45 + this.runWeight * 0.65;
     if (actualDist > 0.0001) {
       this.stridePhase += (actualDist / strideLength) * Math.PI * 2;
@@ -480,20 +614,17 @@ export class PlayerController {
       } else {
         const envelope = Math.sin(u * Math.PI);
         if (this.toolAnimStyle === 'swing') {
-          // Hoe overhead windup (u < 0.35) -> firm downward chop (u > 0.35)
           const wave = u < 0.35 ? -Math.sin((u / 0.35) * Math.PI * 0.5) * 1.45 : -1.45 + Math.sin(((u - 0.35) / 0.65) * Math.PI) * 2.15;
           targetRightArmX = -0.9 + wave;
           targetRightElbowX = -0.35 - envelope * 0.25;
           toolTorsoPitchAdd = envelope * 0.28;
           toolTorsoTwistAdd = (u < 0.35 ? -0.22 : 0.26) * envelope;
         } else if (this.toolAnimStyle === 'pour') {
-          // Watering can gentle lift forward and tilt pour
           targetRightArmX = -1.15 * envelope + targetRightArmX * (1 - envelope);
           targetRightElbowX = -0.15;
           targetRightArmZ = -0.18 - envelope * 0.16;
           toolTorsoPitchAdd = envelope * 0.2;
         } else if (this.toolAnimStyle === 'scatter') {
-          // Seed scatter sweep side-to-side
           const sweep = Math.sin(u * Math.PI * 2) * 0.55;
           targetRightArmX = -1.05 * envelope;
           targetRightArmZ = -0.25 + sweep;
@@ -501,7 +632,6 @@ export class PlayerController {
           toolTorsoPitchAdd = envelope * 0.16;
           toolTorsoTwistAdd = sweep * 0.45;
         } else {
-          // Sickle crisp horizontal harvesting slash
           const slash = Math.sin(u * Math.PI) * 1.1;
           targetRightArmX = -1.12 * envelope;
           targetRightArmZ = -0.7 + slash * 1.15;
@@ -581,16 +711,31 @@ export class PlayerController {
     this.rightElbowPivot.rotation.x = this.curRightElbowX;
 
     this.torsoPivot.rotation.set(this.curTorsoPitch, this.curTorsoTwist, this.curTorsoRoll);
-    // Subtle breathing chest expansion when idle
     const breathScale = 1 + idleBreath * 0.015 * (1 - this.moveWeight);
     this.torsoPivot.scale.set(breathScale, 1, breathScale);
 
     // Counter-rotate head so it stays level and stable while torso leans & twists
+    const idleGlance = (1 - this.moveWeight) * Math.sin(this.idleTime * 0.72) * 0.14;
     this.headPivot.rotation.set(
       -this.curTorsoPitch * 0.72,
-      -this.curTorsoTwist * 0.68,
+      -this.curTorsoTwist * 0.68 + idleGlance,
       -this.curTorsoRoll * 0.7
     );
+
+    // Storybook secondary motion: blinking eyes, fluttering hat ribbon, bouncing hip satchel
+    this.blinkTimer -= dt;
+    if (this.blinkTimer < -0.14) {
+      this.blinkTimer = 2.6 + (Math.sin(this.idleTime * 1.7) * 0.5 + 0.5) * 2.2;
+    }
+    this.eyesGroup.scale.y = this.blinkTimer < 0 ? 0.14 : 1;
+
+    this.hatRibbonPivot.rotation.x =
+      0.14 + this.moveWeight * (0.28 + this.runWeight * 0.25) + Math.sin(this.idleTime * 4.5 + this.stridePhase) * 0.12;
+    this.hatRibbonPivot.rotation.z = Math.sin(this.idleTime * 3.1) * 0.09;
+
+    this.satchelPivot.rotation.z =
+      -0.06 - Math.abs(sinP) * (0.14 + this.runWeight * 0.1) * this.moveWeight;
+    this.satchelPivot.rotation.x = sinP * 0.12 * this.moveWeight;
 
     // Slight lateral weight shift in hips during idle
     const idleHipShiftX = idleShift * 0.025 * (1 - this.moveWeight);
@@ -601,7 +746,7 @@ export class PlayerController {
     const shadowScale = Math.max(0.55, 1 - hopY * 0.28);
     this.shadowDisc.scale.setScalar(shadowScale);
 
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
     this.root.rotation.y = this.yaw;
 
     return stepped;

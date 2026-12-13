@@ -397,12 +397,19 @@ export function buildWorkerBunkhouse(mats: MaterialLibrary): THREE.Group {
 export function buildBigBarn(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
-  const wallMat = mats.getFlatMaterial(0xb63529, 0.74);
-  const roofMat = mats.getFlatMaterial(0x3b414a, 0.78);
+  const wallMat = mats.barnRed;
+  const roofMat = mats.roofDark;
 
   tagPart(g, geo.box(10.8, 0.55, 8.6), mats.stone, 0, 0.275, 0, 0, 'rise');
-  tagPart(g, geo.box(10.2, 4.6, 8.0), wallMat, 0, 2.85, 0, 1, 'rise', 'wall');
-  // Gambrel roof slopes
+  const body = tagPart(g, geo.box(10.2, 4.6, 8.0), wallMat, 0, 2.85, 0, 1, 'rise', 'wall');
+  mats.attachOutline(body, 0x6b281f, 0.026);
+  // White corner trim boards
+  for (const cx of [-5.08, 5.08]) {
+    for (const cz of [-3.98, 3.98]) {
+      tagPart(g, geo.box(0.26, 4.7, 0.26), mats.barnTrim, cx, 2.85, cz, 1, 'rise');
+    }
+  }
+  // Gambrel roof slopes + mossy patches
   const slopes: [number, number, number, number][] = [
     [-4.6, 6.25, 3.0, 1.08],
     [4.6, 6.25, 3.0, -1.08],
@@ -410,40 +417,76 @@ export function buildBigBarn(mats: MaterialLibrary): THREE.Group {
     [2.05, 8.1, 4.3, -0.34],
   ];
   for (const [rx, ry, w, rz] of slopes) {
-    const p = tagPart(g, geo.box(w, 0.26, 8.8), roofMat, rx, ry, 0, 2, 'drop', 'roof');
+    const p = tagPart(g, geo.box(w, 0.28, 8.9), roofMat, rx, ry, 0, 2, 'drop', 'roof');
     p.rotation.z = rz;
+    mats.attachOutline(p, 0x3b3538, 0.026);
   }
-  // Double cupola + loft hay beam + big X-doors
+  // Moss tufts on barn roof
+  for (const [mx, my, mz] of [[-2.4, 8.35, 1.8], [2.1, 8.32, -1.5], [-4.2, 6.7, -2.0]]) {
+    const moss = tagPart(g, geo.dodecahedron(0.45, 0), mats.mossGreen, mx, my, mz, 3, 'pop', undefined, false, true);
+    moss.scale.set(1.4, 0.35, 1.2);
+  }
+  // Cupola + golden rooster weathervane
   tagPart(g, geo.box(1.8, 1.25, 1.8), wallMat, 0, 9.2, 0, 3, 'pop', 'wall');
   const cup = tagPart(g, geo.cone(1.5, 1.05, 4), roofMat, 0, 10.35, 0, 3, 'drop', 'roof');
   cup.rotation.y = Math.PI / 4;
-  tagPart(g, geo.box(3.8, 3.4, 0.18), mats.barnTrim, 0, 2.2, 4.04, 3, 'pop');
-  tagPart(g, geo.box(3.3, 3.05, 0.22), wallMat, 0, 2.1, 4.08, 3, 'pop', 'wall');
-  tagPart(g, geo.box(1.4, 1.25, 0.18), mats.barnTrim, 0, 5.8, 4.04, 3, 'pop');
-  tagPart(g, geo.box(1.1, 0.95, 0.22), mats.hayGold, 0, 5.8, 4.08, 3, 'pop');
+  tagPart(g, geo.cylinder(0.04, 0.04, 0.95, 5), mats.metalDark, 0, 11.2, 0, 3, 'pop', undefined, false, false);
+  tagPart(g, geo.box(0.7, 0.06, 0.06), mats.tractorYellow, 0, 11.52, 0, 3, 'pop', undefined, false, false);
+  tagPart(g, geo.dodecahedron(0.18, 0), mats.tractorYellow, 0.14, 11.68, 0, 3, 'pop', undefined, false, false);
+  // Big white-trimmed X-cross barn doors + hanging lantern
+  tagPart(g, geo.box(3.9, 3.45, 0.18), mats.barnTrim, 0, 2.22, 4.04, 3, 'pop');
+  tagPart(g, geo.box(3.4, 3.1, 0.22), wallMat, 0, 2.12, 4.08, 3, 'pop', 'wall');
+  const xBraceGeo = geo.box(1.75, 0.14, 0.1);
+  for (const sx of [-0.82, 0.82]) {
+    const b1 = tagPart(g, xBraceGeo, mats.barnTrim, sx, 2.12, 4.2, 3, 'pop', undefined, false, false);
+    b1.rotation.z = 0.92;
+    const b2 = tagPart(g, xBraceGeo, mats.barnTrim, sx, 2.12, 4.2, 3, 'pop', undefined, false, false);
+    b2.rotation.z = -0.92;
+  }
+  tagPart(g, geo.box(0.22, 0.3, 0.22), mats.lanternGlow, 2.35, 3.65, 4.18, 3, 'pop', undefined, false, false);
+  // Open hayloft window with golden hay sticking out & hoist beam
+  tagPart(g, geo.box(1.55, 1.35, 0.18), mats.barnTrim, 0, 5.95, 4.04, 3, 'pop');
+  tagPart(g, geo.box(1.22, 1.05, 0.22), mats.woodDark, 0, 5.95, 4.08, 3, 'pop');
+  tagPart(g, geo.box(1.1, 0.56, 0.72), mats.hayGold, 0, 5.72, 4.32, 3, 'pop');
+  tagPart(g, geo.box(0.24, 0.24, 1.1), mats.woodDark, 0, 7.25, 4.45, 3, 'pop');
+  // Hay bale + leaning pitchfork outside barn door
+  tagPart(g, geo.box(1.2, 0.75, 0.85), mats.hayGold, -3.5, 0.65, 4.55, 3, 'pop');
+  const handle = tagPart(g, geo.cylinder(0.03, 0.03, 1.55, 5), mats.woodMedium, -2.7, 0.95, 4.48, 3, 'pop', undefined, false, false);
+  handle.rotation.z = -0.18;
+  tagPart(g, geo.box(0.36, 0.06, 0.05), mats.metalSteel, -2.55, 1.65, 4.48, 3, 'pop', undefined, false, false);
   return g;
 }
 
 export function buildGreenhouse(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
-  const glass = mats.glassCab;
-  tagPart(g, geo.box(5.6, 0.65, 7.0), mats.stone, 0, 0.325, 0, 0, 'rise');
-  // Timber & steel ribs
-  for (const rz of [-3.3, -1.65, 0, 1.65, 3.3]) {
-    tagPart(g, geo.box(0.14, 2.2, 0.14), mats.barnTrim, -2.65, 1.7, rz, 1, 'rise');
-    tagPart(g, geo.box(0.14, 2.2, 0.14), mats.barnTrim, 2.65, 1.7, rz, 1, 'rise');
+  const glass = mats.greenhouseGlass;
+  tagPart(g, geo.box(5.8, 0.65, 7.2), mats.stone, 0, 0.325, 0, 0, 'rise');
+  // Wooden front entry ramp
+  const ramp = tagPart(g, geo.box(1.65, 0.12, 1.15), mats.woodMedium, 0, 0.24, 4.05, 0, 'rise');
+  ramp.rotation.x = 0.26;
+  // Warm cream timber mullions & roof ridge
+  for (const rz of [-3.35, -1.68, 0, 1.68, 3.35]) {
+    tagPart(g, geo.box(0.16, 2.25, 0.16), mats.woodLight, -2.7, 1.75, rz, 1, 'rise');
+    tagPart(g, geo.box(0.16, 2.25, 0.16), mats.woodLight, 2.7, 1.75, rz, 1, 'rise');
   }
-  // Translucent glass panels
-  tagPart(g, geo.box(5.2, 2.1, 6.6), glass, 0, 1.7, 0, 2, 'pop', undefined, false, false);
-  const gL = tagPart(g, geo.box(3.1, 0.1, 6.7), glass, -1.35, 3.45, 0, 2, 'drop', undefined, false, false);
+  tagPart(g, geo.box(0.18, 0.18, 7.0), mats.woodMedium, 0, 4.05, 0, 1, 'drop');
+  // Reflective translucent pastel glass walls & roof
+  tagPart(g, geo.box(5.3, 2.15, 6.7), glass, 0, 1.75, 0, 2, 'pop', undefined, false, false);
+  const gL = tagPart(g, geo.box(3.15, 0.1, 6.8), glass, -1.38, 3.48, 0, 2, 'drop', undefined, false, false);
   gL.rotation.z = 0.45;
-  const gR = tagPart(g, geo.box(3.1, 0.1, 6.7), glass, 1.35, 3.45, 0, 2, 'drop', undefined, false, false);
+  const gR = tagPart(g, geo.box(3.15, 0.1, 6.8), glass, 1.38, 3.48, 0, 2, 'drop', undefined, false, false);
   gR.rotation.z = -0.45;
-  // Interior planter beds
+  // Subtle diagonal white shine reflections on glass roof
+  const shine = tagPart(g, geo.box(1.2, 0.04, 5.4), mats.barnTrim, -1.35, 3.55, 0, 2, 'pop', undefined, false, false);
+  shine.rotation.z = 0.45;
+  // Overflowing indoor raised beds with leafy greens & tomatoes
   for (const bx of [-1.45, 1.45]) {
-    tagPart(g, geo.box(1.4, 0.55, 5.4), mats.woodMedium, bx, 0.85, 0, 3, 'pop');
-    tagPart(g, geo.box(1.2, 0.35, 5.1), mats.oakLeaves, bx, 1.28, 0, 3, 'pop');
+    tagPart(g, geo.box(1.42, 0.58, 5.5), mats.woodMedium, bx, 0.9, 0, 3, 'pop');
+    tagPart(g, geo.box(1.25, 0.35, 5.2), mats.leafBright, bx, 1.32, 0, 3, 'pop');
+    for (const tz of [-1.8, -0.5, 0.8, 2.0]) {
+      tagPart(g, geo.sphere(0.11, 6, 5), tz > 0 ? mats.appleRed : mats.dandelionYellow, bx, 1.56, tz, 3, 'pop', undefined, false, false);
+    }
   }
   return g;
 }
@@ -451,32 +494,48 @@ export function buildGreenhouse(mats: MaterialLibrary): THREE.Group {
 export function buildToolShed(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
-  const wallMat = mats.getFlatMaterial(0xa57444, 0.86);
-  const roofMat = mats.getFlatMaterial(0x4f3526, 0.82);
-  tagPart(g, geo.box(3.4, 0.28, 3.0), mats.stone, 0, 0.14, 0, 0, 'rise');
-  tagPart(g, geo.box(3.1, 2.25, 2.7), wallMat, 0, 1.38, 0, 1, 'rise', 'wall');
-  const roof = tagPart(g, geo.box(3.6, 0.18, 3.3), roofMat, 0, 2.68, 0, 2, 'drop', 'roof');
+  const wallMat = mats.woodMedium;
+  const roofMat = mats.shingleRoof;
+  tagPart(g, geo.box(3.5, 0.28, 3.1), mats.stone, 0, 0.14, 0, 0, 'rise');
+  const body = tagPart(g, geo.box(3.1, 2.25, 2.7), wallMat, 0, 1.38, 0, 1, 'rise', 'wall');
+  mats.attachOutline(body, 0x5c3c22, 0.022);
+  const roof = tagPart(g, geo.box(3.7, 0.2, 3.35), roofMat, 0, 2.68, 0, 2, 'drop', 'roof');
   roof.rotation.x = 0.16;
+  mats.attachOutline(roof, 0x4c3423, 0.022);
   tagPart(g, geo.box(1.05, 1.75, 0.12), mats.woodDark, 0, 1.15, 1.38, 3, 'pop');
   tagPart(g, geo.box(0.65, 0.55, 0.12), mats.windowGlow, 1.0, 1.55, 1.38, 3, 'pop', undefined, false, false);
+  // Leaning shovel, galvanized bucket & climbing ivy
+  const shovel = tagPart(g, geo.cylinder(0.03, 0.03, 1.45, 5), mats.woodLight, -1.2, 0.85, 1.48, 3, 'pop', undefined, false, false);
+  shovel.rotation.z = 0.14;
+  tagPart(g, geo.cylinder(0.18, 0.14, 0.34, 8), mats.metalSteel, 1.15, 0.32, 1.6, 3, 'pop');
+  for (const [ix, iy, iz] of [[-1.58, 0.9, 0.8], [-1.58, 1.5, 0.5], [-1.58, 2.0, 0.9]]) {
+    tagPart(g, geo.dodecahedron(0.24, 0), mats.leafMid, ix, iy, iz, 3, 'pop', undefined, false, false);
+  }
   return g;
 }
 
 export function buildStorageShed(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
-  const wallMat = mats.getFlatMaterial(0x9a6d42, 0.84);
-  const roofMat = mats.getFlatMaterial(0x7c8a96, 0.45, 0.45);
-  tagPart(g, geo.box(5.2, 0.34, 4.0), mats.stone, 0, 0.17, 0, 0, 'rise');
-  tagPart(g, geo.box(4.8, 2.7, 3.6), wallMat, 0, 1.65, 0, 1, 'rise', 'wall');
-  const rL = tagPart(g, geo.box(3.0, 0.2, 4.1), roofMat, -1.25, 3.45, 0, 2, 'drop', 'roof');
+  const wallMat = mats.woodMedium;
+  const roofMat = mats.shingleRoof;
+  tagPart(g, geo.box(5.3, 0.34, 4.1), mats.stone, 0, 0.17, 0, 0, 'rise');
+  const body = tagPart(g, geo.box(4.8, 2.7, 3.6), wallMat, 0, 1.65, 0, 1, 'rise', 'wall');
+  mats.attachOutline(body, 0x5c3c22, 0.024);
+  const rL = tagPart(g, geo.box(3.1, 0.22, 4.2), roofMat, -1.25, 3.45, 0, 2, 'drop', 'roof');
   rL.rotation.z = 0.42;
-  const rR = tagPart(g, geo.box(3.0, 0.2, 4.1), roofMat, 1.25, 3.45, 0, 2, 'drop', 'roof');
+  const rR = tagPart(g, geo.box(3.1, 0.22, 4.2), roofMat, 1.25, 3.45, 0, 2, 'drop', 'roof');
   rR.rotation.z = -0.42;
   tagPart(g, geo.box(2.1, 2.0, 0.14), mats.woodDark, 0, 1.34, 1.82, 3, 'pop');
-  // Stacked supply crates outside
   tagPart(g, geo.box(0.65, 0.65, 0.65), mats.woodLight, -1.7, 0.65, 2.15, 3, 'pop');
   tagPart(g, geo.box(0.55, 0.55, 0.55), mats.burlap, 1.7, 0.6, 2.12, 3, 'pop');
+  // Leaning pitchfork & bucket beside door
+  const fork = tagPart(g, geo.cylinder(0.03, 0.03, 1.55, 5), mats.woodLight, -1.25, 0.9, 1.92, 3, 'pop', undefined, false, false);
+  fork.rotation.z = 0.12;
+  tagPart(g, geo.cylinder(0.2, 0.15, 0.36, 8), mats.metalSteel, 1.22, 0.34, 1.98, 3, 'pop');
+  for (const [ix, iy, iz] of [[2.44, 0.95, 1.1], [2.44, 1.6, 0.85], [2.44, 2.2, 1.2]]) {
+    tagPart(g, geo.dodecahedron(0.26, 0), mats.leafMid, ix, iy, iz, 3, 'pop', undefined, false, false);
+  }
   return g;
 }
 
@@ -531,12 +590,16 @@ export function buildWaterTower(mats: MaterialLibrary): THREE.Group {
 export function buildPicketFence(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
-  const white = mats.barnTrim;
-  tagPart(g, geo.box(2.9, 0.1, 0.08), white, 0, 0.35, 0, 0, 'slide');
-  tagPart(g, geo.box(2.9, 0.1, 0.08), white, 0, 0.82, 0, 0, 'slide');
+  tagPart(g, geo.box(2.9, 0.1, 0.08), mats.woodMedium, 0, 0.35, 0, 0, 'slide');
+  tagPart(g, geo.box(2.9, 0.1, 0.08), mats.woodMedium, 0, 0.82, 0, 0, 'slide');
   for (let i = -4; i <= 4; i++) {
-    tagPart(g, geo.box(0.16, 1.05, 0.08), white, i * 0.32, 0.54, 0.04, 1, 'rise');
+    const h = 1.0 + ((Math.abs(i) * 3) % 3) * 0.08;
+    const picket = tagPart(g, geo.box(0.17, h, 0.08), i % 2 === 0 ? mats.woodLight : mats.woodMedium, i * 0.32, h * 0.52, 0.04, 1, 'rise');
+    picket.rotation.z = ((i % 3) - 1) * 0.025;
   }
+  // Tiny trailing vine & blossom clinging to the rustic fence
+  tagPart(g, geo.dodecahedron(0.15, 0), mats.leafMid, -0.85, 0.56, 0.09, 1, 'pop', undefined, false, false);
+  tagPart(g, geo.dodecahedron(0.12, 0), mats.leafSunlit, -0.62, 0.78, 0.09, 1, 'pop', undefined, false, false);
   return g;
 }
 

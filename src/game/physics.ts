@@ -1,4 +1,5 @@
 import type { BoxCollider, CircleCollider, Collider } from './config';
+import { clampToOrganicRanch } from './terrain';
 
 export interface Vec2 {
   x: number;
@@ -157,7 +158,7 @@ export function clampToIsland(
 const _stepOut: Vec2 = { x: 0, z: 0 };
 
 /**
- * Resolves movement with sliding collision against all world colliders + unlocked land circle.
+ * Resolves movement with sliding collision against all world colliders + unlocked ranch clearing.
  * Uses a tiny skin width and zero heap allocations per frame to eliminate wall jitter.
  */
 export function moveWithSliding(
@@ -169,7 +170,9 @@ export function moveWithSliding(
   colliders: readonly Collider[],
   playableRadius: number,
   out: Vec2,
-  skinWidth = 0.015
+  skinWidth = 0.015,
+  gateOpen = false,
+  useOrganicBoundary = true
 ): boolean {
   let x = startX + moveX;
   let z = startZ + moveZ;
@@ -192,7 +195,10 @@ export function moveWithSliding(
         }
       }
     }
-    if (clampToIsland(x, z, actorRadius, playableRadius, _stepOut, skinWidth)) {
+    const clamped = useOrganicBoundary
+      ? clampToOrganicRanch(x, z, actorRadius, playableRadius, gateOpen, _stepOut, skinWidth)
+      : clampToIsland(x, z, actorRadius, playableRadius, _stepOut, skinWidth);
+    if (clamped) {
       x = _stepOut.x;
       z = _stepOut.z;
       hit = true;

@@ -8,6 +8,7 @@ import { buildAnimalModel } from './animals';
 import { buildStructureModel } from './ranchStructures';
 import { BUILD_CATALOG_LIST } from './buildCatalog';
 import { ITEMS } from './items';
+import { buildStorybookTree, type StorybookTreeSpecies } from './natureAndLife';
 
 export interface CatalogEntry {
   id: string;
@@ -96,10 +97,17 @@ function buildRedBarn(mats: MaterialLibrary): THREE.Group {
     b2.rotation.z = -0.95;
   }
 
-  // Cupola
+  // Cupola + golden rooster weathervane
   addPart(g, geo.box(1.5, 1.1, 1.5), mats.barnRed, 0, 8.3, 0);
   const cup = addPart(g, geo.cone(1.3, 0.95, 4), mats.roofDark, 0, 9.3, 0);
   cup.rotation.y = Math.PI / 4;
+  addPart(g, geo.cylinder(0.035, 0.035, 0.85, 5), mats.metalDark, 0, 10.1, 0, false, false);
+  addPart(g, geo.dodecahedron(0.16, 0), mats.tractorYellow, 0.12, 10.45, 0, false, false);
+  // Open hayloft + hay bundle + lantern
+  addPart(g, geo.box(1.35, 1.15, 0.16), mats.barnTrim, 0, 5.2, 3.55, false, true);
+  addPart(g, geo.box(1.05, 0.88, 0.2), mats.woodDark, 0, 5.2, 3.58, false, false);
+  addPart(g, geo.box(0.95, 0.48, 0.62), mats.hayGold, 0, 5.02, 3.78, false, true);
+  addPart(g, geo.box(0.2, 0.28, 0.2), mats.lanternGlow, 2.0, 3.25, 3.66, false, false);
   return g;
 }
 
@@ -960,6 +968,33 @@ for (const b of BUILD_CATALOG_LIST) {
       unlocked: false,
     };
   }
+}
+
+// Register storybook forest tree species in WORLD_CATALOG (ready for Stage 8 forestry & planting!)
+const TREE_SPECIES_META: [StorybookTreeSpecies, string, number][] = [
+  ['apple', 'Apple Tree', 120],
+  ['blossom', 'Pink Blossom Tree', 140],
+  ['oak', 'Woodland Oak', 95],
+  ['pear', 'Pear Tree', 125],
+  ['birch', 'Silver Birch', 90],
+  ['pine', 'Forest Pine', 85],
+  ['willow', 'Weeping Willow', 150],
+  ['sapling', 'Young Sapling', 35],
+];
+for (let i = 0; i < TREE_SPECIES_META.length; i++) {
+  const [sp, label, price] = TREE_SPECIES_META[i];
+  const id = `tree_${sp}`;
+  WORLD_CATALOG[id] = {
+    id,
+    displayName: label,
+    category: 'decoration',
+    build: (mats) => buildStorybookTree(sp, mats, i + 7, true).root,
+    size: { width: sp === 'sapling' ? 1.0 : 2.2, depth: sp === 'sapling' ? 1.0 : 2.2, height: sp === 'sapling' ? 1.5 : 5.4 },
+    colliderType: 'circle',
+    price,
+    unlockCondition: 'Forest Valley',
+    unlocked: true,
+  };
 }
 
 export const WORLD_CATALOG_IDS: readonly string[] = Object.keys(WORLD_CATALOG);

@@ -9,8 +9,67 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background-color: #6ab9eb;
+    background-color: #9dcde8;
+    color: #462e1c;
     font-family: 'Nunito', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+}
+
+.font-storybook {
+  font-family: 'Fraunces', 'Fredoka', Georgia, serif;
+}
+
+/* Warm cream parchment panel with hand-inked brown border & soft shadow (zero backdrop-filter) */
+.storybook-panel {
+  background-color: #fbf5e6;
+  color: #452d1b;
+  border: 2px solid #754f30;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 240, 0.9),
+    0 8px 22px rgba(64, 39, 18, 0.24);
+}
+
+.storybook-card {
+  background-color: #f4e8ce;
+  color: #452d1b;
+  border: 1.5px solid #b89365;
+}
+
+/* Subtle procedural warm paper-grain texture overlay (toggleable via Settings -> Graphics) */
+.storybook-paper-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.42 0 0 0 0 0.28 0 0 0 0 0.14 0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  opacity: 0.36;
+  mix-blend-mode: multiply;
+}
+
+/* Gentle warm edge vignette framing the storybook scene (toggleable via Settings -> Graphics) */
+.storybook-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 245, 224, 0) 58%,
+    rgba(88, 56, 30, 0.24) 100%
+  );
+}
+
+/* Warm parchment scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #efe0c2;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #b58d5e;
+  border-radius: 999px;
+  border: 2px solid #efe0c2;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8f683d;
 }

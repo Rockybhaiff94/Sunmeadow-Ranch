@@ -86,6 +86,22 @@ import {
   snapWorldPosition,
 } from './buildLogic';
 import { BUILD_CATALOG, BUILD_CATALOG_IDS, BUILD_CATALOG_LIST, getBuildCatalogByCategory } from './buildCatalog';
+import {
+  applyQualityPreset,
+  createDefaultSettings,
+  findKeybindConflicts,
+  formatKeyCode,
+  recommendQualityFromFps,
+  sanitizeSettings,
+} from './settings';
+import {
+  CITY_ROAD_END_Z,
+  RANCH_GATE_Z,
+  clampToOrganicRanch,
+  getCityRoadCenterX,
+  getTerrainHeight,
+} from './terrain';
+import { computeStorybookOutlineColor, PALETTE } from './storybookStyle';
 
 test('sliding collision resolves circle against box wall with skin width and preserves slide', () => {
   const house: Collider = { kind: 'box', id: 'house', x: 0, z: -8, halfW: 3, halfD: 3 };
@@ -97,7 +113,7 @@ test('sliding collision resolves circle against box wall with skin width and pre
   assert.ok(Math.abs(out.x - 1.4) < 0.01, `expected x ~ 1.4, got ${out.x}`);
 });
 
-test('rotated box, circle colliders, and starter 25m land clamp prevent leaving boundary', () => {
+test('rotated box, circle colliders, and starter 46m land clamp prevent leaving boundary', () => {
   const out = { x: 0, z: 0 };
   assert.equal(
     resolveCircleVsCircle(0.8, 0, 0.58, { kind: 'circle', id: 'tree', x: 0, z: 0, radius: 0.7 }, out),
@@ -110,8 +126,8 @@ test('rotated box, circle colliders, and starter 25m land clamp prevent leaving 
     true
   );
 
-  assert.equal(clampToIsland(35, 0, 0.58, CONFIG.world.starterPlayableRadius, out, 0.015), true);
-  assert.ok(Math.abs(out.x - (25 - 0.58 - 0.015)) < 0.01);
+  assert.equal(clampToIsland(60, 0, 0.58, CONFIG.world.starterPlayableRadius, out, 0.015), true);
+  assert.ok(Math.abs(out.x - (CONFIG.world.starterPlayableRadius - 0.58 - 0.015)) < 0.01);
 });
 
 test('camera-yaw-only horizontal projection keeps W strictly horizontal along -Z', () => {
@@ -932,7 +948,7 @@ test('Stage 5 dev console commands and v5 save serialization round-trip animals 
 
   const parsed = deserializeSaveData(serializeSaveData(saveV5));
   assert.ok(parsed);
-  assert.equal(parsed.version, 6);
+  assert.equal(parsed.version, 7);
   assert.equal(parsed.firstAnimalGiftGiven, true);
   assert.equal(parsed.allAnimalsUnlocked, true);
   assert.equal(parsed.animals?.length, 1);
@@ -1124,12 +1140,82 @@ test('Stage 6 dev commands and v6 save serialization round-trip built structures
 
   const parsed = deserializeSaveData(serializeSaveData(saveV6));
   assert.ok(parsed);
-  assert.equal(parsed.version, 6);
+  assert.equal(parsed.version, 7);
+  assert.equal(parsed.gateOpen, false);
   assert.equal(parsed.allBuildUnlocked, true);
   assert.equal(parsed.instantBuild, false);
   assert.equal(parsed.builtSites?.length, 1);
   assert.equal(parsed.builtSites?.[0].buildId, 'small_cabin');
   assert.equal(parsed.builtSites?.[0].wallColor, 0xd9c7a6);
+});
+
+test('Stage 7 settings default to free cursor, apply presets, detect keybind conflicts, and sanitize values', () => {
+  const def = createDefaultSettings();
+  assert.equal(def.controls.mouseDragJoystick, false);
+  assert.equal(def.controls.pointerLock, false);
+  assert.equal(def.controls.clickAndHoldMove, true);
+
+  const high = applyQualityPreset(def, 'high');
+  assert.equal(high.graphics.qualityPreset, 'high');
+  assert.equal(high.graphics.shadowQuality, 'high');
+  assert.equal(high.graphics.drawDistance, 280);
+
+  const low = applyQualityPreset(def, 'low');
+  assert.equal(low.graphics.paperGrain, false);
+  assert.equal(low.graphics.treeSway, false);
+
+  assert.equal(recommendQualityFromFps(60), 'high');
+  assert.equal(recommendQualityFromFps(40), 'medium');
+  assert.equal(recommendQualityFromFps(22), 'low');
+
+  const dup = { ...def.controls.keybinds, inventory: 'KeyB' };
+  const conflicts = findKeybindConflicts(dup);
+  assert.ok(conflicts.buildMenu?.includes('inventory'));
+  assert.ok(conflicts.inventory?.includes('buildMenu'));
+  assert.equal(formatKeyCode('ShiftLeft'), 'Shift');
+  assert.equal(formatKeyCode('KeyE'), 'E');
+
+  const clamped = sanitizeSettings({
+    controls: { joystickSensitivity: 99, cameraFollowSmoothness: -5 },
+    graphics: { outlineStrength: 4.5, drawDistance: 999 },
+    audio: { masterVolume: -2 },
+  });
+  assert.equal(clamped.controls.joystickSensitivity, 2.0);
+  assert.equal(clamped.controls.cameraFollowSmoothness, 3);
+  assert.equal(clamped.graphics.outlineStrength, 1);
+  assert.equal(clamped.graphics.drawDistance, 280);
+  assert.equal(clamped.audio.masterVolume, 0);
+});
+
+test('Stage 7 organic rolling valley keeps homestead & city road flat, rises into hills, and gates the south road', () => {
+  assert.equal(getTerrainHeight(0, 0), 0);
+  assert.equal(getTerrainHeight(getCityRoadCenterX(60), 60), 0);
+  assert.ok(getTerrainHeight(150, 0) > 4, 'expected distant foothills to rise above y = 4');
+
+  const out = { x: 0, z: 0 };
+  // Closed gate stops walking south past the gate threshold
+  const blocked = clampToOrganicRanch(0, RANCH_GATE_Z + 5, 0.58, CONFIG.world.starterPlayableRadius, false, out);
+  assert.equal(blocked, true);
+  assert.ok(out.z <= RANCH_GATE_Z, `expected closed gate clamp z <= ${RANCH_GATE_Z}, got ${out.z}`);
+
+  // Open gate allows walking smoothly down the curving city road
+  const roadZ = 68;
+  const roadX = getCityRoadCenterX(roadZ);
+  const allowed = clampToOrganicRanch(roadX, roadZ, 0.58, CONFIG.world.starterPlayableRadius, true, out);
+  assert.equal(allowed, false);
+  assert.ok(Math.abs(out.x - roadX) < 0.01 && Math.abs(out.z - roadZ) < 0.01);
+
+  // Road ends cleanly at the "To the city" barrier
+  const endClamped = clampToOrganicRanch(getCityRoadCenterX(CITY_ROAD_END_Z), CITY_ROAD_END_Z + 5, 0.58, CONFIG.world.starterPlayableRadius, true, out);
+  assert.equal(endClamped, true);
+  assert.ok(out.z < CITY_ROAD_END_Z);
+});
+
+test('Stage 7 storybook outline tint stays warm darker brown rather than harsh pure black', () => {
+  const leafOutline = computeStorybookOutlineColor(PALETTE.leafBright);
+  const creamOutline = computeStorybookOutlineColor(PALETTE.plasterCream);
+  assert.ok(leafOutline.r > 0.05 && creamOutline.r > creamOutline.b);
+  assert.ok(creamOutline.getHex() !== 0x000000);
 });
 
 

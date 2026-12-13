@@ -1,5 +1,6 @@
 import type { Collider, ItemId } from './config';
 import { dampAngle, dampScalar, moveWithSliding, resolveCircleVsBox, resolveCircleVsCircle } from './physics';
+import { clampToOrganicRanch } from './terrain';
 
 export type VehicleId =
   | 'small_tractor'
@@ -474,7 +475,8 @@ export function stepVehicleKinematics(
   controls: VehicleControlInput,
   dt: number,
   colliders: readonly Collider[],
-  playableRadius: number
+  playableRadius: number,
+  gateOpen = false
 ): VehicleStepResult {
   const maxSteer = 0.56;
   const clampedThrottle = Math.max(-1, Math.min(1, controls.throttle));
@@ -588,7 +590,8 @@ export function stepVehicleKinematics(
       colliders,
       playableRadius,
       _moveOut,
-      0.02
+      0.02,
+      gateOpen
     );
     const actualDx = _moveOut.x - prevX;
     const actualDz = _moveOut.z - prevZ;
@@ -677,10 +680,12 @@ export function isSpotWalkable(
   z: number,
   actorRadius: number,
   colliders: readonly Collider[],
-  playableRadius: number
+  playableRadius: number,
+  gateOpen = false
 ): boolean {
-  const maxR = Math.max(1, playableRadius - actorRadius - 0.1);
-  if (x * x + z * z > maxR * maxR) return false;
+  if (clampToOrganicRanch(x, z, actorRadius, playableRadius, gateOpen, _checkOut, 0.08)) {
+    return false;
+  }
   for (let i = 0; i < colliders.length; i++) {
     const c = colliders[i];
     if (c.kind === 'circle') {
@@ -702,7 +707,8 @@ export function findSafeVehicleExit(
   localExit: Vec3Tuple,
   actorRadius: number,
   colliders: readonly Collider[],
-  playableRadius: number
+  playableRadius: number,
+  gateOpen = false
 ): { x: number; z: number } {
   const cos = Math.cos(vyaw);
   const sin = Math.sin(vyaw);
@@ -725,13 +731,13 @@ export function findSafeVehicleExit(
 
   for (const [lx, lz] of candidates) {
     const p = toWorld(lx, lz);
-    if (isSpotWalkable(p.x, p.z, actorRadius, colliders, playableRadius)) {
+    if (isSpotWalkable(p.x, p.z, actorRadius, colliders, playableRadius, gateOpen)) {
       return p;
     }
   }
 
   // Fallback: push preferred exit cleanly out of colliders
   const fallback = toWorld(localExit.x, localExit.z);
-  moveWithSliding(fallback.x, fallback.z, 0, 0, actorRadius, colliders, playableRadius, _moveOut, 0.05);
+  moveWithSliding(fallback.x, fallback.z, 0, 0, actorRadius, colliders, playableRadius, _moveOut, 0.05, gateOpen);
   return { x: _moveOut.x, z: _moveOut.z };
 }

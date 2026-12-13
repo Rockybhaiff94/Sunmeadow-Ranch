@@ -26,21 +26,21 @@ export class LandManager {
     this.zones.clear();
     this.zones.set('starter', {
       id: 'starter',
-      displayName: 'Old Homestead Yard',
+      displayName: 'Homestead Clearing',
       radius: CONFIG.world.starterPlayableRadius,
       price: 0,
       unlocked: true,
     });
     this.zones.set('meadow_ring', {
       id: 'meadow_ring',
-      displayName: 'Inner Meadow Ring',
+      displayName: 'Sunlit Meadow & Orchard',
       radius: CONFIG.world.meadowPlayableRadius,
       price: CONFIG.farming.landExpansionPrice,
       unlocked: false,
     });
     this.zones.set('full_island', {
       id: 'full_island',
-      displayName: 'Full Sunmeadow Island',
+      displayName: 'Full Sunmeadow Valley',
       radius: CONFIG.world.fullPlayableRadius,
       price: 4000,
       unlocked: false,

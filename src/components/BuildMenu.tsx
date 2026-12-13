@@ -95,18 +95,18 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
       aria-label="Ranch Build Menu"
       className="fixed bottom-3 left-3 right-3 z-30 pointer-events-auto select-none"
     >
-      <div className="mx-auto max-w-[1160px] rounded-3xl border-2 border-[#e6c484] bg-[#2a1c12]/96 text-[#fff6e5] shadow-[0_18px_46px_rgba(10,5,1,0.72)] overflow-hidden">
-        {/* TOP HEADER: Title, Category Tabs, Build Tools, Search & Close */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#20140c] border-b border-[#e6c484]/25">
+      <div className="storybook-panel mx-auto max-w-[1160px] rounded-3xl overflow-hidden">
+        {/* TOP HEADER: Title, Category Tabs, Search & Close */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#f3e5c7] border-b-2 border-[#c8a577]">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-[#4c301b] border border-[#f7c948]/70 flex items-center justify-center text-[#ffd24d]">
+            <div className="w-8 h-8 rounded-xl bg-[#c96636] border border-[#7a3717] flex items-center justify-center text-[#fffaf0]">
               <Hammer className="w-4 h-4" />
             </div>
             <div className="leading-none">
-              <div className="font-['Fredoka'] text-lg font-bold text-[#fff5df]">
+              <div className="font-storybook text-lg font-bold text-[#452d1b]">
                 Build Menu
               </div>
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#d5b889]">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#7d5837]">
                 {BUILD_CATALOG_LIST.length} Pieces · Press B to Toggle
               </div>
             </div>
@@ -130,8 +130,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#f7c948] bg-[#52361f] text-[#ffe59c]'
-                      : 'border-[#e6c484]/25 bg-[#322115] hover:bg-[#422c1c] text-[#e6d0ac]'
+                      ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                      : 'border-[#c8a577] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#593a21]'
                   }`}
                 >
                   <BuildCategoryIcon category={cat.id} className="w-4 h-4" />
@@ -146,8 +146,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
               onClick={() => setViewMode(viewMode === 'blueprints' ? 'catalog' : 'blueprints')}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition-colors cursor-pointer ${
                 viewMode === 'blueprints'
-                  ? 'border-[#7ee081] bg-[#244726] text-[#bdf7be]'
-                  : 'border-[#e6c484]/35 bg-[#362417] hover:bg-[#49301e] text-[#f3dfb8]'
+                  ? 'border-[#3b6b31] bg-[#63a355] text-[#fffdf5]'
+                  : 'border-[#c8a577] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#593a21]'
               }`}
             >
               <BookOpen className="w-4 h-4" />
@@ -158,7 +158,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           {/* Search & Close */}
           <div className="flex items-center gap-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#c8b08a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[#8a613b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={search}
@@ -168,7 +168,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   setSearch(e.target.value);
                 }}
                 placeholder="Search 64 pieces…"
-                className="w-[155px] pl-8 pr-2.5 py-1.5 rounded-xl bg-[#2e1f14] border border-[#e6c484]/40 text-xs font-bold text-[#fff5e2] placeholder-[#9e8666] focus:outline-none focus:border-[#f7c948]"
+                className="w-[155px] pl-8 pr-2.5 py-1.5 rounded-xl bg-[#fbf5e6] border border-[#b89365] text-xs font-bold text-[#452d1b] placeholder-[#9c7e5d] focus:outline-none focus:border-[#c96636]"
               />
             </div>
 
@@ -177,7 +177,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
               data-testid="btn-close-build-menu"
               onClick={onClose}
               aria-label="Close Build Menu"
-              className="w-8 h-8 rounded-xl border border-[#e6c484]/45 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer"
+              className="w-8 h-8 rounded-xl border border-[#b89365] bg-[#fbf5e6] hover:bg-[#e8d5b0] flex items-center justify-center text-[#4a301d] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -185,17 +185,17 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         </div>
 
         {/* BUILD TOOLS STRIP */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 bg-[#24170e] border-b border-[#e6c484]/15 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5 bg-[#f7edd6] border-b border-[#d4b68c] text-xs">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#cbb188] mr-1">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#7d5837] mr-1">
               Tools:
             </span>
             {(
               [
-                { mode: 'demolish', label: 'Demolish', icon: Trash2, tone: 'hover:bg-[#66261d]' },
-                { mode: 'move', label: `Move (${CONFIG.building.moveFee}c)`, icon: Move, tone: 'hover:bg-[#4d351e]' },
-                { mode: 'rotate', label: 'Rotate 90°', icon: RotateCw, tone: 'hover:bg-[#4d351e]' },
-                { mode: 'paint', label: 'Paint', icon: Paintbrush, tone: 'hover:bg-[#23485c]' },
+                { mode: 'demolish', label: 'Demolish', icon: Trash2 },
+                { mode: 'move', label: `Move (${CONFIG.building.moveFee}c)`, icon: Move },
+                { mode: 'rotate', label: 'Rotate 90°', icon: RotateCw },
+                { mode: 'paint', label: 'Paint', icon: Paintbrush },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -208,8 +208,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   onClick={() => onSetToolMode(t.mode)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#f7c948] bg-[#5c3d22] text-[#ffe699]'
-                      : `border-[#e6c484]/30 bg-[#322115] text-[#f0dec0] ${t.tone}`
+                      ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                      : 'border-[#c8a577] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#593a21]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -222,7 +222,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
               type="button"
               data-testid="btn-grid-mode"
               onClick={onCycleGridMode}
-              className="px-2.5 py-1 rounded-lg border border-[#e6c484]/35 bg-[#322115] hover:bg-[#442e1d] text-[11px] font-extrabold text-[#ffe5a3] cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-[#c8a577] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[11px] font-extrabold text-[#6e421b] cursor-pointer"
             >
               Grid [X]: {hud.buildGridMode.toUpperCase()}
             </button>
@@ -230,7 +230,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
 
           {/* Paint Swatches Quick Picker */}
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase text-[#c9b089]">Wall:</span>
+            <span className="text-[10px] font-extrabold uppercase text-[#7d5837]">Wall:</span>
             <div className="flex items-center gap-1">
               {CONFIG.building.wallSwatches.slice(0, 6).map((sw) => (
                 <button
@@ -240,12 +240,12 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   onClick={() => onSetPaintColors(sw.hex, hud.buildPaintRoofColor)}
                   style={{ backgroundColor: `#${sw.hex.toString(16).padStart(6, '0')}` }}
                   className={`w-4 h-4 rounded-full border-2 cursor-pointer ${
-                    hud.buildPaintWallColor === sw.hex ? 'border-[#f7c948] scale-110' : 'border-[#20140c]'
+                    hud.buildPaintWallColor === sw.hex ? 'border-[#5a3619] scale-110 ring-2 ring-[#c96636]' : 'border-[#8f6f4c]'
                   }`}
                 />
               ))}
             </div>
-            <span className="text-[10px] font-extrabold uppercase text-[#c9b089] ml-1">Roof:</span>
+            <span className="text-[10px] font-extrabold uppercase text-[#7d5837] ml-1">Roof:</span>
             <div className="flex items-center gap-1">
               {CONFIG.building.roofSwatches.slice(0, 5).map((sw) => (
                 <button
@@ -255,7 +255,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   onClick={() => onSetPaintColors(hud.buildPaintWallColor, sw.hex)}
                   style={{ backgroundColor: `#${sw.hex.toString(16).padStart(6, '0')}` }}
                   className={`w-4 h-4 rounded-full border-2 cursor-pointer ${
-                    hud.buildPaintRoofColor === sw.hex ? 'border-[#f7c948] scale-110' : 'border-[#20140c]'
+                    hud.buildPaintRoofColor === sw.hex ? 'border-[#5a3619] scale-110 ring-2 ring-[#c96636]' : 'border-[#8f6f4c]'
                   }`}
                 />
               ))}
@@ -266,12 +266,12 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         {/* MAIN BODY: Left Grid / Blueprints Book + Right 3D Preview & Material Checklist */}
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] h-[368px] min-h-0">
           {/* LEFT: Scrollable Cards OR Blueprints Book */}
-          <div className="p-3 min-h-0 overflow-y-auto border-r border-[#e6c484]/20">
+          <div className="p-3 min-h-0 overflow-y-auto border-r border-[#d4b68c] bg-[#fbf5e6]">
             {viewMode === 'blueprints' ? (
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-extrabold text-[#f7c948] pb-1 border-b border-[#e6c484]/20">
+                <div className="flex items-center justify-between text-xs font-extrabold text-[#7d491c] pb-1 border-b border-[#d4b68c]">
                   <span>Ranch Blueprints Book (Level {hud.level})</span>
-                  <span className="text-[#c9b089]">
+                  <span className="text-[#78573b]">
                     {
                       BUILD_CATALOG_LIST.filter((b) =>
                         isBuildItemUnlocked(b, hud.level, hud.allBuildUnlocked)
@@ -291,19 +291,19 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                         onClick={() => setSelectedId(b.id)}
                         className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
                           isSel
-                            ? 'border-[#f7c948] bg-[#4a311d]'
+                            ? 'border-[#c96636] bg-[#f7e2b5]'
                             : isUnl
-                              ? 'border-[#6d4f34] bg-[#362417] hover:bg-[#432d1d]'
-                              : 'border-[#4a3525] bg-[#241810] opacity-75'
+                              ? 'border-[#c8a577] bg-[#f4e8ce] hover:bg-[#ebd9b5]'
+                              : 'border-[#d6c6aa] bg-[#efe5d0] opacity-75'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="font-['Fredoka'] text-xs font-bold text-[#fff5df] truncate">
+                          <span className="font-['Fredoka'] text-xs font-bold text-[#452d1b] truncate">
                             {b.name}
                           </span>
-                          {!isUnl && <Lock className="w-3 h-3 text-[#f0a875] shrink-0" />}
+                          {!isUnl && <Lock className="w-3 h-3 text-[#b5622e] shrink-0" />}
                         </div>
-                        <div className="text-[10px] font-bold text-[#c9b089] mt-0.5">
+                        <div className="text-[10px] font-bold text-[#78573b] mt-0.5">
                           {isUnl ? 'Unlocked' : `Unlocks at Lv.${b.unlockLevel}`}
                         </div>
                       </button>
@@ -312,7 +312,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                 </div>
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-sm text-[#c7b08a] font-bold">
+              <div className="h-full flex items-center justify-center text-sm text-[#78573b] font-bold">
                 No building pieces match "{search}".
               </div>
             ) : (
@@ -333,45 +333,45 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                       }}
                       className={`p-2.5 rounded-2xl border-2 text-left flex flex-col justify-between gap-1.5 transition-colors cursor-pointer ${
                         isSel
-                          ? 'border-[#f7c948] bg-[#4c331e] shadow-[0_0_0_2px_rgba(247,201,72,0.22)]'
+                          ? 'border-[#c96636] bg-[#f7e2b5] shadow-[0_0_0_2px_rgba(201,102,54,0.18)]'
                           : isUnl
-                            ? 'border-[#6f5035] bg-[#362417] hover:bg-[#442e1d]'
-                            : 'border-[#4a3525] bg-[#241810] opacity-80'
+                            ? 'border-[#c8a577] bg-[#f4e8ce] hover:bg-[#ebd9b5]'
+                            : 'border-[#d6c6aa] bg-[#efe5d0] opacity-80'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-1">
-                        <span className="font-['Fredoka'] text-[13px] font-bold text-[#fff6df] leading-tight">
+                        <span className="font-['Fredoka'] text-[13px] font-bold text-[#452d1b] leading-tight">
                           {b.name}
                         </span>
                         {!isUnl ? (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#4f3020] text-[#f4b17e] text-[9.5px] font-extrabold shrink-0">
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#f4dbc0] text-[#9e4f1e] text-[9.5px] font-extrabold shrink-0">
                             <Lock className="w-2.5 h-2.5" /> Lv.{b.unlockLevel}
                           </span>
                         ) : (
                           <span
                             className={`w-2.5 h-2.5 rounded-full shrink-0 mt-0.5 ${
-                              check.canAfford ? 'bg-[#63c754]' : 'bg-[#e35a4b]'
+                              check.canAfford ? 'bg-[#5ea150]' : 'bg-[#cc5441]'
                             }`}
                             title={check.canAfford ? 'All materials ready' : 'Missing materials'}
                           />
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-[10px] font-bold text-[#d4ba92]">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-[#78573b]">
                         <span>
                           {b.size.width}×{b.size.depth}m
                         </span>
                         <span>{b.buildTime}s</span>
                       </div>
 
-                      <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-[#e6c484]/15">
+                      <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-[#d4b68c]">
                         {b.materials.slice(0, 3).map((m) => {
                           const have = hud.availableMaterials[m.itemId] ?? 0;
                           return (
                             <span
                               key={m.itemId}
                               className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums ${
-                                have >= m.count ? 'text-[#a3f29e]' : 'text-[#f59c90]'
+                                have >= m.count ? 'text-[#2e6b27]' : 'text-[#a83828]'
                               }`}
                             >
                               <ItemIcon kind={m.itemId} className="w-3.5 h-3.5" />
@@ -380,7 +380,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                           );
                         })}
                         {b.materials.length > 3 && (
-                          <span className="text-[9.5px] font-bold text-[#c8ae86]">
+                          <span className="text-[9.5px] font-bold text-[#78573b]">
                             +{b.materials.length - 3}
                           </span>
                         )}
@@ -393,29 +393,29 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           </div>
 
           {/* RIGHT: Live Rotating 3D Preview + Material Checklist + Pinned Crew & Build CTA */}
-          <div className="p-3 bg-[#23160d] flex flex-col min-h-0 overflow-hidden gap-2">
+          <div className="p-3 bg-[#f3e5c7] flex flex-col min-h-0 overflow-hidden gap-2">
             <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-2">
               <BuildPreviewCanvas buildId={selectedItem.id} />
 
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-['Fredoka'] text-base font-bold text-[#fff5df] leading-tight truncate">
+                  <div className="font-storybook text-base font-bold text-[#452d1b] leading-tight truncate">
                     {selectedItem.name}
                   </div>
-                  <p className="text-[11px] text-[#d5bd95] leading-snug mt-0.5">
+                  <p className="text-[11px] font-semibold text-[#6e4e34] leading-snug mt-0.5">
                     {selectedItem.description}
                   </p>
                 </div>
-                <div className="flex items-center gap-1 text-xs font-extrabold text-[#f7c948] shrink-0 tabular-nums">
+                <div className="flex items-center gap-1 text-xs font-extrabold text-[#8a5220] shrink-0 tabular-nums">
                   <CoinIcon className="w-4 h-4 text-[9px]" />
                   <span>{checklist.totalCoinValue}</span>
                 </div>
               </div>
 
-              {/* Material Checklist (Green = Enough, Red = Missing) */}
-              <div className="space-y-1 bg-[#1b110a] rounded-xl p-2 border border-[#e6c484]/20">
-                <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#d9be92]">
-                  <span>Required Materials (Inv + Nearby Chest)</span>
+              {/* Material Checklist */}
+              <div className="space-y-1 bg-[#fbf5e6] rounded-xl p-2 border border-[#c8a577]">
+                <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#78573b]">
+                  <span>Required Materials</span>
                   <span>{selectedItem.buildTime}s</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1">
@@ -424,8 +424,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                       key={item.itemId}
                       className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-lg text-[10.5px] font-bold ${
                         item.ok
-                          ? 'bg-[#1f3a20] text-[#b4f7b0]'
-                          : 'bg-[#4a1e1a] text-[#ffb8ae]'
+                          ? 'bg-[#dcf2d8] text-[#285e22]'
+                          : 'bg-[#f8dcd6] text-[#8c2d20]'
                       }`}
                     >
                       <span className="inline-flex items-center gap-1 truncate">
@@ -446,7 +446,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                   type="button"
                   data-testid="btn-craft-missing"
                   onClick={() => onCraftMissing(selectedItem.id)}
-                  className="w-full py-1.5 rounded-xl border border-[#f7c948]/65 bg-[#4f341b] hover:bg-[#664424] text-[#ffe8a3] text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-1.5 rounded-xl border border-[#b87b35] bg-[#f7e2b5] hover:bg-[#efd298] text-[#6e3d14] text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Wrench className="w-3.5 h-3.5" />
                   Craft Missing Materials ({craftPlan.steps.length} recipe{craftPlan.steps.length > 1 ? 's' : ''})
@@ -455,14 +455,14 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
             </div>
 
             {/* Pinned Bottom Footer: Worker Crew Tier + Primary Place CTA */}
-            <div className="shrink-0 pt-2 border-t border-[#e6c484]/20 space-y-2">
+            <div className="shrink-0 pt-2 border-t border-[#d4b68c] space-y-2">
               <div>
-                <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#d9be92] mb-1">
+                <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#78573b] mb-1">
                   <span className="inline-flex items-center gap-1">
                     <Users className="w-3 h-3" /> Builders
                   </span>
                   {hud.instantBuild && (
-                    <span className="text-[#9cf29e] inline-flex items-center gap-0.5">
+                    <span className="text-[#2f7528] inline-flex items-center gap-0.5">
                       <Sparkles className="w-3 h-3" /> Instant Build ON
                     </span>
                   )}
@@ -476,12 +476,12 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                       onClick={() => onSetWorkerTier(idx)}
                       className={`py-1 px-1 rounded-lg border text-center leading-tight cursor-pointer ${
                         hud.buildWorkerTier === idx
-                          ? 'border-[#f7c948] bg-[#55381f] text-[#ffe59c]'
-                          : 'border-[#e6c484]/25 bg-[#312014] hover:bg-[#3f2a1b] text-[#dfd0b4]'
+                          ? 'border-[#7a3717] bg-[#c96636] text-[#fffaf0]'
+                          : 'border-[#c8a577] bg-[#fbf5e6] hover:bg-[#efe0c0] text-[#593a21]'
                       }`}
                     >
                       <div className="text-[10px] font-extrabold">{idx === 0 ? 'Solo' : `${idx} Crew`}</div>
-                      <div className="text-[9px] font-bold text-[#c7ae87]">
+                      <div className={`text-[9px] font-bold ${hud.buildWorkerTier === idx ? 'text-[#fde8cf]' : 'text-[#78573b]'}`}>
                         {tier.fee === 0 ? 'Free' : `${tier.fee}c`}
                       </div>
                     </button>
@@ -496,8 +496,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
                 onClick={() => onSelectBlueprint(selectedItem.id)}
                 className={`w-full py-2 px-3 rounded-2xl border-2 font-['Fredoka'] text-sm font-bold transition-colors ${
                   canStartBuild
-                    ? 'border-[#fff0bd] bg-[#469b4b] hover:bg-[#52ad57] text-[#fffdf5] shadow-[0_3px_0_#245928] cursor-pointer'
-                    : 'border-[#5c4634] bg-[#36271c] text-[#9b8770] cursor-not-allowed'
+                    ? 'border-[#3b6b31] bg-[#63a355] hover:bg-[#559247] text-[#fffdf5] shadow-[0_3px_0_#3b6b31] cursor-pointer'
+                    : 'border-[#c8b89d] bg-[#e3d4b8] text-[#8f7c64] cursor-not-allowed'
                 }`}
               >
                 {!unlocked

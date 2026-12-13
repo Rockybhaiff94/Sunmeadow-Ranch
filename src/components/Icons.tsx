@@ -7,87 +7,87 @@ import type { ItemId } from '../game/config';
  */
 export const RanchTitleLockup: React.FC = () => (
   <svg
-    viewBox="0 0 420 132"
+    viewBox="0 0 420 138"
     className="w-full max-w-[390px] h-auto select-none"
     role="img"
     aria-label="Sunmeadow Ranch"
   >
     <defs>
       <filter id="ranch-shadow" x="-10%" y="-10%" width="120%" height="130%">
-        <feDropShadow dx="0" dy="4" stdDeviation="3" floodColor="#23160c" floodOpacity="0.45" />
+        <feDropShadow dx="0" dy="5" stdDeviation="4" floodColor="#4a2e16" floodOpacity="0.28" />
       </filter>
     </defs>
 
     <g filter="url(#ranch-shadow)">
-      <circle cx="210" cy="40" r="24" fill="#f7c948" stroke="#3c2614" strokeWidth="3" />
+      {/* Pastel sun & little storybook barn crest */}
+      <circle cx="210" cy="40" r="24" fill="#f7d56e" stroke="#6b482e" strokeWidth="2.8" />
       <path
-        d="M174 44 L196 44 L210 26 L224 44 L246 44"
+        d="M174 46 L195 46 L210 26 L225 46 L246 46"
         fill="none"
-        stroke="#3c2614"
-        strokeWidth="3"
+        stroke="#6b482e"
+        strokeWidth="2.8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <polygon
-        points="196,44 202,31 210,25 218,31 224,44"
-        fill="#c93b2b"
-        stroke="#3c2614"
-        strokeWidth="2.5"
+        points="195,46 201,32 210,25 219,32 225,46"
+        fill="#cc5943"
+        stroke="#6b482e"
+        strokeWidth="2.4"
         strokeLinejoin="round"
       />
-      <rect x="206" y="34" width="8" height="10" fill="#f6efe2" stroke="#3c2614" strokeWidth="1.5" />
+      <rect x="206" y="36" width="8" height="10" fill="#fbf5e6" stroke="#6b482e" strokeWidth="1.5" />
 
+      {/* Warm cream parchment ribbon */}
       <rect
-        x="18"
-        y="44"
-        width="384"
-        height="72"
-        rx="18"
-        fill="#3a2617"
-        stroke="#f3d69b"
-        strokeWidth="3.5"
+        x="16"
+        y="46"
+        width="388"
+        height="76"
+        rx="20"
+        fill="#fbf5e6"
+        stroke="#6b482e"
+        strokeWidth="3.2"
       />
       <rect
-        x="26"
-        y="52"
-        width="368"
-        height="56"
-        rx="12"
-        fill="#4d331f"
-        stroke="#7a5332"
-        strokeWidth="1.5"
+        x="24"
+        y="54"
+        width="372"
+        height="60"
+        rx="14"
+        fill="#f6ebd2"
+        stroke="#c8a577"
+        strokeWidth="1.6"
       />
-      <circle cx="38" cy="64" r="3" fill="#e8ba54" />
-      <circle cx="382" cy="64" r="3" fill="#e8ba54" />
-      <circle cx="38" cy="96" r="3" fill="#e8ba54" />
-      <circle cx="382" cy="96" r="3" fill="#e8ba54" />
+      {/* Corner botanical brass rivets */}
+      <circle cx="38" cy="66" r="3" fill="#c98542" stroke="#6b482e" strokeWidth="1" />
+      <circle cx="382" cy="66" r="3" fill="#c98542" stroke="#6b482e" strokeWidth="1" />
+      <circle cx="38" cy="102" r="3" fill="#c98542" stroke="#6b482e" strokeWidth="1" />
+      <circle cx="382" cy="102" r="3" fill="#c98542" stroke="#6b482e" strokeWidth="1" />
 
       <text
         x="210"
-        y="84"
+        y="87"
         textAnchor="middle"
-        fill="#fff6df"
-        stroke="#27170b"
-        strokeWidth="4.5"
-        paintOrder="stroke fill"
-        fontFamily="Fredoka, Nunito, sans-serif"
+        fill="#4a2e1a"
+        fontFamily="Fraunces, Fredoka, Georgia, serif"
         fontWeight="700"
-        fontSize="36"
+        fontSize="35"
         letterSpacing="1.2"
       >
         SUNMEADOW
       </text>
       <text
         x="210"
-        y="102"
+        y="106"
         textAnchor="middle"
-        fill="#f6cb60"
+        fill="#9b5c2c"
         fontFamily="Nunito, sans-serif"
         fontWeight="800"
-        fontSize="12.5"
-        letterSpacing="5.5"
+        fontSize="12"
+        letterSpacing="5.2"
       >
-        RANCH SIMULATOR
+        STORYBOOK RANCH
       </text>
     </g>
   </svg>

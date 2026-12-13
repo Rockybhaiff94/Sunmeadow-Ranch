@@ -33,26 +33,26 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
       data-testid="building-info-panel"
       data-ui-interactive="true"
       aria-label="Building Inspector"
-      className="fixed top-20 right-4 z-30 w-[312px] pointer-events-auto select-none rounded-3xl border-2 border-[#e6c484] bg-[#2a1c12]/96 text-[#fff6e5] p-4 shadow-[0_18px_40px_rgba(10,5,1,0.68)]"
+      className="storybook-panel fixed top-20 right-4 z-30 w-[312px] pointer-events-auto select-none rounded-3xl p-4"
     >
-      <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#e6c484]/25">
+      <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#d4b68c]">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h2 className="font-['Fredoka'] text-lg font-bold text-[#fff5df] truncate">
+            <h2 className="font-storybook text-lg font-bold text-[#452d1b] truncate">
               {info.name}
             </h2>
-            <span className="px-1.5 py-0.5 rounded bg-[#4b321e] text-[#f7c948] text-[10px] font-extrabold shrink-0">
+            <span className="px-1.5 py-0.5 rounded bg-[#efe0c2] border border-[#c8a577] text-[#8a5220] text-[10px] font-extrabold shrink-0">
               Lv.{info.level}
             </span>
           </div>
-          <p className="text-[11px] font-bold text-[#d5bd95] mt-0.5">{info.capacityLabel}</p>
+          <p className="text-[11px] font-bold text-[#78573b] mt-0.5">{info.capacityLabel}</p>
         </div>
         <button
           type="button"
           data-testid="btn-close-building-info"
           onClick={onClose}
           aria-label="Close Building Info"
-          className="w-8 h-8 rounded-xl border border-[#e6c484]/40 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer shrink-0"
+          className="w-8 h-8 rounded-xl border border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] flex items-center justify-center text-[#4a301d] cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
@@ -61,20 +61,20 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
       {/* Condition & Construction Progress */}
       <div className="mt-2.5 space-y-2">
         <div className="flex items-center justify-between text-xs font-extrabold">
-          <span className="text-[#d7ba8c]">Condition</span>
-          <span className="text-[#9cf29e] tabular-nums">{info.conditionPct}%</span>
+          <span className="text-[#78573b]">Condition</span>
+          <span className="text-[#3e7d36] tabular-nums">{info.conditionPct}%</span>
         </div>
 
         {info.status === 'constructing' && (
-          <div className="p-2.5 rounded-2xl bg-[#1f140c] border border-[#f7c948]/45 space-y-1.5">
+          <div className="p-2.5 rounded-2xl bg-[#f3e5c7] border border-[#c8a577] space-y-1.5">
             <div className="flex items-center justify-between text-xs font-extrabold">
-              <span className="text-[#ffe494]">{info.stageLabel}</span>
-              <span className="tabular-nums text-[#fff6df]">{info.progressPct}%</span>
+              <span className="text-[#7d491c]">{info.stageLabel}</span>
+              <span className="tabular-nums text-[#452d1b]">{info.progressPct}%</span>
             </div>
-            <div className="h-2 rounded-full bg-[#120b06] overflow-hidden">
+            <div className="h-2 rounded-full bg-[#e3d0ab] overflow-hidden">
               <div
                 style={{ width: `${info.progressPct}%` }}
-                className="h-full bg-[#f7c948] transition-all"
+                className="h-full bg-[#c97e2c] transition-all"
               />
             </div>
             <button
@@ -84,8 +84,8 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
               onClick={() => onSkip(info.instanceId)}
               className={`w-full py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 ${
                 coins >= info.skipCostCoins
-                  ? 'bg-[#d95b2b] hover:bg-[#e56838] text-[#fffdf5] cursor-pointer'
-                  : 'bg-[#3d2d20] text-[#8f7b65] cursor-not-allowed'
+                  ? 'bg-[#c96636] hover:bg-[#d87342] text-[#fffdf5] cursor-pointer'
+                  : 'bg-[#e3d4b8] text-[#9b866c] cursor-not-allowed'
               }`}
             >
               <FastForward className="w-3.5 h-3.5" />
@@ -96,8 +96,8 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
 
         {/* Upgrade Section */}
         {info.status === 'complete' && info.upgradeToName && (
-          <div className="p-2.5 rounded-2xl bg-[#1f140c] border border-[#e6c484]/30 space-y-1.5">
-            <div className="text-[11px] font-extrabold text-[#f7c948] flex items-center gap-1">
+          <div className="p-2.5 rounded-2xl bg-[#f3e5c7] border border-[#c8a577] space-y-1.5">
+            <div className="text-[11px] font-extrabold text-[#7d491c] flex items-center gap-1">
               <ArrowUpCircle className="w-3.5 h-3.5" />
               Upgrade to {info.upgradeToName}
             </div>
@@ -106,7 +106,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
                 <div
                   key={m.itemId}
                   className={`flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    m.have >= m.need ? 'bg-[#1f3a20] text-[#b4f7b0]' : 'bg-[#4a1e1a] text-[#ffb8ae]'
+                    m.have >= m.need ? 'bg-[#dcf2d8] text-[#285e22]' : 'bg-[#f8dcd6] text-[#8c2d20]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1 truncate">
@@ -126,8 +126,8 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
               onClick={onUpgrade}
               className={`w-full py-1.5 rounded-xl text-xs font-extrabold ${
                 info.canUpgrade
-                  ? 'bg-[#469b4b] hover:bg-[#52ad57] text-[#fffdf5] cursor-pointer'
-                  : 'bg-[#3d2d20] text-[#8f7b65] cursor-not-allowed'
+                  ? 'bg-[#63a355] hover:bg-[#559247] text-[#fffdf5] cursor-pointer'
+                  : 'bg-[#e3d4b8] text-[#9b866c] cursor-not-allowed'
               }`}
             >
               {info.canUpgrade ? `Upgrade to ${info.upgradeToName}` : info.upgradeReason ?? 'Cannot Upgrade'}
@@ -137,9 +137,9 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
 
         {/* Paint Swatches */}
         {info.supportsPaint && info.status === 'complete' && (
-          <div className="p-2.5 rounded-2xl bg-[#1f140c] border border-[#e6c484]/25 space-y-1.5">
-            <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#d9be92] flex items-center gap-1">
-              <Paintbrush className="w-3.5 h-3.5 text-[#7dd3fc]" /> Paint Wall &amp; Roof
+          <div className="p-2.5 rounded-2xl bg-[#f3e5c7] border border-[#c8a577] space-y-1.5">
+            <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#6e4b2c] flex items-center gap-1">
+              <Paintbrush className="w-3.5 h-3.5 text-[#4987ab]" /> Paint Wall &amp; Roof
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               {CONFIG.building.wallSwatches.map((sw) => (
@@ -151,12 +151,12 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
                   onClick={() => onPaint(sw.hex, info.roofColor)}
                   style={{ backgroundColor: `#${sw.hex.toString(16).padStart(6, '0')}` }}
                   className={`w-5 h-5 rounded-full border-2 cursor-pointer ${
-                    info.wallColor === sw.hex ? 'border-[#f7c948] scale-110' : 'border-[#20140c]'
+                    info.wallColor === sw.hex ? 'border-[#5a3619] scale-110 ring-2 ring-[#d98932]' : 'border-[#8f6f4c]'
                   }`}
                 />
               ))}
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-[#e6c484]/15">
+            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-[#d4b68c]">
               {CONFIG.building.roofSwatches.map((sw) => (
                 <button
                   key={sw.hex}
@@ -166,7 +166,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
                   onClick={() => onPaint(info.wallColor, sw.hex)}
                   style={{ backgroundColor: `#${sw.hex.toString(16).padStart(6, '0')}` }}
                   className={`w-5 h-5 rounded-full border-2 cursor-pointer ${
-                    info.roofColor === sw.hex ? 'border-[#f7c948] scale-110' : 'border-[#20140c]'
+                    info.roofColor === sw.hex ? 'border-[#5a3619] scale-110 ring-2 ring-[#d98932]' : 'border-[#8f6f4c]'
                   }`}
                 />
               ))}
@@ -183,8 +183,8 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
             onClick={onMove}
             className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1 ${
               coins >= info.moveFee
-                ? 'border-[#e6c484]/45 bg-[#3c2818] hover:bg-[#523722] text-[#fff3dc] cursor-pointer'
-                : 'border-[#4a392b] bg-[#2a1d13] text-[#84725e] cursor-not-allowed'
+                ? 'border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] text-[#4a301d] cursor-pointer'
+                : 'border-[#d6c6aa] bg-[#efe5d2] text-[#a38e73] cursor-not-allowed'
             }`}
           >
             <Move className="w-3.5 h-3.5" /> Move ({info.moveFee}c)
@@ -194,7 +194,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
             type="button"
             data-testid="btn-info-rotate"
             onClick={onRotate}
-            className="py-2 px-2.5 rounded-xl border border-[#e6c484]/45 bg-[#3c2818] hover:bg-[#523722] text-[#fff3dc] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+            className="py-2 px-2.5 rounded-xl border border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] text-[#4a301d] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
             <RotateCw className="w-3.5 h-3.5" /> Rotate 90°
           </button>
@@ -206,12 +206,12 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
               type="button"
               data-testid="btn-info-demolish"
               onClick={onDemolish}
-              className="w-full py-2 px-3 rounded-xl border border-[#e87966]/55 bg-[#66231a] hover:bg-[#7d2b20] text-[#ffe8e3] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2 px-3 rounded-xl border border-[#b5483a] bg-[#cc5a47] hover:bg-[#b84a38] text-[#fffaf5] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" /> Demolish (Refunds 65% Materials)
             </button>
             {info.refundSummary.length > 0 && (
-              <div className="mt-1 text-[10px] text-[#c7b08a] text-center">
+              <div className="mt-1 text-[10px] font-bold text-[#78573b] text-center">
                 Returns:{' '}
                 {info.refundSummary
                   .slice(0, 3)
