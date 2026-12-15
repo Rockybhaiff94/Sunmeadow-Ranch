@@ -53,7 +53,7 @@ export function LandMapModal({
           <div>
             <h2 className="font-serif text-2xl font-bold text-[#3f2915]">Sunmeadow Valley Land Map</h2>
             <p className="text-xs font-semibold text-[#6e5134]">
-              Owned Plots: {ownedCount} / {plots.length} &nbsp;•&nbsp; Treasury: {coins}g &nbsp;•&nbsp; Ranch Level {level}
+              Owned Plots: {ownedCount} / {plots.length} &nbsp;•&nbsp; Treasury: ${coins} &nbsp;•&nbsp; Ranch Level {level}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -116,7 +116,7 @@ export function LandMapModal({
                       )}
                       {plot.status === 'for_sale' && (
                         <span className="rounded bg-[#8a4d11] px-1.5 py-0.5 text-[10px] font-extrabold text-[#fff8e6]">
-                          {plot.price}g
+                          ${plot.price}
                         </span>
                       )}
                       {plot.status === 'locked' && (
@@ -216,7 +216,7 @@ export function LandMapModal({
                             {info.name}
                           </span>
                           <span className="text-[11px] opacity-85">
-                            {t === 1 ? 'Base' : `${info.upgradeCost}g`}
+                            {t === 1 ? 'Base' : `$${info.upgradeCost}`}
                           </span>
                         </div>
                       );
@@ -232,7 +232,7 @@ export function LandMapModal({
                     {confirmBuyId === selected.id ? (
                       <div className="space-y-2 rounded-lg border border-[#b47f2f] bg-[#fcedc4] p-2.5">
                         <p className="text-xs font-bold text-[#5d3b0e]">
-                          Buy <strong>{selected.name}</strong> for <strong>{selected.price}g</strong>?
+                          Buy <strong>{selected.name}</strong> for <strong>${selected.price}</strong>?
                         </p>
                         <div className="flex gap-2">
                           <button
@@ -263,8 +263,8 @@ export function LandMapModal({
                         className="w-full rounded-lg bg-[#427d3a] px-4 py-2.5 text-sm font-extrabold text-white shadow hover:bg-[#366a2f] disabled:cursor-not-allowed disabled:bg-[#a9a192]"
                       >
                         {coins >= selected.price
-                          ? `Buy Land Plot — ${selected.price}g`
-                          : `Need ${selected.price}g (You have ${coins}g)`}
+                          ? `Buy Land Plot — $${selected.price}`
+                          : `Need $${selected.price} (You have $${coins})`}
                       </button>
                     )}
                   </>
@@ -277,7 +277,7 @@ export function LandMapModal({
                     onClick={() => onUpgradePlot(selected.id as LandPlotId)}
                     className="w-full rounded-lg bg-[#c47a27] px-4 py-2.5 text-sm font-extrabold text-white shadow hover:bg-[#a9661d] disabled:cursor-not-allowed disabled:bg-[#a9a192]"
                   >
-                    Upgrade to Tier {selected.tier + 1} ({LAND_TIER_INFO[(selected.tier + 1) as 2 | 3 | 4].name}) — {selected.upgradePrice}g
+                    Upgrade to Tier {selected.tier + 1} ({LAND_TIER_INFO[(selected.tier + 1) as 2 | 3 | 4].name}) — ${selected.upgradePrice}
                   </button>
                 )}
 

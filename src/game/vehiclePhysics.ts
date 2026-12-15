@@ -228,7 +228,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     hitchOffsetZ: -2.05,
     cargoSlots: 10,
     combineTankCapacity: 0,
-    price: 1400,
+    price: 1850,
     sellRefundRatio: 0.65,
     unlockLevel: 3,
     engineBasePitch: 82,
@@ -268,7 +268,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     hitchOffsetZ: -2.18,
     cargoSlots: 0,
     combineTankCapacity: 0,
-    price: 1900,
+    price: 3200,
     sellRefundRatio: 0.65,
     unlockLevel: 4,
     engineBasePitch: 52,
@@ -308,7 +308,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     hitchOffsetZ: -2.6,
     cargoSlots: 18,
     combineTankCapacity: 0,
-    price: 2400,
+    price: 4800,
     sellRefundRatio: 0.65,
     unlockLevel: 4,
     engineBasePitch: 58,
@@ -348,7 +348,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     hitchOffsetZ: -2.6,
     cargoSlots: 0,
     combineTankCapacity: 24,
-    price: 3800,
+    price: 12500,
     sellRefundRatio: 0.65,
     unlockLevel: 5,
     engineBasePitch: 46,
@@ -388,7 +388,7 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     hitchOffsetZ: -2.4,
     cargoSlots: 12,
     combineTankCapacity: 0,
-    price: 3200,
+    price: 8900,
     sellRefundRatio: 0.65,
     unlockLevel: 4,
     engineBasePitch: 48,
@@ -591,7 +591,7 @@ export function stepVehicleKinematics(
     const boostMult = isBoosting ? spec.boostFuelMultiplier : 1;
     const burnFactor = 0.08 + throttleIntensity * 0.92;
     // Reduced rolling resistance along the surfaced highway.
-    const resistance = state.z >= 98 && state.z < 1400 && Math.abs(state.x-road(state.z)) < 6 ? 0.7 : 1;
+    const resistance = state.z >= 98 && state.z < 350 && Math.abs(state.x-road(state.z)) < 6 ? 0.7 : 1;
     state.fuel = Math.max(0, state.fuel - spec.fuelUseRate * burnFactor * boostMult * dt * resistance);
   } else if (spec.isHorseDrawn) {
     throttleIntensity = Math.min(1, Math.abs(state.speed) / Math.max(1, spec.maxSpeed));

@@ -50,6 +50,7 @@ export interface RanchSaveData {
   digTerrain?: SerializedDigTerrain;
   forestry?: SerializedForestry;
   lanternOn?: boolean;
+  cityCenterZ?: number;
   travel?: import("./regions").Travel;
   chainsawFuel?: number;
 }
@@ -74,7 +75,18 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
     if (typeof parsed.coins !== 'number' || !Number.isFinite(parsed.coins)) return null;
     if (typeof parsed.totalMinutes !== 'number' || !Number.isFinite(parsed.totalMinutes)) return null;
     if (!Array.isArray(parsed.inventorySlots) || !Array.isArray(parsed.plots)) return null;
+    // Map old Bellwater positions once, retaining the same street and doorway.
+    if(parsed.cityCenterZ===undefined) {
+      const inOldCity=(x:number,z:number)=>Math.abs(x)<=150 && z>=1350 && z<=1650;
+      if(typeof parsed.playerX==="number" && typeof parsed.playerZ==="number" && inOldCity(parsed.playerX,parsed.playerZ)) parsed.playerZ-=1050;
+      if(Array.isArray(parsed.vehicles)) for(const v of parsed.vehicles) {
+        if(v && inOldCity(v.x,v.z)) v.z-=1050;
+      }
+      const waypoint=parsed.travel?.waypoint;
+      if(waypoint && inOldCity(waypoint.x,waypoint.z)) waypoint.z-=1050;
+    }
     return {
+      cityCenterZ:450,
       version: 8,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
       coins: Math.max(0, Math.round(parsed.coins)),

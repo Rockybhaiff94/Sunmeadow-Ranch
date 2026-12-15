@@ -23,7 +23,7 @@ export interface FarmPlotData {
 
 export interface SerializedPlotData {
   id: string;
-  // Only player-placed squares need coordinates. Starter plots keep their original IDs.
+  removed?: boolean;
   placed?: { x: number; z: number; quarterTurn: boolean };
   state: PlotState;
   cropId: CropId | null;
@@ -224,6 +224,9 @@ export class FarmFieldManager {
    * Expandable field builder: creates a `cols × rows` grid of independent interactive plots
    * centered at (centerX, centerZ). Starts every plot as untouched grass-covered ground.
    */
+  private starterLayout?: [number,number,number,number];
+  private starterDefaults:FarmPlotData[]=[];
+
   public createField(
     fieldId: string,
     centerX: number,
@@ -231,6 +234,7 @@ export class FarmFieldManager {
     cols: number,
     rows: number
   ): FarmPlotData[] {
+    if(fieldId==="starter") { this.starterLayout=[centerX,centerZ,cols,rows]; this.starterDefaults=[]; }
     const created: FarmPlotData[] = [];
     const { geo } = this.mats;
     const size = CONFIG.farming.plotSize;
@@ -335,6 +339,7 @@ export class FarmFieldManager {
           bounceTimer: 0,
         };
         this.plots.push(vis);
+        if(fieldId==="starter") this.starterDefaults.push({...data});
         created.push(data);
       }
     }
@@ -359,7 +364,8 @@ export class FarmFieldManager {
   public addPlot(x: number, z: number, quarterTurn = false): FarmPlotData | null {
     if (!Number.isFinite(x) || !Number.isFinite(z) ||
         this.plots.some(({data: p}) => Math.abs(x-p.x) < 2.12 && Math.abs(z-p.z) < 2.12)) return null;
-    const field = `placed-${Math.round(x*100)}-${Math.round(z*100)}`;
+    let field = `placed-${Math.round(x*100)}-${Math.round(z*100)}`;
+    while(this.plots.some(v=>v.data.fieldId===field)) field+="-new";
     const [p] = this.createField(field, x, z, 1, 1);
     const visual = this.plots[this.plots.length - 1];
     visual.root.rotation.y = quarterTurn ? Math.PI / 2 : 0;
@@ -369,10 +375,26 @@ export class FarmFieldManager {
     return p;
   }
 
+  public transformPlot(id:string,x:number,z:number,quarterTurn:boolean) {
+    const v=this.plots.find(p=>p.data.id===id);
+    if(!v || !Number.isFinite(x) || !Number.isFinite(z) ||
+      this.plots.some(p=>p!==v && Math.abs(p.data.x-x)<2.12 && Math.abs(p.data.z-z)<2.12)) return false;
+    this.positionPlot(v,x,z,quarterTurn);
+    return true;
+  }
+
+  private positionPlot(v:FarmPlotVisual,x:number,z:number,quarterTurn:boolean) {
+    v.data.x=x;
+    v.data.z=z;
+    v.root.position.set(x,getTerrainHeight(x,z),z);
+    v.root.rotation.y=quarterTurn ? Math.PI/2 : 0;
+    followGrade(v.root);
+  }
+
   public removePlot(id: string): boolean {
     const i = this.plots.findIndex(p => p.data.id === id);
     const pv = this.plots[i];
-    if (!pv || !pv.data.fieldId.startsWith('placed-') || pv.data.cropId) return false;
+    if (!pv || pv.data.cropId) return false;
     this.releasePlot(i);
     return true;
   }
@@ -389,8 +411,9 @@ export class FarmFieldManager {
 
   private clearPlacedPlots(): void {
     for (let i = this.plots.length - 1; i >= 0; i--) {
-      if (this.plots[i].data.fieldId.startsWith('placed-')) this.releasePlot(i);
+      if (this.plots[i].data.fieldId.startsWith('placed-') || this.plots[i].data.fieldId==='starter') this.releasePlot(i);
     }
+    if(this.starterLayout) this.createField('starter',...this.starterLayout);
   }
 
   /** Creates cuttable tall grass patches inside the starter yard for Sickle -> Hay gathering. */
@@ -656,9 +679,9 @@ export class FarmFieldManager {
   }
 
   public serializePlots(): SerializedPlotData[] {
-    return this.plots.map((pv) => ({
+    const result: SerializedPlotData[]=this.plots.map((pv) => ({
       id: pv.data.id,
-      placed: pv.data.fieldId.startsWith('placed-')
+      placed: pv.data.fieldId==='starter' || pv.data.fieldId.startsWith('placed-')
         ? { x: pv.data.x, z: pv.data.z, quarterTurn: pv.root.rotation.y !== 0 }
         : undefined,
       state: pv.data.state,
@@ -668,12 +691,21 @@ export class FarmFieldManager {
       water: pv.data.water,
       dryMinutes: pv.data.dryMinutes,
     }));
+    for(const p of this.starterDefaults) if(!this.plots.some(v=>v.data.id===p.id)) result.push({...p,removed:true});
+    return result;
   }
 
   public loadPlots(saved: readonly SerializedPlotData[]): void {
     this.clearPlacedPlots();
     for (const p of saved) {
-      if (p.placed && p.id.startsWith('placed-')) this.addPlot(p.placed.x, p.placed.z, p.placed.quarterTurn);
+      const starter=this.plots.find(v=>v.data.id===p.id && v.data.fieldId==='starter');
+      if(starter && p.removed) this.removePlot(p.id);
+      else if(starter && p.placed) this.positionPlot(starter,p.placed.x,p.placed.z,p.placed.quarterTurn);
+    }
+    for(const p of saved) {
+      if(!p.placed || !p.id.startsWith('placed-')) continue;
+      const added=this.addPlot(p.placed.x,p.placed.z,p.placed.quarterTurn);
+      if(added) {added.id=p.id; added.fieldId=p.id.replace(/-r0-c0$/,'');}
     }
     const map = new Map(saved.map((p) => [p.id, p]));
     for (const pv of this.plots) {

@@ -76,7 +76,7 @@ export function getTerrainHeight(x: number, z: number): number {
   if (dist > 94) {
     const r=biome(x,z);
     const roadDistance=Math.abs(x-road(z));
-    if(z>=94 && z<=1355 && roadDistance<7) return 0;
+    if(z>=94 && z<=305 && roadDistance<7) return 0;
     if(r.id==='city')return 0;
     const shore=Math.abs(z-river(x))-width(x);
     const pond=Math.hypot(x-134,z-786)-32;
@@ -89,7 +89,7 @@ export function getTerrainHeight(x: number, z: number): number {
     const [l,t,right,b]=r.bounds;
     const amp=r.amplitude*ramp(Math.min(x-l,z-t,right-x,b-z)/52);
     const y=amp*(.54+.52*smoothNoise2D(x,z))*ramp(Math.min(shore,pond,1860-z)/24)
-      *(z>94&&z<1355?ramp((roadDistance-7)/20):1)+Math.max(0,edge)*.78;
+      *(z>94&&z<305?ramp((roadDistance-7)/20):1)+Math.max(0,edge)*.78;
     const blend=ramp((dist-94)/32);
     const foothills=5*Math.exp(-(((dist-150)/32)**2))*ramp((Math.abs(x)-10)/30);
     return (y+foothills)*blend+(1-blend)*computeRawHillsHeight(x,z,Math.min(dist,110));

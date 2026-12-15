@@ -645,7 +645,7 @@ export class InputManager {
     if (e.button === 0) {
       const wantLock =
         this.controls.pointerLock || (this.pointerLockFirstPerson && this.isFirstPersonQuery());
-      if (wantLock && !this.pointerLocked) {
+      if (wantLock && !this.pointerLocked && !this.isPlacementModeQuery() && !this.isBuildMenuOpenQuery()) {
         this.requestPointerLock();
       }
       this.pending.leftClick = true;

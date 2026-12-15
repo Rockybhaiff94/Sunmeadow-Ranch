@@ -171,7 +171,7 @@ export class LandBoundaryVisuals {
 
     ctx.fillStyle = status === 'for_sale' ? '#2e6a2e' : '#665e54';
     ctx.font = '700 28px Georgia, serif';
-    ctx.fillText(`${plot.price}g`, 128, 114);
+    ctx.fillText(`$${plot.price}`, 128, 114);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;

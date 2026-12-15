@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import { nearbyEditable, pickEditable } from './selection';
+import { StructureManager } from './ranchStructures';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMaterialLibrary } from './materials';
@@ -81,4 +84,52 @@ test('path stamps resize independently, rotate, persist and charge expansion onl
   m.resizePath('width',1);
   assert.equal(m.pathSize,undefined);
   m.dispose();
+});
+
+
+
+test('a roof click selects the visible cabin, then demolition removes it once',()=>{
+  const m=createManager();
+  const cabin=m.spawnSite('small_cabin',0,0,0,{instant:true,workerCount:0})!;
+  const y=cabin.root.position.y;
+  const ray=new THREE.Raycaster(new THREE.Vector3(0,y+6,10),new THREE.Vector3(0,-.4,-1).normalize());
+  assert.equal(pickEditable(m.sites,ray)?.instanceId,cabin.instanceId);
+  assert.equal(nearbyEditable(m.sites,0,1)?.instanceId,cabin.instanceId);
+  assert.equal(nearbyEditable(m.sites,30,30),null);
+  assert.ok(m.startDemolish(cabin.instanceId));
+  assert.equal(m.startDemolish(cabin.instanceId),null);
+  assert.equal(pickEditable(m.sites,ray),null);
+  for(let i=0;i<100;i++)m.update(.05,i*.05,0,0);
+  assert.equal(m.sites.length,0);
+  assert.equal(m.serialize().length,0);
+  m.dispose();
+});
+
+test('pinned scaling ignores pointer travel and cancel restores the path',()=>{
+  const m=createManager();
+  const road=m.spawnSite('stone_road',2,4,0,{instant:true,workerCount:0})!;
+  m.startPlacement(road.buildId,road.instanceId);
+  m.pinPathForScaling();
+  m.resizePath('depth',1);
+  const state=m.updatePlacementCursor(20,30,context,false,false)!;
+  assert.equal(state.scaling,true);
+  assert.deepEqual([m.cursorX,m.cursorZ],[2,4]);
+  assert.equal(road.modelGroup.visible,false);
+  m.cancelPlacement();
+  assert.equal(road.modelGroup.visible,true);
+  assert.equal(road.def.size.depth,3);
+  m.dispose();
+});
+
+test('livestock structures share picking, preserve identity on move and can be removed',()=>{
+  const m=new StructureManager(createMaterialLibrary(1));
+  const coop=m.placeStructure('chicken_coop',0,0);
+  const ray=new THREE.Raycaster(new THREE.Vector3(0,9,-.5),new THREE.Vector3(0,-1,0));
+  assert.equal(pickEditable(m.structures,ray)?.instanceId,coop.instanceId);
+  const moved=m.relocate(coop,6,2,Math.PI/2);
+  assert.equal(moved.instanceId,coop.instanceId);
+  assert.equal(m.structures.length,1);
+  assert.equal(pickEditable(m.structures,ray),null);
+  m.removePlaced(moved);
+  assert.equal(m.serializeAll().length,0);
 });

@@ -93,10 +93,10 @@ export const RanchTitleLockup: React.FC = () => (
   </svg>
 );
 
-export const CoinIcon: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
+export const CashIcon: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
   <span
     aria-hidden="true"
-    className={`inline-flex items-center justify-center rounded-full border-2 border-[#7b4c08] bg-[#f7c948] shadow-[inset_0_2px_0_#fff3b0,0_2px_0_rgba(32,18,6,0.45)] font-extrabold text-[#7a4b06] text-[12px] leading-none shrink-0 ${className}`}
+    className={`inline-flex items-center justify-center rounded-[4px] border-2 border-[#215636] bg-[#39894f] shadow-[inset_0_0_0_1px_#95d38a] font-black text-[#f1ffe9] text-[12px] leading-none shrink-0 ${className}`}
   >
     $
   </span>

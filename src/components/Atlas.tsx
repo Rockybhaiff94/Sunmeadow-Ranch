@@ -4,7 +4,7 @@ import {getCityRoadCenterX} from '../game/terrain'
 import {CITY_BUILDINGS as buildings,CITY_STREETS,CITY_STOP} from '../game/city'
 import type {RanchGame} from '../game/game'
 import './atlas.css'
-const highway=Array.from({length:330},(_,i)=>{const z=43+i*4;return [z<98?getCityRoadCenterX(z):road(z),z]})
+const highway=Array.from({length:65},(_,i)=>{const z=43+i*4;return [z<98?getCityRoadCenterX(z):road(z),z]})
 const bank=Array.from({length:193},(_,i)=>i*8-768)
 const channel=bank.map(x=>[x,river(x)-width(x)]).concat([...bank].reverse().map(x=>[x,river(x)+width(x)]))
 const path=(a:number[][])=>'M'+a.map(v=>v.join(',')).join('L')

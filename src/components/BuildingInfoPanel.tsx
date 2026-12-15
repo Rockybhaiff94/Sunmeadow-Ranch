@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowUpCircle, FastForward, Move, Paintbrush, RotateCw, Trash2, X } from 'lucide-react';
+import { BUILD_CATALOG } from '../game/buildCatalog';
 import { CONFIG, type BuildingInfoHud } from '../game/config';
 import { ItemIcon } from './Icons';
 
@@ -10,6 +11,7 @@ interface BuildingInfoPanelProps {
   onSkip: (instanceId: string) => void;
   onUpgrade: () => void;
   onPaint: (wallHex: number, roofHex: number) => void;
+  onScale: () => void;
   onMove: () => void;
   onRotate: () => void;
   onDemolish: () => void;
@@ -22,18 +24,33 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
   onSkip,
   onUpgrade,
   onPaint,
+  onScale,
   onMove,
   onRotate,
   onDemolish,
 }) => {
+  const [expanded,setExpanded]=React.useState<string|null>(null);
   if (!info) return null;
+  const details=expanded===info.instanceId;
+  const canScale=BUILD_CATALOG[info.buildId]?.placementStyle==='road_line' || info.buildId==='stone_circle';
+  const action='h-9 px-2.5 rounded-xl border border-[#c8a577] bg-[#f5e8cc] hover:bg-[#efd7aa] inline-flex items-center justify-center gap-1 text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+  const refund=[info.salvage ? '$'+info.salvage : '', ...info.refundSummary.map(r=>r.count+' '+r.name)].filter(Boolean).join(', ');
 
   return (
-    <aside
+    <>
+    <div data-ui-interactive="true" data-testid="selection-toolbar" role="toolbar" aria-label="Edit selected object" className="storybook-panel fixed z-30 bottom-[78px] left-1/2 -translate-x-1/2 rounded-2xl flex items-center justify-center gap-1 p-1.5 text-[#4a301d] w-max max-w-[96vw] flex-wrap">
+      <button type="button" className={action} aria-expanded={details} onClick={()=>setExpanded(details?null:info.instanceId)} title="Details, progress, paint and upgrades" aria-label={"Details for "+info.name}><span className="truncate max-w-[106px]">{info.name}</span> {details?"▾":"▴"}</button>
+      <button type="button" className={action} data-testid="btn-info-move" disabled={coins<info.moveFee} onClick={onMove}><Move size={15}/>Move · ${info.moveFee}</button>
+      <button type="button" className={action} data-testid="btn-info-rotate" title="Rotate 90° (R)" onClick={onRotate}><RotateCw size={15}/>Rotate</button>
+      {canScale && <button type="button" className={action} data-testid="btn-info-scale" disabled={coins<info.moveFee} title="Resize in place" onClick={onScale}>Scale · ${info.moveFee}</button>}
+      {info.canDemolish && <button type="button" data-testid="btn-info-demolish" title={refund ? "Returns "+refund : "Remove structure"} onClick={onDemolish} className="h-9 px-2.5 rounded-xl bg-[#b34331] hover:bg-[#93331e] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"><Trash2 size={14}/>Demolish{info.salvage ? " +$"+info.salvage : ""}</button>}
+      <button type="button" className={action} aria-label="Deselect" title="Deselect (Esc)" onClick={onClose}><X size={15}/></button>
+    </div>
+    {details && <aside
       data-testid="building-info-panel"
       data-ui-interactive="true"
       aria-label="Building Inspector"
-      className="storybook-panel fixed top-20 right-4 z-30 w-[312px] pointer-events-auto select-none rounded-3xl p-4"
+      className="storybook-panel fixed bottom-[190px] left-1/2 -translate-x-1/2 z-30 w-[min(360px,95vw)] max-h-[calc(100dvh-204px)] overflow-y-auto pointer-events-auto select-none rounded-3xl p-4"
     >
       <div className="flex items-start justify-between gap-2 pb-2 border-b border-[#d4b68c]">
         <div className="min-w-0">
@@ -50,7 +67,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
         <button
           type="button"
           data-testid="btn-close-building-info"
-          onClick={onClose}
+          onClick={()=>setExpanded(null)}
           aria-label="Close Building Info"
           className="w-8 h-8 rounded-xl border border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] flex items-center justify-center text-[#4a301d] cursor-pointer shrink-0"
         >
@@ -89,7 +106,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
               }`}
             >
               <FastForward className="w-3.5 h-3.5" />
-              Finish Instantly ({info.skipCostCoins}c)
+              Finish Instantly (${info.skipCostCoins})
             </button>
           </div>
         )}
@@ -99,7 +116,7 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
           <div className="p-2.5 rounded-2xl bg-[#f3e5c7] border border-[#c8a577] space-y-1.5">
             <div className="text-[11px] font-extrabold text-[#7d491c] flex items-center gap-1">
               <ArrowUpCircle className="w-3.5 h-3.5" />
-              Upgrade to {info.upgradeToName}
+              Upgrade to {info.upgradeToName} · ${info.upgradeCost}
             </div>
             <div className="grid grid-cols-2 gap-1">
               {info.upgradeDiff.map((m) => (
@@ -174,54 +191,9 @@ export const BuildingInfoPanel: React.FC<BuildingInfoPanelProps> = ({
           </div>
         )}
 
-        {/* Action Buttons: Move, Rotate, Demolish */}
-        <div className="grid grid-cols-2 gap-1.5 pt-1">
-          <button
-            type="button"
-            data-testid="btn-info-move"
-            disabled={coins < info.moveFee}
-            onClick={onMove}
-            className={`py-2 px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1 ${
-              coins >= info.moveFee
-                ? 'border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] text-[#4a301d] cursor-pointer'
-                : 'border-[#d6c6aa] bg-[#efe5d2] text-[#a38e73] cursor-not-allowed'
-            }`}
-          >
-            <Move className="w-3.5 h-3.5" /> Move ({info.moveFee}c)
-          </button>
-
-          <button
-            type="button"
-            data-testid="btn-info-rotate"
-            onClick={onRotate}
-            className="py-2 px-2.5 rounded-xl border border-[#b89365] bg-[#f3e5c7] hover:bg-[#e6d1a8] text-[#4a301d] text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
-          >
-            <RotateCw className="w-3.5 h-3.5" /> Rotate 90°
-          </button>
-        </div>
-
-        {info.canDemolish && (
-          <div className="pt-1">
-            <button
-              type="button"
-              data-testid="btn-info-demolish"
-              onClick={onDemolish}
-              className="w-full py-2 px-3 rounded-xl border border-[#b5483a] bg-[#cc5a47] hover:bg-[#b84a38] text-[#fffaf5] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Demolish (Refunds 65% Materials)
-            </button>
-            {info.refundSummary.length > 0 && (
-              <div className="mt-1 text-[10px] font-bold text-[#78573b] text-center">
-                Returns:{' '}
-                {info.refundSummary
-                  .slice(0, 3)
-                  .map((r) => `${r.count} ${r.name}`)
-                  .join(', ')}
-              </div>
-            )}
-          </div>
-        )}
+        {refund && <p className="text-xs font-bold">Demolition returns {refund}</p>}
       </div>
-    </aside>
+    </aside>}
+    </>
   );
 };

@@ -1,3 +1,4 @@
+import type { PathGrid } from './pathGrid';
 import * as THREE from 'three';
 import { CONFIG, type Collider } from './config';
 import type { MaterialLibrary } from './materials';
@@ -256,7 +257,8 @@ export class NpcAgent {
     colliders: readonly Collider[],
     playerX: number,
     playerZ: number,
-    isNight = false
+    isNight = false,
+    paths?: PathGrid
   ): void {
     this.idleTime += dt;
     let moving = false;
@@ -284,6 +286,10 @@ export class NpcAgent {
       this.pauseTimer = 1.0;
     }
 
+    if(paths && !paths.contains(this.x,this.z)){
+      const p=paths.nearest(this.x,this.z);
+      if(p){this.x=p.x;this.z=p.z;}
+    }
     const distToPlayer = Math.hypot(playerX - this.x, playerZ - this.z);
 
     if (this.talkFreezeTimer > 0) {
@@ -296,11 +302,12 @@ export class NpcAgent {
         this.pickNextWaypoint();
       }
     } else {
-      const dx = this.targetX - this.x;
-      const dz = this.targetZ - this.z;
+      const point=paths?.next(this,this.x,this.z,this.targetX,this.targetZ);
+      const dx = (point?.x ?? (paths ? this.x : this.targetX)) - this.x;
+      const dz = (point?.z ?? (paths ? this.z : this.targetZ)) - this.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 0.45) {
+      if (dist < (paths ? .065 : .45)) {
         this.pauseTimer =
           CONFIG.npc.minPauseSec + this.rand() * (CONFIG.npc.maxPauseSec - CONFIG.npc.minPauseSec);
       } else {
@@ -319,11 +326,15 @@ export class NpcAgent {
           this.moveOut
         );
 
+        if(paths && !paths.contains(this.moveOut.x,this.moveOut.z)){
+          this.moveOut.x=this.x;
+          this.moveOut.z=this.z;
+        }
         const moved = Math.hypot(this.moveOut.x - this.x, this.moveOut.z - this.z);
         this.x = this.moveOut.x;
         this.z = this.moveOut.z;
 
-        if (hit && moved < step * 0.25) {
+        if ((hit || paths) && moved < step * 0.25) {
           this.pauseTimer = 1.4;
         } else {
           moving = true;

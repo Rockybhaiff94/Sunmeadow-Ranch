@@ -8,7 +8,7 @@ import {getTerrainHeight} from './terrain'
 import {moveWithSliding} from './physics'
 import {deserializeSaveData} from './saveSystem'
 test('Bellwater route, crossings and world limits',()=>{
- for(let z=98;z<=1350;z++){
+ for(let z=98;z<=300;z++){
   const x=road(z)
   assert.equal(blocked(x,z,2),false,'road blocked at '+z)
   assert.equal(getTerrainHeight(x,z),0)
@@ -26,12 +26,12 @@ test('Stream tiles, check doors, bus arrivals, city service counters and route c
   moveWithSliding(x,z,0,0,r,f.colliders,3000,out)
   assert.ok(Math.hypot(out.x-x,out.z-z)<.01,'obstacle at '+x+','+z)
  }
- for(let z=98;z<1350;z+=16){
+ for(let z=98;z<300;z+=16){
   f.update(.016,road(z),z,.2,s)
   check(road(z),z,1.9)
   assert.equal(f.tiles.size,49)
  }
- f.update(.016,0,1500,1,s)
+ f.update(.016,0,450,1,s)
  assert.equal(new Set(CITY_BUILDINGS.map(d=>d.id)).size,51)
  for(const b of CITY_BUILDINGS){
   check(b.doorX,b.doorZ,.58)
@@ -53,9 +53,9 @@ import {stepVehicleKinematics,VEHICLES} from './vehiclePhysics'
 test('Full tank tractor can reach Bellwater at road speed',()=>{
  const spec=VEHICLES.small_tractor
  const v={x:0,z:43,yaw:0,speed:0,steerAngle:0,fuel:spec.fuelTankSize,wheelSpinFront:0,wheelSpinRear:0,bodyRoll:0,bodyPitch:0,sputterTimer:0,boosting:false}
- for(let k=0;k<180*60 && v.z<1388;k++){
+ for(let k=0;k<180*60 && v.z<338;k++){
   v.yaw=Math.atan2(road(v.z+1)-v.x,1)
   stepVehicleKinematics(v,spec,{throttle:1,steer:0,handbrake:false,boost:false},1/60,[],3000,true)
  }
- assert.ok(v.z>=1388 && v.fuel>0,JSON.stringify(v))
+ assert.ok(v.z>=338 && v.fuel>0,JSON.stringify(v))
 })

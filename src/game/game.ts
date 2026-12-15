@@ -1,3 +1,5 @@
+import {buildPrice,salvageCash,upgradePrice} from './buildPrices';
+import { SelectionOutline, pickEditable, nearbyEditable } from './selection';
 import {Frontier} from './frontier';
 import {CITY_BUILDINGS,CITY_STOP} from './city';
 import {WORLD_REGIONS,POI,biome,fresh,RANCH_STOP,type Point,type Marker} from './regions';
@@ -289,6 +291,39 @@ export class RanchGame {
   private buildWorkerTier = 1;
   private buildPaintWallColor = 0xc58d52;
   private buildPaintRoofColor = 0x8f2d28;
+  private readonly selectionOutline = new SelectionOutline();
+
+  private editableItems() {
+    return [...this.construction.sites,...this.structureManager.structures];
+  }
+
+  private pointedItem(items = this.editableItems()) {
+    if (this.input.pointerLocked || (this.cameraController.mode === 'first_person' && !this.isAnyBuildModeActive())) this._rayNdc.set(0,0);
+    else this._rayNdc.set(this.input.pointerNdcX,this.input.pointerNdcY);
+    this._raycaster.setFromCamera(this._rayNdc,this.camera);
+    return pickEditable(items,this._raycaster);
+  }
+
+  private plotTargets() {
+    return this.fields.plots.map(({data,root})=>({
+      instanceId:data.id,mesh:root,x:data.x,z:data.z,rotationY:root.rotation.y,
+      spec:{size:{width:2.12,depth:2.12,height:.2}}
+    }));
+  }
+
+  private selectionTarget() {
+    if (this.mode !== 'playing' || this.activeModal || this.drivingVehicle || this.buildMenuOpen ||
+        this.consoleOpen || this.construction.activeBuildId || this.structureManager.activePlacement || this.buildToolMode==='dig') return null;
+    const items = this.editableItems();
+    if(this.selectedBuildingId) return items.find(s=>s.instanceId===this.selectedBuildingId) ??
+      this.plotTargets().find(p=>p.instanceId===this.selectedBuildingId) ?? null;
+    if(['select','move','rotate','demolish'].includes(this.buildToolMode)){
+      const site=this.pointedItem(items);
+      return site ?? pickEditable(this.plotTargets(),this._raycaster);
+    }
+    return this.pointedItem(items) ?? (this.buildToolMode==='none' ? nearbyEditable(items,this.player.x,this.player.z) : null);
+  }
+
   private selectedBuildingId: string | null = null;
   private allBuildUnlocked = false;
   private instantBuild = false;
@@ -463,6 +498,7 @@ export class RanchGame {
       },
       onSiteDemolished: (site) => {
         this.trails.invalidate();
+        this.addCoins(salvageCash(buildPrice(site.def)));
         const refund = computeDemolishRefund(site.def.materials, CONFIG.building.defaultRefundPct);
         for (const r of refund) {
           this.giveOrDropItem(r.itemId, r.count, site.x, site.z);
@@ -471,7 +507,7 @@ export class RanchGame {
           this.selectedBuildingId = null;
         }
         this.assignAnimalHomeAreas();
-        this.pushNotification(`Demolished ${site.def.name} (materials refunded).`, 'info');
+        this.pushNotification(`Demolished ${site.def.name} · +$${salvageCash(buildPrice(site.def))} and recovered materials.`, 'info');
         this.saveGame(true);
         this.emitHud();
       },
@@ -574,7 +610,7 @@ export class RanchGame {
         shirtColor: 0xd98068,
         hatColor: 0xe6ca83,
         skinIndex: 0,
-        homeX: -6.5,
+        homeX: -1.2,
         homeZ: 9.2,
         wanderRadius: 5.5,
         accessory: 'sun_hat',
@@ -594,7 +630,7 @@ export class RanchGame {
         shirtColor: 0x7490b3,
         hatColor: 0x8f623d,
         skinIndex: 2,
-        homeX: 8.5,
+        homeX: 1.2,
         homeZ: 22.0,
         wanderRadius: 6.5,
         accessory: 'cap',
@@ -614,8 +650,8 @@ export class RanchGame {
         shirtColor: 0x7ca869,
         hatColor: 0xc95b54,
         skinIndex: 1,
-        homeX: -14.5,
-        homeZ: -3.5,
+        homeX: -8.4,
+        homeZ: -2,
         wanderRadius: 5.2,
         accessory: 'bandana',
         idleActivity: 'stretch',
@@ -840,7 +876,7 @@ export class RanchGame {
       y: 2.6,
       z: signR - 3.0,
       radius: 4.2,
-      label: `Meadow Expansion (${CONFIG.farming.landExpansionPrice} Coins)`,
+      label: `Meadow Expansion ($${CONFIG.farming.landExpansionPrice})`,
       actionHint: 'Press E · Buy Second Land Zone',
       priority: 1.8,
       enabled: true,
@@ -853,7 +889,7 @@ export class RanchGame {
       y: 2.6,
       z: 2.5,
       radius: 4.2,
-      label: `Meadow Expansion (${CONFIG.farming.landExpansionPrice} Coins)`,
+      label: `Meadow Expansion ($${CONFIG.farming.landExpansionPrice})`,
       actionHint: 'Press E · Buy Second Land Zone',
       priority: 1.8,
       enabled: true,
@@ -944,6 +980,7 @@ export class RanchGame {
   // --- Farming Loop Actions ---
 
   private handlePrimaryLeftClick(): void {
+    if(this.buildMenuOpen) return;
     const selected = this.inventory.getSelectedStack();
     const itemId = selected?.itemId ?? null;
     const facing = this.player.getFacingVector();
@@ -1575,17 +1612,6 @@ export class RanchGame {
       return;
     }
 
-    // 3. Empty Hands or non-tool item: inspect clicked Stage 6 building OR interact with nearby world prop
-    const groundPt = this.raycastPointerToGround();
-    if (groundPt && !this.buildMenuOpen) {
-      const clickedSite = this.construction.findSiteAtPoint(groundPt.x, groundPt.z, 0.35);
-      if (clickedSite && clickedSite.status !== 'demolishing') {
-        this.selectedBuildingId = clickedSite.instanceId;
-        this.audio.playUiClick();
-        this.emitHud();
-        return;
-      }
-    }
 
     if (nearest && nearest.type !== 'vehicle') {
       nearest.onInteract();
@@ -1998,7 +2024,7 @@ export class RanchGame {
     const cost = crop.seedPrice * quantity;
     if (this.coins < cost) {
       this.audio.playUiClick();
-      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${cost} (you have ${this.coins})`, 'info');
       return;
     }
     const added = this.inventory.addItem(crop.seedItemId, quantity);
@@ -2010,7 +2036,7 @@ export class RanchGame {
     this.addCoins(-actualCost);
     this.audio.playCoinChime();
     this.syncHeldVisual();
-    this.showToast(`Bought ${crop.name} Seeds x${added.addedCount} (-${actualCost} coins)`, 'action');
+    this.showToast(`Bought ${crop.name} Seeds x${added.addedCount} (-$${actualCost})`, 'action');
     this.emitHud();
   }
 
@@ -2022,7 +2048,7 @@ export class RanchGame {
     const price = CONFIG.farming.landExpansionPrice;
     if (this.coins < price) {
       this.audio.playUiClick();
-      this.showToast(`Need ${price} coins to expand your ranch!`, 'info');
+      this.showToast(`Need $${price} to expand your ranch!`, 'info');
       return;
     }
     this.addCoins(-price);
@@ -2071,7 +2097,7 @@ export class RanchGame {
     preferredYaw = 0,
     preferNearOrigin = false
   ): { x: number; z: number; yaw: number } {
-    const maxR = originZ>1300?3000:Math.max(4, this.landManager.getPlayableRadius() - radius - 0.8);
+    const maxR = originZ>250?3000:Math.max(4, this.landManager.getPlayableRadius() - radius - 0.8);
     const colliders = this.buildAllColliders(null);
 
     const isClear = (cx: number, cz: number): boolean => {
@@ -2142,11 +2168,11 @@ export class RanchGame {
     }
     if (this.coins < spec.price) {
       this.audio.playUiClick();
-      this.showToast(`Need ${spec.price} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${spec.price} (you have ${this.coins})`, 'info');
       return false;
     }
-    const spot = this.player.z>1300
-      ?this.findClearVehicleSpawn(-15,1380,spec.collisionRadius,Math.PI,true)
+    const spot = biome(this.player.x,this.player.z).id==='city'
+      ?this.findClearVehicleSpawn(-15,330,spec.collisionRadius,Math.PI,true)
       :this.findClearVehicleSpawn(this.world.dealerPos.x, this.world.dealerPos.z, spec.collisionRadius, 0);
     const v = this.vehicleManager.spawnVehicle(vehicleId, spot.x, spot.z, spot.yaw);
     v.parkedInGarage = this.world.isInsideGarage(v.x, v.z);
@@ -2179,7 +2205,7 @@ export class RanchGame {
       this.activeCargoVehicle = null;
     }
     this.addCoins(refund);
-    this.showToast(`Sold ${v.spec.name} for +${refund} coins`, 'action');
+    this.showToast(`Sold ${v.spec.name} for +$${refund}`, 'action');
     this.saveGame(true);
     this.emitHud();
     return true;
@@ -2195,7 +2221,7 @@ export class RanchGame {
     }
     if (this.coins < att.price) {
       this.audio.playUiClick();
-      this.showToast(`Need ${att.price} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${att.price} (you have ${this.coins})`, 'info');
       return false;
     }
     const res = this.inventory.addItem(att.itemId, 1);
@@ -2216,7 +2242,7 @@ export class RanchGame {
     const price = CONFIG.vehicles.jerryCanPrice;
     if (this.coins < price) {
       this.audio.playUiClick();
-      this.showToast(`Need ${price} coins for a Fuel Jerry Can.`, 'info');
+      this.showToast(`Need $${price} for a Fuel Jerry Can.`, 'info');
       return false;
     }
     const res = this.inventory.addItem('jerry_can', 1);
@@ -2244,7 +2270,7 @@ export class RanchGame {
     }
     if (this.coins < CONFIG.vehicles.garagePrice) {
       this.audio.playUiClick();
-      this.showToast(`Need ${CONFIG.vehicles.garagePrice} coins to build the Garage.`, 'info');
+      this.showToast(`Need $${CONFIG.vehicles.garagePrice} to build the Garage.`, 'info');
       return false;
     }
     this.addCoins(-CONFIG.vehicles.garagePrice);
@@ -2297,7 +2323,7 @@ export class RanchGame {
       // Partial refuel with remaining coins if player has at least 2 coins
       if (this.coins < 2) {
         this.audio.playUiClick();
-        this.showToast(`Need ${cost} coins to fill the tank!`, 'info');
+        this.showToast(`Need $${cost} to fill the tank!`, 'info');
         return false;
       }
       const affordableLiters = this.coins / CONFIG.vehicles.fuelPricePerLiter;
@@ -2307,7 +2333,7 @@ export class RanchGame {
       this.audio.playRefuelGlug();
       this.particles.burst(target.x, 1.4, target.z, 14, 0xffb84d, 2.6, 0.5);
       this.addFloatingText(`+${Math.round(affordableLiters)}L Fuel`, '#ffd166', target.x, 2.2, target.z);
-      this.showToast(`Partially refueled ${target.spec.name} (-${spent} coins)`, 'action');
+      this.showToast(`Partially refueled ${target.spec.name} (-$${spent})`, 'action');
       this.emitHud();
       return true;
     }
@@ -2318,7 +2344,7 @@ export class RanchGame {
     this.addFloatingText('Tank Full!', '#ffd166', target.x, 2.2, target.z);
     this.showToast(
       cost > 0
-        ? `Refueled ${target.spec.name} to 100% (-${cost} coins)`
+        ? `Refueled ${target.spec.name} to 100% (-$${cost})`
         : `Refueled ${target.spec.name} to 100%!`,
       'action'
     );
@@ -2444,7 +2470,7 @@ export class RanchGame {
     }
     if (this.coins < spec.buyPrice) {
       this.audio.playUiClick();
-      this.showToast(`Need ${spec.buyPrice} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${spec.buyPrice} (you have ${this.coins})`, 'info');
       return false;
     }
 
@@ -2522,7 +2548,7 @@ export class RanchGame {
       this.trackedAnimalTimer = 0;
     }
     this.addCoins(price);
-    this.showToast(`Sold ${a.name} (${a.spec.name}) for +${price} coins`, 'action');
+    this.showToast(`Sold ${a.name} (${a.spec.name}) for +$${price}`, 'action');
     this.saveGame(true);
     this.emitHud();
     return true;
@@ -2538,7 +2564,7 @@ export class RanchGame {
     }
     if (this.coins < spec.price) {
       this.audio.playUiClick();
-      this.showToast(`Need ${spec.price} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${spec.price} (you have ${this.coins})`, 'info');
       return false;
     }
     this.activeModal = null;
@@ -2567,7 +2593,8 @@ export class RanchGame {
 
   private updatePlacementPreviewFromCursor(): void {
     if (!this.structureManager.isPlacementActive()) return;
-    this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
+    if (this.input.pointerLocked || (this.cameraController.mode === 'first_person' && !this.isAnyBuildModeActive())) this._rayNdc.set(0,0);
+    else this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
     this._raycaster.setFromCamera(this._rayNdc, this.camera);
     let tx = this.player.x;
     let tz = this.player.z + 4.5;
@@ -2599,16 +2626,18 @@ export class RanchGame {
       this.showToast(active.reason ?? 'Cannot place here!', 'info');
       return;
     }
-    if (this.coins < active.spec.price) {
-      this.showToast(`Need ${active.spec.price} coins to place ${active.spec.name}.`, 'info');
+    const price=active.moving ? CONFIG.building.moveFee : active.spec.price;
+    if(this.coins<price) {
+      this.showToast('Need '+price+' cash to place this structure.', 'info');
       this.structureManager.cancelPlacement();
       this.emitHud();
       return;
     }
     const { type, spec, x, z, rotationY } = active;
     this.structureManager.cancelPlacement();
-    this.structureManager.placeStructure(type, x, z, rotationY);
-    this.addCoins(-spec.price);
+    if(active.moving) this.structureManager.relocate(active.moving,x,z,rotationY);
+    else this.structureManager.placeStructure(type,x,z,rotationY);
+    this.addCoins(-price);
     this.assignAnimalHomeAreas();
     this.audio.playDrop();
     this.particles.burst(x, 0.7, z, 18, 0xffe478, 3.2, 0.58);
@@ -2625,7 +2654,7 @@ export class RanchGame {
     const cost = unitPrice * qty;
     if (this.coins < cost) {
       this.audio.playUiClick();
-      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${cost} (you have ${this.coins})`, 'info');
       return false;
     }
     const res = this.inventory.addItem(itemId, qty);
@@ -2637,7 +2666,7 @@ export class RanchGame {
     this.addCoins(-actualCost);
     this.audio.playCoinChime();
     this.syncHeldVisual();
-    this.showToast(`Bought ${def.name} x${res.addedCount} (-${actualCost} coins)`, 'action');
+    this.showToast(`Bought ${def.name} x${res.addedCount} (-$${actualCost})`, 'action');
     this.emitHud();
     return true;
   }
@@ -2720,7 +2749,7 @@ export class RanchGame {
   }
 
   private raycastPointerToGround(): { x: number; z: number } | null {
-    if (this.cameraController.mode === 'first_person') {
+    if (this.input.pointerLocked || (this.cameraController.mode === 'first_person' && !this.isAnyBuildModeActive())) {
       this._rayNdc.set(0, 0);
     } else {
       this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
@@ -2888,7 +2917,7 @@ export class RanchGame {
           if (plot && this.world.digTerrain.isDugCell(x,z)) return 'Fill this hole before planting';
           if (Math.abs(x)+halfW > 756 || z-halfD < -372 || z+halfD > 1860) return 'Outside the map';
           if (!def.allowWater && blocked(x,z,Math.max(halfW,halfD))) return 'Outside dry land';
-          if (biome(x,z).id === 'city' || (z > 94 && z < 1355 && Math.abs(x-road(z)) < 6 + halfW))
+          if (biome(x,z).id === 'city' || (z > 94 && z < 305 && Math.abs(x-road(z)) < 6 + halfW))
             return 'Keep city streets and the highway clear';
           for (const c of this.frontier.colliders) {
             const w = c.kind === 'circle' ? c.radius : c.halfW;
@@ -2914,6 +2943,7 @@ export class RanchGame {
         // Avoid covering active crop plots (except roads/fences edges)
         if (def && def.id !== 'scarecrow') {
           for (const p of this.fields.plots) {
+            if(plot && p.data.id===this.construction.movingSiteId) continue;
             if (Math.abs(x - p.data.x) < (plot ? 2.12 : halfW + 0.85) && Math.abs(z - p.data.z) < (plot ? 2.12 : halfD + 0.85)) {
               return 'Cannot build directly over farm plots';
             }
@@ -2955,6 +2985,7 @@ export class RanchGame {
       this.consoleOpen = false;
       this.selectedBuildingId = null;
       this.structureManager.cancelPlacement();
+      this.input.exitPointerLock();
       this.buildMenuOpen = true;
       this.audio.playUiClick();
       this.emitHud();
@@ -2962,6 +2993,7 @@ export class RanchGame {
   }
 
   public closeBuildMenu(): void {
+    this.selectedBuildingId=null;
     if (!this.buildMenuOpen && !this.construction.activeBuildId && this.buildToolMode === 'none') return;
     this.buildMenuOpen = false;
     this.buildToolMode = 'none';
@@ -2973,6 +3005,8 @@ export class RanchGame {
 
   public setBuildToolMode(mode: BuildToolMode): void {
     if (this.mode !== 'playing') return;
+    this.input.exitPointerLock();
+    this.structureManager.cancelPlacement();
     this.construction.cancelPlacement();
     this.lastBuildPlacementHud = null;
     this.selectedBuildingId = null;
@@ -2996,6 +3030,10 @@ export class RanchGame {
     this.buildPaintRoofColor = roofHex;
     this.audio.playUiClick();
     this.emitHud();
+  }
+
+  public applyPathScale() {
+    if(this.lastBuildPlacementHud?.scaling) this.confirmStage6Placement();
   }
 
   public resizeBuildPath(axis:'width'|'depth', step:number): void {
@@ -3032,6 +3070,7 @@ export class RanchGame {
   }
 
   public cancelBuildMode(): void {
+    this.selectedBuildingId=null;
     let changed = false;
     if (this.construction.activeBuildId !== null) {
       if (this.construction.lineStart !== null) {
@@ -3066,11 +3105,25 @@ export class RanchGame {
 
     if (buildId === 'farm_plot') {
       const {cursorX, cursorZ, rotationY, placementValid, placementReason} = this.construction;
+      const id=this.construction.movingSiteId;
+      if(id) {
+        if(!placementValid || !this.fields.transformPlot(id,cursorX,cursorZ,Math.abs(Math.sin(rotationY))>.5)){
+          this.showToast(placementReason ?? 'Choose an empty square','info');
+          return;
+        }
+        this.addCoins(-CONFIG.building.moveFee);
+        this.trails.invalidate();
+        this.cancelBuildMode();
+        this.saveGame(true);
+        this.emitHud();
+        return;
+      }
       if (!placementValid || !this.fields.addPlot(cursorX, cursorZ, Math.abs(Math.sin(rotationY)) > 0.5)) {
         this.showToast(placementReason ?? 'Choose an empty square', 'info');
         return;
       }
       this.consumeMaterials(def.materials);
+      this.addCoins(-buildPrice(def));
       this.trails.invalidate();
       this.audio.playHoeThud();
       this.saveGame(true);
@@ -3087,7 +3140,7 @@ export class RanchGame {
         return;
       }
       if (this.coins < CONFIG.building.moveFee) {
-        this.showToast(`Need ${CONFIG.building.moveFee} coins to relocate building.`, 'info');
+        this.showToast(`Need $${CONFIG.building.moveFee} to relocate building.`, 'info');
         return;
       }
       const movingId = this.construction.movingSiteId;
@@ -3096,16 +3149,17 @@ export class RanchGame {
       const nrot = this.construction.rotationY;
       const {pathSize} = this.construction;
       const extra = this.construction.moveMaterials(def);
+      const moveCost=this.construction.placementCost(def,1,0);
       this.construction.cancelPlacement();
       this.lastBuildPlacementHud = null;
       this.buildToolMode = 'none';
       if (this.construction.relocateSite(movingId, nx, nz, nrot, pathSize)) {
         this.consumeMaterials(extra);
         this.trails.invalidate();
-        this.addCoins(-CONFIG.building.moveFee);
+        this.addCoins(-moveCost);
         this.assignAnimalHomeAreas();
         this.audio.playDrop();
-        this.showToast(`Moved ${def.name} (-${CONFIG.building.moveFee}c)`, 'action');
+        this.showToast(`Moved ${def.name} (-$${moveCost})`, 'action');
         this.saveGame(true);
       }
       this.emitHud();
@@ -3143,9 +3197,7 @@ export class RanchGame {
 
     this.consumeMaterials(totalReq);
     this.trails.invalidate();
-    if (workerFee > 0) {
-      this.addCoins(-workerFee);
-    }
+    this.addCoins(-this.construction.placementCost(def,segments.length,workerFee));
 
     for (const seg of segments) {
       this.construction.spawnSite(seg.buildId, seg.x, seg.z, seg.rotationY, {
@@ -3185,24 +3237,36 @@ export class RanchGame {
   }
 
   private handleStage6ToolClick(): void {
-    const hit = this.raycastPointerToGround();
-    if (!hit) return;
-    const site = this.construction.findSiteAtPoint(hit.x, hit.z, 0.9);
-    if (this.buildToolMode === 'demolish' && (!site || Math.hypot(hit.x-site.x,hit.z-site.z) > 0.8)) {
-      const square = this.fields.plots.find(({data:p}) => p.fieldId.startsWith('placed-') &&
-        Math.abs(hit.x-p.x) < 1.06 && Math.abs(hit.z-p.z) < 1.06);
-      if (square) {
-        if (!this.fields.removePlot(square.data.id)) {
-          this.showToast('Clear the crop before removing this square.', 'info');
-          return;
-        }
-        this.giveOrDropItem('log', 1, square.data.x, square.data.z);
-        this.trails.invalidate();
-        this.showToast('Plot removed · 1 log returned', 'action');
-        this.saveGame(true);
+    const site=this.pointedItem();
+    if(this.buildToolMode==='select'){
+      const target=site ?? pickEditable(this.plotTargets(),this._raycaster);
+      this.selectBuildingInfo(target?.instanceId ?? null);
+      return;
+    }
+    if(!site && this.buildToolMode!=='paint'){
+      const plot=pickEditable(this.plotTargets(),this._raycaster);
+      if(plot){
+        this.selectedBuildingId=plot.instanceId;
+        if(this.buildToolMode==='demolish') this.demolishSelectedBuilding();
+        else if(this.buildToolMode==='rotate') this.rotateSelectedBuilding();
+        else if(this.buildToolMode==='move') this.moveSelectedBuilding();
+        this.selectedBuildingId=null;
         this.emitHud();
         return;
       }
+    }
+    if (site && 'mesh' in site) {
+      if(this.buildToolMode==='paint') {
+        this.showToast('This structure cannot be repainted.', 'info');
+        return;
+      }
+      this.selectedBuildingId=site.instanceId;
+      if(this.buildToolMode==='move') this.moveSelectedBuilding();
+      else if(this.buildToolMode==='rotate') this.rotateSelectedBuilding();
+      else if(this.buildToolMode==='demolish') this.demolishSelectedBuilding();
+      this.selectedBuildingId=null;
+      this.emitHud();
+      return;
     }
     if (!site || site.status === 'demolishing') {
       this.audio.playUiClick();
@@ -3231,7 +3295,7 @@ export class RanchGame {
       this.emitHud();
     } else if (this.buildToolMode === 'move') {
       if (this.coins < CONFIG.building.moveFee) {
-        this.showToast(`Need ${CONFIG.building.moveFee} coins to move ${site.def.name}.`, 'info');
+        this.showToast(`Need $${CONFIG.building.moveFee} to move ${site.def.name}.`, 'info');
         return;
       }
       this.buildToolMode = 'place';
@@ -3250,7 +3314,7 @@ export class RanchGame {
     const cost = computeSkipCoins(remainSec);
     if (this.coins < cost) {
       this.audio.playUiClick();
-      this.showToast(`Need ${cost} coins to finish instantly.`, 'info');
+      this.showToast(`Need $${cost} to finish instantly.`, 'info');
       return false;
     }
     this.addCoins(-cost);
@@ -3260,7 +3324,9 @@ export class RanchGame {
   }
 
   public selectBuildingInfo(instanceId: string | null): void {
+    if(this.buildToolMode!=="select") return;
     this.selectedBuildingId = instanceId;
+    if(instanceId) this.input.exitPointerLock();
     this.emitHud();
   }
 
@@ -3288,7 +3354,8 @@ export class RanchGame {
       this.showToast('Missing materials needed for this upgrade.', 'info');
       return false;
     }
-    this.consumeMaterials(diff);
+    const cost=upgradePrice(site.def,targetDef);
+    if(this.coins<cost){ this.showToast('Need $'+cost+' to upgrade','info'); return false; }
     const upgraded = this.construction.upgradeSite(
       site.instanceId,
       targetDef.id,
@@ -3296,6 +3363,8 @@ export class RanchGame {
       this.instantBuild
     );
     if (upgraded) {
+      this.consumeMaterials(diff);
+      this.addCoins(-cost);
       this.selectedBuildingId = upgraded.instanceId;
       this.audio.playHammerKnock();
       this.showToast(`Upgrading to ${targetDef.name}!`, 'action');
@@ -3316,26 +3385,61 @@ export class RanchGame {
     }
   }
 
-  public moveSelectedBuilding(): void {
+  public moveSelectedBuilding(scale = false): void {
+    const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId);
+    if(plot){
+      if(this.coins<CONFIG.building.moveFee) {this.showToast('Not enough cash to move this plot','info');return;}
+      this.selectedBuildingId=null;
+      this.buildToolMode='place';
+      this.construction.startPlacement('farm_plot',plot.data.id);
+      this.construction.rotationY=plot.root.rotation.y;
+      this.updateStage6PlacementCursor();
+      this.emitHud();
+      return;
+    }
     if (!this.selectedBuildingId) return;
+    const old=this.structureManager.structures.find(s=>s.instanceId===this.selectedBuildingId);
+    if(old){
+      if(this.coins<CONFIG.building.moveFee) {
+        this.showToast('Not enough cash to relocate.', 'info');
+        return;
+      }
+      this.selectedBuildingId=null;
+      this.buildToolMode='none';
+      this.structureManager.startPlacement(old.type,old.x,old.z,old);
+      this.updatePlacementPreviewFromCursor();
+      this.emitHud();
+      return;
+    }
     const site = this.construction.sites.find((s) => s.instanceId === this.selectedBuildingId);
     if (!site || site.status === 'demolishing') return;
     if (this.coins < CONFIG.building.moveFee) {
-      this.showToast(`Need ${CONFIG.building.moveFee} coins to relocate building.`, 'info');
+      this.showToast(`Need $${CONFIG.building.moveFee} to relocate building.`, 'info');
       return;
     }
     this.selectedBuildingId = null;
     this.buildToolMode = 'place';
     this.construction.rotationY = site.rotationY;
     this.construction.startPlacement(site.buildId, site.instanceId);
+    if(scale) this.construction.pinPathForScaling();
     this.updateStage6PlacementCursor();
     this.audio.playUiClick();
     this.emitHud();
   }
 
   public rotateSelectedBuilding(): void {
+    const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId);
+    if(plot){
+      const {id,x,z}=plot.data;
+      this.fields.transformPlot(id,x,z,plot.root.rotation.y===0);
+      this.saveGame(true);
+      this.emitHud();
+      return;
+    }
     if (!this.selectedBuildingId) return;
-    if (this.construction.rotateSite(this.selectedBuildingId, 90)) {
+    const old=this.structureManager.structures.find(s=>s.instanceId===this.selectedBuildingId);
+    if(old) this.structureManager.relocate(old,old.x,old.z,old.rotationY+Math.PI/2);
+    if (old || this.construction.rotateSite(this.selectedBuildingId, 90)) {
       this.assignAnimalHomeAreas();
       this.saveGame(true);
       this.emitHud();
@@ -3343,9 +3447,33 @@ export class RanchGame {
   }
 
   public demolishSelectedBuilding(): void {
+    const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId);
+    if(plot){
+      const {id,fieldId,x,z}=plot.data;
+      if(!this.fields.removePlot(id)){this.showToast('Clear the crop before removing this square.','info');return;}
+      this.selectedBuildingId=null;
+      if(fieldId.startsWith('placed-')) this.addCoins(salvageCash(buildPrice(BUILD_CATALOG.farm_plot)));
+      this.giveOrDropItem('log',1,x,z);
+      this.trails.invalidate();
+      this.saveGame(true);
+      this.showToast('Plot removed','action');
+      this.emitHud();
+      return;
+    }
     if (!this.selectedBuildingId) return;
     const id = this.selectedBuildingId;
     this.selectedBuildingId = null;
+    const old=this.structureManager.structures.find(s=>s.instanceId===id);
+    if(old) {
+      this.structureManager.removePlaced(old);
+      this.addCoins(salvageCash(old.spec.price));
+      this.assignAnimalHomeAreas();
+      this.audio.playDemolishCrumble();
+      this.saveGame(true);
+      this.showToast('Removed '+old.spec.name,'action');
+      this.emitHud();
+      return;
+    }
     const started = this.construction.startDemolish(id);
     if (started) {
       this.showToast(`Demolishing ${started.def.name}…`, 'info');
@@ -3361,7 +3489,7 @@ export class RanchGame {
     const cost = unitPrice * qty;
     if (this.coins < cost) {
       this.audio.playUiClick();
-      this.showToast(`Need ${cost} coins (you have ${this.coins})`, 'info');
+      this.showToast(`Need $${cost} (you have ${this.coins})`, 'info');
       return false;
     }
     const res = this.inventory.addItem(itemId, qty);
@@ -3373,7 +3501,7 @@ export class RanchGame {
     this.addCoins(-actualCost);
     this.audio.playCoinChime();
     this.syncHeldVisual();
-    this.showToast(`Bought ${def.name} x${res.addedCount} (-${actualCost}c)`, 'action');
+    this.showToast(`Bought ${def.name} x${res.addedCount} (-$${actualCost})`, 'action');
     this.emitHud();
     return true;
   }
@@ -3425,6 +3553,24 @@ export class RanchGame {
 
   private buildSelectedBuildingInfoHud(): BuildingInfoHud | null {
     if (!this.selectedBuildingId) return null;
+    const old=this.structureManager.structures.find(s=>s.instanceId===this.selectedBuildingId);
+    const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId)?.data;
+    if(plot) return {
+      instanceId:plot.id,buildId:'farm_plot',name:'Farming Plot',category:'farm_buildings',
+      level:1,capacityLabel:plot.cropId?'Clear the crop before demolition':'Garden square',conditionPct:100,
+      status:'complete',progressPct:100,stageLabel:'Ready',workerCount:0,skipCostCoins:0,
+      supportsPaint:false,wallColor:0,roofColor:0,canDemolish:!plot.cropId,
+      salvage:plot.fieldId.startsWith('placed-')?salvageCash(buildPrice(BUILD_CATALOG.farm_plot)):0,
+      refundSummary:[{itemId:'log',name:'Log',count:1}],
+      upgradeToId:null,upgradeToName:null,upgradeDiff:[],canUpgrade:false,upgradeReason:null,moveFee:CONFIG.building.moveFee
+    };
+    if(old) return {
+      instanceId:old.instanceId,buildId:old.type,name:old.spec.name,category:old.spec.category,
+      level:1,capacityLabel:old.spec.name,conditionPct:100,status:'complete',progressPct:100,
+      stageLabel:'Completed',workerCount:0,skipCostCoins:0,supportsPaint:false,wallColor:0,roofColor:0,
+      canDemolish:true,salvage:salvageCash(old.spec.price),refundSummary:[],upgradeToId:null,upgradeToName:null,upgradeDiff:[],
+      canUpgrade:false,upgradeReason:null,moveFee:CONFIG.building.moveFee
+    };
     const site = this.construction.sites.find((s) => s.instanceId === this.selectedBuildingId);
     if (!site) return null;
 
@@ -3461,8 +3607,10 @@ export class RanchGame {
       const unlocked = isBuildItemUnlocked(target, this.progression.level, this.allBuildUnlocked);
       if (!unlocked) {
         upgradeReason = `Requires Level ${target.unlockLevel}`;
-      } else if (!check.canAfford) {
-        upgradeReason = 'Missing upgrade materials';
+      } else if(this.coins<upgradePrice(site.def,target)) {
+        upgradeReason='Need $'+upgradePrice(site.def,target);
+      } else if(!check.canAfford) {
+        upgradeReason='Missing upgrade materials';
       } else {
         canUpgrade = true;
       }
@@ -3495,6 +3643,8 @@ export class RanchGame {
       wallColor: site.wallColor,
       roofColor: site.roofColor,
       canDemolish: site.status !== 'demolishing',
+      salvage:salvageCash(buildPrice(site.def)),
+      upgradeCost:upgradeToId?upgradePrice(site.def,BUILD_CATALOG[upgradeToId]):0,
       refundSummary: refund.map((r) => ({
         itemId: r.itemId,
         name: ITEMS[r.itemId]?.name ?? r.itemId,
@@ -3551,6 +3701,7 @@ export class RanchGame {
       digTerrain: this.world.digTerrain.serialize(),
       forestry: this.world.forestry.serialize(),
       lanternOn: this.lanternOn,
+      cityCenterZ:450,
       travel:this.travel,
       chainsawFuel: this.chainsawFuel,
     };
@@ -3751,7 +3902,7 @@ export class RanchGame {
       let msg=cmd
       if(cmd==='reveal map'){this.travel.visited=WORLD_REGIONS.map(r=>r.id);this.travel.found=POI.map(p=>p.name)}
       else if(cmd.startsWith('fog '))this.travel.fog=cmd==='fog on'
-      else if(r)this.jump(key==='ranch'?{x:0,z:2}:r.id==='city'?{x:0,z:1362}:{x:r.x+7,z:r.z-7})
+      else if(r)this.jump(key==='ranch'?{x:0,z:2}:r.id==='city'?{x:0,z:312}:{x:r.x+7,z:r.z-7})
       else msg='Regions: '+WORLD_REGIONS.map(r=>r.id).join(', ')
       this.consoleLog=[...this.consoleLog.slice(-6),msg];this.emitHud();return
     }
@@ -4030,8 +4181,8 @@ export class RanchGame {
 
     if (action.type === 'money') {
       this.coins = action.amount;
-      pushLog(`> Coins set to ${this.coins}`);
-      this.showToast(`Coins set to ${this.coins}`, 'action');
+      pushLog(`> Cash set to ${this.coins}`);
+      this.showToast(`Cash set to ${this.coins}`, 'action');
       this.emitHud();
       return;
     }
@@ -5380,9 +5531,10 @@ export class RanchGame {
     const activePlace = this.structureManager.activePlacement;
     const placement: PlacementHudState | null = activePlace
       ? {
+          isMoving:!!activePlace.moving,
           type: activePlace.type,
           name: activePlace.spec.name,
-          price: activePlace.spec.price,
+          price: activePlace.moving ? CONFIG.building.moveFee : activePlace.spec.price,
           valid: activePlace.valid,
           reason: activePlace.reason,
           rotationDeg: Math.round(((activePlace.rotationY * 180) / Math.PI) % 360),
@@ -5756,6 +5908,9 @@ export class RanchGame {
       this.construction.rotatePlacement(1, this.input.isAltOrCtrlHeld());
       this.updateStage6PlacementCursor();
       this.emitHud();
+    } else if(events.raiseLowerR && !this.drivingVehicle && !this.activeModal) {
+      if(this.selectedBuildingId) this.rotateSelectedBuilding();
+      else if(this.structureManager.activePlacement) this.structureManager.rotatePlacementStep(1);
     }
     if (events.slotWheelDelta !== 0) {
       this.inventory.cycleHotbarSlot(events.slotWheelDelta);
@@ -6291,14 +6446,7 @@ export class RanchGame {
     if (this.construction.activeBuildId !== null) {
       this.updateStage6PlacementCursor();
     }
-    if (this.buildToolMode !== 'none' && this.buildToolMode !== 'place') {
-      const hit = this.raycastPointerToGround();
-      if (hit) {
-        this.construction.updateToolHover(this.buildToolMode, hit.x, hit.z);
-      }
-    } else {
-      this.construction.updateToolHover('none', 0, 0);
-    }
+
     this.construction.update(dt, this.elapsedSimSec, this.player.x, this.player.z);
 
     // Build zero-allocation animal AI context
@@ -6355,7 +6503,9 @@ export class RanchGame {
     }
 
     const animalColliders = this.buildAllColliders(null);
-    for (const h of this.hands) h.update(dt,light.isNight,this.fields,this.chest,animalColliders);
+    this.trails.update(dt,this.fields,this.construction.sites,
+      [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants]);
+    for (const h of this.hands) h.update(dt,light.isNight,this.fields,this.chest,animalColliders,this.trails.paths);
     this.animalManager.updateAll({
       dt,
       dtGameMinutes,
@@ -6397,7 +6547,7 @@ export class RanchGame {
     // Update charming storybook villagers (retreat indoors at night) & keep interactables synced
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      npc.update(dt, animalColliders, this.player.x, this.player.z, light.isNight);
+      npc.update(dt, animalColliders, this.player.x, this.player.z, light.isNight,this.trails.paths);
       this.interactables.updatePosition(`npc-${npc.id}`, npc.x, 2.15, npc.z);
     }
 
@@ -6408,8 +6558,7 @@ export class RanchGame {
       const {x,z} = h.rig.root.position;
       this.trails.walk(h,x,z);
     }
-    this.trails.update(dt,this.fields,this.construction.sites,
-      [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants]);
+
 
     // Update Land Visuals build-mode red hatch overlay & Forestry falling trees / regrowth
     this.world.landVisuals.setBuildModeActive(!this.isOutdoorPlacement() &&
@@ -6574,6 +6723,9 @@ export class RanchGame {
     this.lastDrawCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
     this.lastGeometries = this.renderer.info.memory.geometries;
+    if(this.selectedBuildingId && this.input.pointerLocked) this.input.exitPointerLock();
+    const target=this.selectionTarget();
+    if(target) this.selectionOutline.render(this.renderer,this.camera,target,!!this.selectedBuildingId);
   }
 
   private tick = (): void => {
@@ -6615,6 +6767,7 @@ export class RanchGame {
     this.audio.updateAmbience(false, 0);
     this.audio.updateEngine(false, 0, 0, 0, false);
     this.input.detach();
+    this.selectionOutline.dispose();
     this.construction.dispose();
     this.trails.mesh.dispose();
     this.vehicleManager.dispose();

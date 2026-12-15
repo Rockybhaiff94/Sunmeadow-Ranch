@@ -1,10 +1,11 @@
+import {buildPrice} from './buildPrices';
 import { getTerrainHeight } from './terrain';
 import { followGrade } from './followGrade';
 import * as THREE from 'three';
 import type {
   BuildGridMode,
   BuildPlacementHudState,
-  BuildToolMode,
+
   Collider,
   ConstructionSiteHud,
   ItemId,
@@ -222,11 +223,11 @@ export class ConstructionManager {
   private readonly lockedRingTex: THREE.CanvasTexture | null;
 
   // Tool hover highlight ring
-  private readonly toolHighlight: THREE.Mesh;
-  private readonly toolHighlightMat: THREE.MeshBasicMaterial;
+
 
   // Active placement state
   public activeBuildId: string | null = null;
+  private scaleAnchor: BuiltSite | null = null;
   public movingSiteId: string | null = null;
   public gridMode: BuildGridMode = 'normal';
   public rotationY = 0;
@@ -290,20 +291,7 @@ export class ConstructionManager {
       side: THREE.DoubleSide,
     });
 
-    this.toolHighlightMat = new THREE.MeshBasicMaterial({
-      color: 0xf87171,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    this.toolHighlight = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      this.toolHighlightMat
-    );
-    this.toolHighlight.rotation.x = -Math.PI / 2;
-    this.toolHighlight.position.y = 0.08;
-    this.toolHighlight.visible = false;
-    this.root.add(this.toolHighlight);
+
   }
 
   public setLockedRingVisible(visible: boolean, playableRadius: number): void {
@@ -329,35 +317,7 @@ export class ConstructionManager {
     this.lockedRing.visible = true;
   }
 
-  public updateToolHover(
-    toolMode: BuildToolMode,
-    worldX: number,
-    worldZ: number
-  ): BuiltSite | null {
-    if (
-      toolMode !== 'demolish' &&
-      toolMode !== 'move' &&
-      toolMode !== 'rotate' &&
-      toolMode !== 'paint'
-    ) {
-      this.toolHighlight.visible = false;
-      return null;
-    }
-    const site = this.findSiteAtPoint(worldX, worldZ, 1.1);
-    if (!site || site.status === 'demolishing') {
-      this.toolHighlight.visible = false;
-      return null;
-    }
-    this.toolHighlight.visible = true;
-    this.toolHighlight.position.set(site.x, site.root.position.y + 0.085, site.z);
-    this.toolHighlight.rotation.z = site.rotationY;
-    this.toolHighlight.scale.set(site.def.size.width + 0.55, site.def.size.depth + 0.55, 1);
-    followGrade(this.toolHighlight);
-    if (toolMode === 'demolish') this.toolHighlightMat.color.setHex(0xef4444);
-    else if (toolMode === 'paint') this.toolHighlightMat.color.setHex(0x38bdf8);
-    else this.toolHighlightMat.color.setHex(0xf59e0b);
-    return site;
-  }
+
 
   public cycleGridMode(): BuildGridMode {
     if (this.gridMode === 'normal') this.gridMode = 'fine';
@@ -387,6 +347,12 @@ export class ConstructionManager {
     scalePath(this.ghostMesh, this.placementDefinition!);
     this.ghostFootprint.geometry.dispose();
     this.ghostFootprint.geometry = placementGuide(size.width,size.depth);
+  }
+
+  placementCost(def:BuildCatalogItem,pieces:number,crew:number){
+    if(!this.movingSiteId) return buildPrice(def)*pieces+crew;
+    const original=this.sites.find(s=>s.instanceId===this.movingSiteId);
+    return CONFIG.building.moveFee+(original ? Math.max(0,buildPrice(def)-buildPrice(original.def)) : 0);
   }
 
   moveMaterials(def:BuildCatalogItem) {
@@ -431,7 +397,15 @@ export class ConstructionManager {
     return true;
   }
 
+  public pinPathForScaling() {
+    if (!this.canResize || !this.movingSiteId) return;
+    this.scaleAnchor=this.sites.find(site=>site.instanceId===this.movingSiteId) ?? null;
+    if(this.scaleAnchor) this.scaleAnchor.modelGroup.visible=false;
+  }
+
   public cancelPlacement(): void {
+    if(this.scaleAnchor) this.scaleAnchor.modelGroup.visible=true;
+    this.scaleAnchor=null;
     this.pathSize = undefined;
     this.aimAnchor = null;
     this.previewMaterials.clear();
@@ -529,7 +503,10 @@ export class ConstructionManager {
       !this.movingSiteId && !this.pathSize &&
       (def.placementStyle === 'road_line' || def.placementStyle === 'fence_line');
 
-    if (aimHeld && !isLineCapable && def.id !== 'farm_plot') {
+    if (this.scaleAnchor) {
+      this.cursorX=this.scaleAnchor.x;
+      this.cursorZ=this.scaleAnchor.z;
+    } else if (aimHeld && !isLineCapable && def.id !== 'farm_plot') {
       this.aimAnchor ??= { x: this.cursorX, z: this.cursorZ };
       const dx = rawX - this.aimAnchor.x, dz = rawZ - this.aimAnchor.z;
       if (Math.hypot(dx, dz) > 0.8) {
@@ -590,12 +567,8 @@ export class ConstructionManager {
         ? `Need ${firstMissing.missing} more ${firstMissing.name}`
         : 'Not enough building materials';
     }
-    if (!reason && this.movingSiteId && ctx.playerCoins < CONFIG.building.moveFee) {
-      reason = `Need ${CONFIG.building.moveFee}c move fee`;
-    }
-    if (!reason && !this.movingSiteId && ctx.workerFee > 0 && ctx.playerCoins < ctx.workerFee) {
-      reason = `Need ${ctx.workerFee}c to hire crew`;
-    }
+    const cashCost=this.placementCost(def,pieceCount,ctx.workerFee);
+    if (!reason && ctx.playerCoins<cashCost) reason='Need $'+cashCost+' · You have $'+ctx.playerCoins;
 
     this.placementValid = reason === null;
     this.placementReason = reason;
@@ -647,8 +620,10 @@ export class ConstructionManager {
         need: i.need,
         have: i.have,
       })),
+      cashCost,
       workerFee: this.movingSiteId ? CONFIG.building.moveFee : ctx.workerFee,
       isMoving: this.movingSiteId !== null,
+      scaling: !!this.scaleAnchor,
       isChainShift: shiftHeld,
       aiming: !!this.aimAnchor,
     };
@@ -1482,7 +1457,6 @@ export class ConstructionManager {
     this.ghostInvalidMat.dispose();
     this.outlineValidMat.dispose();
     this.outlineInvalidMat.dispose();
-    this.toolHighlight.geometry.dispose();
-    this.toolHighlightMat.dispose();
+
   }
 }

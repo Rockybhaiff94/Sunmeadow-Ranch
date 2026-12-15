@@ -1,3 +1,4 @@
+import type { PathGrid } from './pathGrid';
 import { buildNpcBuilderRig } from './buildMeshes';
 import type { MaterialLibrary } from './materials';
 import type { FarmFieldManager, FarmPlotData } from './farmField';
@@ -56,9 +57,9 @@ export class FarmHand {
     this.timer = this.travelTime = 0;
     this.target = null;
     this.rig.root.visible = false;
-    this.rig.root.position.set(this.job === 'water' ? -4 : -3,0,3);
+    this.rig.root.position.set(this.job === 'water' ? -3.2 : -2.4,0,3.2);
   }
-  update(dt: number, night: boolean, fields: FarmFieldManager, chest: SlotContainer, colliders: readonly Collider[]) {
+  update(dt: number, night: boolean, fields: FarmFieldManager, chest: SlotContainer, colliders: readonly Collider[], paths?:PathGrid) {
     const {root,leftLeg,rightLeg,leftArm,rightArm} = this.rig;
     root.visible = this.hired && !night;
     if (!root.visible) return;
@@ -85,14 +86,19 @@ export class FarmHand {
     if (!t) { this.timer = 1; return; }
     const dx = t.x-p.x, dz = t.z-p.z, dist = Math.hypot(dx,dz);
     root.rotation.y = Math.atan2(dx,dz);
-    if (dist > 32 || this.travelTime > 15) {
+    const waypoint=paths?.next(this,p.x,p.z,t.x,t.z);
+    if (dist > 1.25 && (dist > 32 || this.travelTime > 15 || (paths && !waypoint))) {
       // Redeploy to distant fields or enclosed beds without crossing the entire world.
       p.set(t.x,getTerrainHeight(t.x,t.z+0.78),t.z+0.78);
       this.travelTime = 0;
     } else if (dist > 1.25) {
       this.travelTime += dt;
       const next = {x:p.x,z:p.z};
-      moveWithSliding(p.x,p.z,dx/dist*dt*2.3,dz/dist*dt*2.3,0.26,colliders,3000,next,0.01,true,false);
+      const vx=(waypoint?.x ?? t.x)-p.x, vz=(waypoint?.z ?? t.z)-p.z;
+      const fraction=Math.min(1,dt*2.3/Math.max(.001,Math.hypot(vx,vz)));
+      root.rotation.y=Math.atan2(vx,vz);
+      moveWithSliding(p.x,p.z,vx*fraction,vz*fraction,0.26,colliders,3000,next,0.01,true,false);
+      if(paths && !paths.contains(next.x,next.z)) return;
       p.set(next.x,getTerrainHeight(next.x,next.z),next.z);
       this.phase += dt*9;
       leftLeg.rotation.x = rightArm.rotation.x = Math.sin(this.phase)*0.46;

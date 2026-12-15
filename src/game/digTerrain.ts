@@ -549,7 +549,7 @@ export class ChunkedDigTerrain {
         drops.push({ itemId: 'fossil', count: 1, rareLabel: 'Discovered an ancient ammonite fossil!' });
       } else {
         const coins = 12 + Math.floor(Math.random() * 22);
-        drops.push({ bonusCoins: coins, rareLabel: `Found a buried coin pouch (+${coins}g)!` });
+        drops.push({ bonusCoins: coins, rareLabel: `Found a buried cash pouch (+$${coins})!` });
       }
     }
 

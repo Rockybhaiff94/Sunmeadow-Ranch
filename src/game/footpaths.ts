@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { biome, road, water } from './regions';
+import { PathGrid } from './pathGrid';
 import { getTerrainHeight } from './terrain';
 import type { MaterialLibrary } from './materials';
 import type { FarmFieldManager } from './farmField';
@@ -7,11 +8,22 @@ import type { BuiltSite } from './construction';
 
 const pitch = 0.8, capacity = 8192;
 const cell = (x:number,z:number) => Math.round(x/pitch)*10000 + Math.round(z/pitch);
-type Visit = {x:number;z:number;passes:number};
+type Visit = {x:number;z:number;passes:number;last:number};
 type Walker = {x:number;z:number;recent:number[]};
 
 // Moving into a cell counts once. The recent-cell window filters idle jitter and small turns.
+const recovery=1200, fadeStart=900;
+function wear(v:Visit,now:number) {
+  const age=now-v.last;
+  if(v.passes<100 || age>=recovery) return 0;
+  const level=1+Math.floor((v.passes-100)/25);
+  return Math.ceil(level*Math.min(1,(recovery-age)/(recovery-fadeStart)));
+}
 export class Footpaths {
+  readonly paths=new PathGrid();
+  private now=0;
+  private sweep=0;
+  private roadKey='';
   private walkers = new WeakMap<object,Walker>();
   private readonly visits = new Map<number,Visit>();
   private readonly hidden = new Set<number>();
@@ -41,10 +53,15 @@ export class Footpaths {
     if (last.recent.includes(k)) return;
     last.recent.push(k);
     if (last.recent.length>4) last.recent.shift();
-    if (water(x,z) || biome(x,z).id==='city' || (z>94 && z<1355 && Math.abs(x-road(z))<6)) return;
+    if (water(x,z) || biome(x,z).id==='city' || (z>94 && z<305 && Math.abs(x-road(z))<6)) return;
     const v = this.visits.get(k);
     if (v) {
-      if (v.passes<6) { v.passes++; this.dirty=true; }
+      const before=wear(v,this.now);
+      v.passes=Math.min(200,v.passes+1);
+      v.last=this.now;
+      this.visits.delete(k);
+      this.visits.set(k,v);
+      if(before!==wear(v,this.now)) this.dirty=true;
       return;
     }
     if (this.visits.size>=capacity) {
@@ -52,18 +69,18 @@ export class Footpaths {
       this.visits.delete(oldest);
       this.dirty=true;
     }
-    this.visits.set(k,{x:Math.round(x/pitch)*pitch,z:Math.round(z/pitch)*pitch,passes:1});
+    this.visits.set(k,{x:Math.round(x/pitch)*pitch,z:Math.round(z/pitch)*pitch,passes:1,last:this.now});
   }
 
-  serialize() { return Array.from(this.visits.values(), v=>[v.x,v.z,v.passes]); }
+  serialize() { return Array.from(this.visits.values(), v=>[v.x,v.z,v.passes,this.now-v.last]); }
 
   load(saved:number[][] = []) {
     this.walkers = new WeakMap();
     this.visits.clear();
     for (const row of saved.slice(-capacity)) {
-      if (!Array.isArray(row) || row.length!==3 || !row.every(Number.isFinite)) continue;
-      const [x,z,passes] = row;
-      if (Number.isInteger(passes) && passes>=1 && passes<=6) this.visits.set(cell(x,z),{x,z,passes});
+      if (!Array.isArray(row) || (row.length!==3 && row.length!==4) || !row.every(Number.isFinite)) continue;
+      const [x,z,passes,age=0] = row;
+      if (Number.isInteger(passes) && passes>=1 && passes<=200 && age>=0 && age<recovery) this.visits.set(cell(x,z),{x,z,passes,last:this.now-age});
     }
     this.invalidate();
   }
@@ -85,6 +102,16 @@ export class Footpaths {
   }
 
   update(dt:number,fields:FarmFieldManager,sites:readonly BuiltSite[],plants:THREE.InstancedMesh[]) {
+    this.now+=dt;
+    if(this.now>=this.sweep) {
+      this.sweep=this.now+1;
+      for(const [k,v] of this.visits) {
+        if(this.now-v.last>=recovery) this.visits.delete(k);
+        if(v.passes>=100 && this.now-v.last>=fadeStart) this.dirty=true;
+      }
+    }
+    const key=sites.filter(s=>s.def.isRoad && s.status==='complete').map(s=>[s.instanceId,s.x,s.z,s.rotationY,s.def.size.width,s.def.size.depth].join(',')).join('|');
+    if(key!==this.roadKey){this.roadKey=key;this.invalidate();}
     this.cooldown-=dt;
     if (!this.dirty || this.cooldown>0) return;
     this.dirty=false;
@@ -102,8 +129,12 @@ export class Footpaths {
     }
     const pose=new THREE.Object3D(), color=new THREE.Color();
     let count=0;
-    for(const [k,{x,z,passes}] of this.visits) {
+    this.paths.reset(sites);
+    for(const [k,v] of this.visits) {
+      const {x,z}=v;
+      const passes=wear(v,this.now)+1;
       if (passes<2 || this.hidden.has(k) || Math.hypot(x-this.pond.x,z-this.pond.z)<4) continue;
+      this.paths.addTrail(x,z);
       const r=0.38+0.061*passes;
       const slopeX=(getTerrainHeight(x+r,z)-getTerrainHeight(x-r,z))/(2*r);
       const slopeZ=(getTerrainHeight(x,z+r)-getTerrainHeight(x,z-r))/(2*r);
@@ -118,7 +149,7 @@ export class Footpaths {
     this.mesh.count=count;
     this.mesh.instanceMatrix.needsUpdate=true;
     if(this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate=true;
-    for(const [k,v] of this.visits) if(v.passes>=3) this.hidden.add(k);
+    for(const [k,v] of this.visits) if(wear(v,this.now)>=2) this.hidden.add(k);
     for(const plant of plants) this.mask(plant);
     for(const p of fields.tallGrassPatches) p.mesh.visible=!p.cut && !this.hidden.has(cell(p.x,p.z));
   }

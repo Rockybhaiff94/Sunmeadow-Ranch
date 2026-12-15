@@ -52,7 +52,7 @@
   overscroll-behavior: contain;
 }
 .dock-tools { flex: 1 }
-.dock-money { font-size: 14px }
+.dock-money { font-size: 14px; color: #23683d }
 .dock-filter {
   color: #805231;
   background: #fffaf0;
@@ -74,6 +74,7 @@
 .dock-count { margin-left: auto; color: #805231; white-space: nowrap; font-size: 10.5px }
 .dock-cards { display: flex; gap: 6px; padding-bottom: 4px }
 .dock-cards button {
+  position: relative;
   width: clamp(111px,12vw,138px);
   background: #fffaf0;
   border: 1px solid #c8a577;
@@ -141,3 +142,5 @@
   .dock-crew { grid-template-columns: repeat(2,1fr) }
   .construction-dock .dock-place { white-space: normal; font-size: 11px }
 }
+
+.dock-cards button > span {position:absolute; top:3px; right:3px; background:#f0f9e9; border:1px solid #aecaa3; border-radius:6px; padding:1px 4px; font-size:10px; line-height:1.2}

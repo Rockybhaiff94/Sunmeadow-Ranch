@@ -349,6 +349,7 @@ export class StructureManager {
   public activePlacement: {
     type: StructureTypeId;
     spec: StructureSpec;
+    moving?: PlacedStructure;
     ghost: THREE.Group;
     x: number;
     z: number;
@@ -378,7 +379,7 @@ export class StructureManager {
     mats.disposables.push(this.ghostValidMat, this.ghostInvalidMat);
   }
 
-  public startPlacement(type: StructureTypeId, startX: number, startZ: number): void {
+  public startPlacement(type: StructureTypeId, startX: number, startZ: number, moving?: PlacedStructure): void {
     this.cancelPlacement();
     const spec = ANIMAL_STRUCTURES[type];
     const built = buildStructureModel(type, this.mats);
@@ -397,7 +398,8 @@ export class StructureManager {
       ghost: built.root,
       x: startX,
       z: startZ,
-      rotationY: 0,
+      moving,
+      rotationY: moving?.rotationY ?? 0,
       valid: true,
       reason: null,
     };
@@ -457,6 +459,7 @@ export class StructureManager {
     if (valid) {
       const clearance = p.spec.category === 'fence' ? 0.52 : p.spec.colliderRadius * 0.85;
       for (const c of existingColliders) {
+        if (p.moving?.colliders.some(old=>old.id===c.id)) continue;
         // Allow fences to touch other fences cleanly at corners!
         if (p.spec.category === 'fence' && c.id.startsWith('col-struct-fence')) {
           if (Math.hypot(c.x - sx, c.z - sz) < 1.35) {
@@ -501,7 +504,7 @@ export class StructureManager {
     let snapDz = 0;
 
     for (const s of this.structures) {
-      if (s.spec.category !== 'fence') continue;
+      if (s===this.activePlacement?.moving || s.spec.category !== 'fence') continue;
       const oDirX = Math.cos(s.rotationY);
       const oDirZ = -Math.sin(s.rotationY);
       const oEnds = [
@@ -530,6 +533,20 @@ export class StructureManager {
     if (!this.activePlacement) return;
     this.group.remove(this.activePlacement.ghost);
     this.activePlacement = null;
+  }
+
+  public removePlaced(item:PlacedStructure) {
+    const i=this.structures.indexOf(item);
+    if(i<0) return;
+    this.structures.splice(i,1);
+    this.group.remove(item.mesh);
+  }
+
+  public relocate(item:PlacedStructure,x:number,z:number,rotationY:number) {
+    this.removePlaced(item);
+    return this.placeStructure(item.type,x,z,rotationY,{
+      forcedInstanceId:item.instanceId,fillLevel:item.fillLevel,gateOpen:item.gateOpen
+    });
   }
 
   public placeStructure(

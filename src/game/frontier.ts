@@ -98,7 +98,7 @@ function chunk(i:number,j:number){
  }
  for(let n=0;n<200;n++){
   const x=x0+rnd()*64,z=z0+rnd()*64,y=ground(x,z),r=rnd(),id=biome(x,z).id
-  if(Math.hypot(x,z)<119||id==='city'||(z>85&&z<1360&&Math.abs(x-road(z))<10)||POI.some(q=>Math.hypot(q.x-x,q.z-z)<10))continue
+  if(Math.hypot(x,z)<119||id==='city'||(z>85&&z<310&&Math.abs(x-road(z))<10)||POI.some(q=>Math.hypot(q.x-x,q.z-z)<10))continue
   const bank=Math.abs(z-river(x))-width(x)
   if(water(x,z)){
    if(bank> -7&&r<.32)b.add(log,0x6d9c54,x,-.36,z,.55,.05)
@@ -137,11 +137,11 @@ export class Frontier {
   this.city=new City(mats);this.group.add(this.city.group,this.pin)
   const b=new Batch()
   const board=(x:number,z:number,text:string)=>{sign(this.group,x,z,text);b.add(cube,wood,x,ground(x,z)+1,z,.17,2,.17)}
-  for(let z=98;z<1350;z+=4){
+  for(let z=98;z<300;z+=4){
    const x=road(z+2),a=Math.atan2(road(z+4)-road(z),4)
-   b.add(cube,z<400?0xc69a60:z<1020?0xa69a89:0x646368,x,.022,z+2,8,.04,4.45,a)
-   if(z>1020)b.add(cube,0xfff6da,x,.055,z+2,.18,.02,2,a)
-   if((z-98)%100===0){board(x+6,z,'Bellwater  ·  '+(1500-z)+' m');b.add(cube,0xb29e80,x-6,.012,z,5,.03,13)}
+   b.add(cube,z<150?0xc69a60:z<230?0xa69a89:0x646368,x,.022,z+2,8,.04,4.45,a)
+   if(z>230)b.add(cube,0xfff6da,x,.055,z+2,.18,.02,2,a)
+   if((z-98)%100===0){board(x+6,z,'Bellwater  ·  '+(450-z)+' m');b.add(cube,0xb29e80,x-6,.012,z,5,.03,13)}
    if((z-98)%12===0&&Math.abs(z-720)>36){
     b.add(cube,wood,x+6,.61,z,.22,1.3,.22)
     b.add(cube,wood,x+6,.84,z,5,.14,.12)
@@ -200,7 +200,7 @@ export class Frontier {
    this.groundPlants=[]
    for(const tile of this.tiles.values())for(const mesh of tile.g.children)
     if(mesh instanceof T.InstancedMesh && mesh.userData.groundPlant)this.groundPlants.push(mesh)
-   if(Math.abs(z-1500)<260)this.colliders.push(...this.city.colliders)
+   if(Math.abs(z-450)<260)this.colliders.push(...this.city.colliders)
   }
   this.city.update(dt,x,z,night,state.life)
   this.snow.visible=biome(x,z).id==='snow'

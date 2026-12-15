@@ -255,7 +255,7 @@ export class LandManager {
       return { ok: false, cost: def.price, reason: 'Buy an adjoining plot first.' };
     }
     if (playerCoins < def.price) {
-      return { ok: false, cost: def.price, reason: `Need ${def.price}g to purchase ${def.name}.` };
+      return { ok: false, cost: def.price, reason: `Need $${def.price} to purchase ${def.name}.` };
     }
     st.owned = true;
     st.tier = 1;
@@ -276,7 +276,7 @@ export class LandManager {
     const nextTier = (st.tier + 1) as LandPlotTier;
     const cost = LAND_TIER_INFO[nextTier].upgradeCost;
     if (playerCoins < cost) {
-      return { ok: false, cost, reason: `Need ${cost}g to upgrade to ${LAND_TIER_INFO[nextTier].name}.` };
+      return { ok: false, cost, reason: `Need $${cost} to upgrade to ${LAND_TIER_INFO[nextTier].name}.` };
     }
     st.tier = nextTier;
     return { ok: true, cost, newTier: nextTier, plotName: def.name };

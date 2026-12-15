@@ -39,7 +39,7 @@ import {
   type VehicleId,
 } from '../game/vehiclePhysics';
 import { BUILDING_SUPPLY_STOCK, CRAFTING_RECIPES } from '../game/buildLogic';
-import { AnimalIcon, CoinIcon, ItemIcon, VehicleSilhouetteIcon } from './Icons';
+import { AnimalIcon, CashIcon, ItemIcon, VehicleSilhouetteIcon } from './Icons';
 
 const ANIMAL_SUPPLY_IDS: readonly ItemId[] = [
   'hay',
@@ -257,7 +257,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
     >
       {hud.activeModal === 'farm_jobs' && (
         <section className="storybook-panel rounded-3xl p-5 max-w-md space-y-3">
-          <p className="text-xs font-extrabold uppercase tracking-widest text-[#915329]">Bellwater Town Hall · {hud.coins} coins</p>
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[#915329]">Bellwater Town Hall · ${hud.coins}</p>
           <h2 className="font-storybook text-2xl font-bold">Hire farm workers</h2>
           <p className="text-sm">Pay once. Workers tend all your planted fields during daylight while you explore.</p>
           {FARM_JOBS.map(j => {
@@ -265,7 +265,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             return <div className="storybook-card rounded-2xl p-3" key={j.id}>
               <button disabled={hired || hud.coins < j.fee} onClick={()=>onHireFarmHand(j.id)}
                 className="float-right rounded-xl bg-[#ae5024] text-white font-bold px-3 py-2 disabled:bg-[#75634c]">
-                {hired ? 'Hired' : 'Hire · ' + j.fee + 'c'}
+                {hired ? 'Hired' : 'Hire · $' + j.fee}
               </button>
               <strong>{j.name} · {j.job}</strong>
               <p className="text-sm mt-1">{j.detail}</p>
@@ -383,7 +383,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 </div>
                 {inspectedDef.sellPrice > 0 && (
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#f7c948] shrink-0">
-                    <CoinIcon className="w-4 h-4 text-[10px]" />
+                    <CashIcon className="w-4 h-4 text-[10px]" />
                     <span>{inspectedDef.sellPrice} each</span>
                   </div>
                 )}
@@ -490,7 +490,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <div className="px-3 py-1.5 rounded-xl bg-[#22160d] border border-[#f7c948]/55 flex items-center gap-1.5">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <div className="leading-none">
                   <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#e6c484]">
                     Pending
@@ -589,7 +589,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <div className="px-3 py-1.5 rounded-xl bg-[#22160d] border border-[#e6c484]/45 flex items-center gap-1.5">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <span className="font-['Fredoka'] text-lg font-bold text-[#fff6df] tabular-nums">
                   {Math.round(hud.coins)}
                 </span>
@@ -638,7 +638,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         )}
                       </div>
                       <div className="text-[11.5px] text-[#d5bd95] mt-0.5 leading-snug">
-                        Sells for <strong className="text-[#ffe38e]">{crop.sellPrice}c</strong> · Yields{' '}
+                        Sells for <strong className="text-[#ffe38e]">${crop.sellPrice}</strong> · Yields{' '}
                         {crop.harvestYield}
                         {crop.regrowStage !== null ? ' · Multi-harvest!' : ''}
                       </div>
@@ -650,7 +650,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#e6c484]/15">
                     <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                      <CoinIcon className="w-4 h-4 text-[10px]" />
+                      <CashIcon className="w-4 h-4 text-[10px]" />
                       <span>{crop.seedPrice}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -678,7 +678,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             : 'bg-[#423225] text-[#8f7c66] cursor-not-allowed'
                         }`}
                       >
-                        Buy 5 ({crop.seedPrice * 5}c)
+                        Buy 5 (${crop.seedPrice * 5})
                       </button>
                     </div>
                   </div>
@@ -712,7 +712,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   <div>
                     <div className="text-sm font-bold text-[#fff6df]">{entry.name}</div>
                     <div className="text-[11px] text-[#c7b08a] tabular-nums">
-                      {entry.count} × {entry.unitPrice} coins
+                      {entry.count} × ${entry.unitPrice}
                     </div>
                   </div>
                 </div>
@@ -728,7 +728,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               Total Earned
             </span>
             <div className="flex items-center gap-2">
-              <CoinIcon className="w-6 h-6 text-[13px]" />
+              <CashIcon className="w-6 h-6 text-[13px]" />
               <span
                 data-testid="daily-summary-total"
                 className="font-['Fredoka'] text-2xl font-bold text-[#fff6df] tabular-nums"
@@ -769,9 +769,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 Expansion Price
               </div>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <span className="font-['Fredoka'] text-xl font-bold text-[#ffe38e] tabular-nums">
-                  {hud.landExpansionPrice} Coins
+                  ${hud.landExpansionPrice}
                 </span>
               </div>
             </div>
@@ -784,7 +784,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   hud.coins >= hud.landExpansionPrice ? 'text-[#89e08a]' : 'text-[#f08b7d]'
                 }`}
               >
-                {Math.round(hud.coins)} Coins
+                ${Math.round(hud.coins)}
               </div>
             </div>
           </div>
@@ -832,7 +832,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <div className="px-3 py-1.5 rounded-xl bg-[#22160d] border border-[#e6c484]/45 flex items-center gap-1.5">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <span className="font-['Fredoka'] text-lg font-bold text-[#fff6df] tabular-nums">
                   {Math.round(hud.coins)}
                 </span>
@@ -925,7 +925,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                       <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                        <CoinIcon className="w-4 h-4 text-[10px]" />
+                        <CashIcon className="w-4 h-4 text-[10px]" />
                         <span>{spec.price}</span>
                       </div>
                       <button
@@ -986,7 +986,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     </div>
                     <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                       <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                        <CoinIcon className="w-4 h-4 text-[10px]" />
+                        <CashIcon className="w-4 h-4 text-[10px]" />
                         <span>{att.price}</span>
                       </div>
                       <button
@@ -1025,7 +1025,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                   <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                    <CoinIcon className="w-4 h-4 text-[10px]" />
+                    <CashIcon className="w-4 h-4 text-[10px]" />
                     <span>{CONFIG.vehicles.jerryCanPrice}</span>
                   </div>
                   <button
@@ -1088,7 +1088,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         : 'bg-[#423225] text-[#8f7c66] cursor-not-allowed'
                     }`}
                   >
-                    Build Garage ({CONFIG.vehicles.garagePrice}c)
+                    Build Garage (${CONFIG.vehicles.garagePrice})
                   </button>
                 )}
               </div>
@@ -1126,7 +1126,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         onClick={() => onSellVehicle(v.instanceId)}
                         className="px-3 py-1.5 rounded-xl bg-[#7d2f22] hover:bg-[#96392a] text-[#fff3e8] text-xs font-extrabold shrink-0 cursor-pointer"
                       >
-                        Sell (+{v.sellPrice}c)
+                        Sell (+${v.sellPrice})
                       </button>
                     </div>
                   ))}
@@ -1237,7 +1237,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <div className="px-3 py-1.5 rounded-xl bg-[#22160d] border border-[#e6c484]/45 flex items-center gap-1.5">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <span className="font-['Fredoka'] text-lg font-bold text-[#fff6df] tabular-nums">
                   {Math.round(hud.coins)}
                 </span>
@@ -1351,7 +1351,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                       <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                        <CoinIcon className="w-4 h-4 text-[10px]" />
+                        <CashIcon className="w-4 h-4 text-[10px]" />
                         <span>{spec.buyPrice}</span>
                       </div>
                       <button
@@ -1426,7 +1426,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                       <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                        <CoinIcon className="w-4 h-4 text-[10px]" />
+                        <CashIcon className="w-4 h-4 text-[10px]" />
                         <span>{spec.price}</span>
                       </div>
                       <button
@@ -1479,7 +1479,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#e6c484]/15">
                       <div className="flex items-center gap-1 text-sm font-extrabold text-[#f7c948] tabular-nums">
-                        <CoinIcon className="w-4 h-4 text-[10px]" />
+                        <CashIcon className="w-4 h-4 text-[10px]" />
                         <span>{price}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1507,7 +1507,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               : 'bg-[#423225] text-[#8f7c66] cursor-not-allowed'
                           }`}
                         >
-                          Buy 5 ({price * 5}c)
+                          Buy 5 (${price * 5})
                         </button>
                       </div>
                     </div>
@@ -1648,7 +1648,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         onClick={() => onSellAnimal(a.instanceId)}
                         className="px-2.5 py-1.5 rounded-xl bg-[#7d2f22] hover:bg-[#96392a] text-[#fff3e8] text-xs font-extrabold cursor-pointer"
                       >
-                        Sell (+{a.sellPrice}c)
+                        Sell (+${a.sellPrice})
                       </button>
                     </div>
                   </div>
@@ -1754,7 +1754,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#20140c] border border-[#e6c484]/40">
-                <CoinIcon className="w-5 h-5 text-[11px]" />
+                <CashIcon className="w-5 h-5 text-[11px]" />
                 <span className="font-['Fredoka'] text-base font-bold tabular-nums text-[#ffe394]">
                   {Math.round(hud.coins)}
                 </span>
@@ -1789,7 +1789,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         {def.name}
                       </div>
                       <div className="text-[11px] font-bold text-[#d5bd95] flex items-center gap-2">
-                        <span className="text-[#f7c948] tabular-nums">{price}c each</span>
+                        <span className="text-[#f7c948] tabular-nums">${price} each</span>
                         <span className="tabular-nums">Owned: {owned}</span>
                       </div>
                     </div>

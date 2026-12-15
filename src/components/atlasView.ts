@@ -2,7 +2,7 @@ import type {Point} from '../game/regions'
 export type View=Point & {span:number}
 export type Size={w:number,h:number}
 export const world={x:0,z:768,span:2440}
-export const city={x:0,z:1500,span:345}
+export const city={x:0,z:450,span:345}
 export function units(view:View,size:Size){
  const ratio=Math.min(1,Math.max(0,(view.span-500)/1940))
  return view.span/Math.min(size.h,size.w*(1+.5*ratio))

@@ -483,6 +483,7 @@ export default function App() {
         onSelectSeedCrop={handleSelectSeedCrop}
         onToggleInventory={handleToggleInventory}
         onToggleRanchBook={handleToggleRanchBook}
+        onEditTool={handleSetBuildToolMode}
         onToggleBuildMenu={handleToggleBuildMenu}
         onToggleLandMap={handleToggleLandMap}
         onToggleModelViewer={handleToggleModelViewer}
@@ -491,6 +492,7 @@ export default function App() {
         onToggleLantern={handleToggleLantern}
         onCancelStructurePlacement={handleCancelStructurePlacement}
         onCancelBuildMode={handleCancelBuildMode}
+        onApplyScale={()=>gameRef.current?.applyPathScale()}
         onResizePath={(axis, step) => gameRef.current?.resizeBuildPath(axis,step)}
         onCycleBuildGridMode={handleCycleBuildGridMode}
         onSkipConstructionSite={handleSkipConstructionSite}
@@ -524,6 +526,7 @@ export default function App() {
           onSkip={handleSkipConstructionSite}
           onUpgrade={handleUpgradeSelectedBuilding}
           onPaint={handlePaintSelectedBuilding}
+          onScale={()=>gameRef.current?.moveSelectedBuilding(true)}
           onMove={handleMoveSelectedBuilding}
           onRotate={handleRotateSelectedBuilding}
           onDemolish={handleDemolishSelectedBuilding}

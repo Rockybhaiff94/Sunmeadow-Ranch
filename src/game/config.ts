@@ -103,7 +103,7 @@ export const CONFIG = {
     radius: 0.58,
     collisionSkinWidth: 0.015,
     walkSpeed: 5.8,
-    runSpeed: 9.2,
+    runSpeed: 11.6,
     acceleration: 13.0,
     deceleration: 11.5,
     turnDamping: 11.5,
@@ -245,7 +245,7 @@ export type ActiveModal =
   | 'settings';
 
 export type BuildGridMode = 'normal' | 'fine' | 'free';
-export type BuildToolMode = 'none' | 'place' | 'demolish' | 'move' | 'rotate' | 'paint' | 'dig';
+export type BuildToolMode = 'none' | 'select' | 'place' | 'demolish' | 'move' | 'rotate' | 'paint' | 'dig';
 
 export type CropId = 'wheat' | 'carrot' | 'tomato' | 'corn' | 'strawberry' | 'pumpkin';
 
@@ -670,7 +670,9 @@ export interface BuildPlacementHudState {
   linePieceCount: number;
   lineTotalMaterials: { itemId: ItemId; name: string; need: number; have: number }[];
   workerFee: number;
+  cashCost: number;
   isMoving: boolean;
+  scaling?: boolean;
   isChainShift: boolean;
   aiming: boolean;
 }
@@ -707,6 +709,8 @@ export interface BuildingInfoHud {
   wallColor: number;
   roofColor: number;
   canDemolish: boolean;
+  salvage?: number;
+  upgradeCost?: number;
   refundSummary: { itemId: ItemId; name: string; count: number }[];
   upgradeToId: string | null;
   upgradeToName: string | null;
@@ -756,6 +760,7 @@ export interface HoveredAnimalHud {
 }
 
 export interface PlacementHudState {
+  isMoving?: boolean;
   type: string;
   name: string;
   price: number;

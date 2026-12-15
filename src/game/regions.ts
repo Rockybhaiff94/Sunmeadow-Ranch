@@ -7,7 +7,7 @@ function region(id:string,name:string,bounds:number[],color:string,climate:strin
 }
 export const WORLD_REGIONS=[
  region('ranch','Sunmeadow',[-128,-128,128,128],'#aaca72','Mild','pasture','','Hay','Ranch gate',0,0),
- region('city','Bellwater',[-150,1350,150,1650],'#ecc58e','Maritime','town','','Supplies','Market square',0,0),
+ region('city','Bellwater',[-150,300,150,600],'#ecc58e','Maritime','town','','Supplies','Market square',0,0),
  region('snow','Frostcap Heights',[-768,-384,-256,544],'#d5e6eb','Snow flurries','alpine wind','arctic foxes, elk, snowy owls','Rare herbs','Hot spring',3,14),
  region('mountains','Amber Crags',[256,-384,768,544],'#b6a18b','Cool winds','upland wind','mountain goats, eagles, mountain lions, bears','Ore','Old mine',3,22),
  region('pine','Whisper Pines',[-256,180,256,544],'#689680','Cold mist','pine wind','wolves, bears, lynx','Mushrooms','Ruined cabin',3,5),
@@ -25,9 +25,9 @@ export function biome(x:number,z:number){
 const generateZones=()=>WORLD_REGIONS.flatMap(r=>r.animals.map((animal,i)=>({animal,region:r.id,x:r.x+55*Math.cos(i*2),z:r.z+60*Math.sin(i*2),radius:34,density:1+i%4,time:i%3===2?'night':'day'})))
 export function road(z:number){
  if(z<98)return 0
- const t=Math.min(1,(z-98)/1252)
+ const t=Math.min(1,(z-98)/202)
  const a=Math.max(0,Math.min(1,(Math.abs(z-720)-44)/82))
- return (-1.813*(1-t)**12+Math.sin(t*Math.PI*4)*42*Math.sin(t*Math.PI)**2)*a*a*(3-2*a)
+ return (-1.813*(1-t)**12+Math.sin(t*Math.PI*4)*7*Math.sin(t*Math.PI)**2)*a*a*(3-2*a)
 }
 export function river(x:number){return 720+62*Math.sin(x*.008)+18*Math.sin(x*.021)}
 export function width(x:number){return 17+4*Math.cos(.019*x)+68*Math.exp(-(((x+350)/82)**2))+Math.max(0,(x-580)*.32)}
@@ -39,7 +39,7 @@ for(const r of WORLD_REGIONS.slice(2)){
  if(r.id==='river'){r.x=-350;r.z=river(-350)-width(-350)-14}
  if(r.id==='meadow')r.z=1120
  if(r.id==='coast')r.z=1838
- if(r.id==='pine')r.x=-75
+ if(r.id==='pine')r.x=-216
  if(r.id==='meadow')r.x=105
  POI.push({x:r.x,z:r.z,name:r.landmark,kind:'Landmark',description:r.name+' · '+r.climate},
  {x:r.x+19,z:r.z-16,name:r.resource,kind:'Resource',description:'Gathering site in '+r.name})

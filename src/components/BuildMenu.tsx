@@ -1,3 +1,4 @@
+import {buildPrice} from '../game/buildPrices';
 import './BuildMenu.css';
 import React, { useMemo, useState } from 'react';
 import {
@@ -5,6 +6,7 @@ import {
   Hammer,
   Lock,
   Move,
+  MousePointer2,
   Paintbrush,
   RotateCw,
   Search,
@@ -26,7 +28,7 @@ import {
   planCraftMissingMaterials,
   type BuildCategory,
 } from '../game/buildLogic';
-import { BuildCategoryIcon, CoinIcon, ItemIcon } from './Icons';
+import { BuildCategoryIcon, CashIcon, ItemIcon } from './Icons';
 import { BuildPreviewCanvas } from './BuildPreviewCanvas';
 
 interface BuildMenuProps {
@@ -80,11 +82,14 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
   const tier = CONFIG.building.workerTiers[hud.buildWorkerTier] ?? CONFIG.building.workerTiers[1];
   const plot = selectedItem?.id === 'farm_plot';
   const fee = hud.instantBuild || plot ? 0 : tier.fee;
+  const price=selectedItem ? buildPrice(selectedItem) : 0;
+  const flexible=selectedItem?.placementStyle==='road_line' || selectedItem?.id==='stone_circle';
   const blocked = !selectedItem ? 'No selection' : !unlocked(selectedItem) ? 'Unlocks at level ' + selectedItem.unlockLevel
-    : (!checklist.canAfford && selectedItem.placementStyle !== 'road_line' && selectedItem.id !== 'stone_circle') ? 'Missing materials' : hud.coins < fee ? 'Need ' + fee + ' coins' : '';
+    : (!checklist.canAfford && selectedItem.placementStyle !== 'road_line' && selectedItem.id !== 'stone_circle') ? 'Missing materials' : hud.coins < fee+(flexible?2:price) ? 'Need $' + (fee+(flexible?2:price)) : '';
   const tools = [
+    { mode: 'select', label: 'Select', icon: MousePointer2 },
     { mode: 'dig', label: 'Dig', icon: Shovel },
-    { mode: 'move', label: 'Move · ' + CONFIG.building.moveFee + 'c', icon: Move },
+    { mode: 'move', label: 'Move · $' + CONFIG.building.moveFee, icon: Move },
     { mode: 'rotate', label: 'Rotate 90°', icon: RotateCw },
     { mode: 'paint', label: 'Paint', icon: Paintbrush },
     { mode: 'demolish', label: 'Demolish', icon: Trash2 },
@@ -105,7 +110,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         </div>
         <label className="dock-filter"><Search size={14}/><input type="search" aria-label="Search all buildings" data-testid="build-search-input"
           placeholder="Search buildings" value={search} onChange={e => setSearch(e.target.value)}/></label>
-        <span className="dock-money"><CoinIcon className="w-4 h-4"/>{hud.coins.toLocaleString()}</span>
+        <span className="dock-money"><CashIcon className="w-4 h-4"/>{hud.coins.toLocaleString()}</span>
         <button data-testid="btn-close-build-menu" aria-label="Close construction" onClick={onClose}><X size={18}/></button>
       </header>
       {paintOpen && <div className="dock-scroll dock-colors">
@@ -144,7 +149,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
               return <button key={b.id} data-testid={'build-card-' + b.id} aria-pressed={selectedItem.id === b.id}
                 onClick={() => setSelectedId(b.id)}>
                 <img src={'/build-catalog/' + b.id + '.png'} alt="" draggable={false}/>
-                <b>{b.name}</b>
+                <b>{b.name}</b><span className="text-[#257046] font-extrabold text-xs">${buildPrice(b)}</span>
                 <small>{!unlocked(b) ? <><Lock size={11}/> Level {b.unlockLevel}</> :
                   <><i className={ready ? 'ready' : ''}/>{b.id === 'farm_plot' ? '1 log · Instant' : b.size.width + ' × ' + b.size.depth + ' m · ' + b.buildTime + 's'}</>}</small>
               </button>;
@@ -154,8 +159,8 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         {selectedItem && <section className="dock-details" aria-label="Selected blueprint">
           <div className="dock-spec" key={selectedItem.id}>
             <div className="dock-model"><BuildPreviewCanvas buildId={selectedItem.id}/></div>
-            <h3>{selectedItem.name}</h3>
-            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? 'Alt + wheel for width, Alt + Shift + wheel for depth. R rotates.' : selectedItem.description}</p>
+            <h3>{selectedItem.name} · <span className="text-[#257046]">${price}</span></h3>
+            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? '$2 per 1 × 1 m block · Alt + wheel width · Add Shift for depth.' : selectedItem.description}</p>
             <div className="dock-stock">
               {checklist.items.map(m => <span key={m.itemId} className={m.ok ? '' : 'missing'}>
                 <ItemIcon kind={m.itemId} className="w-4 h-4"/>{m.name} {m.have}/{m.need}
@@ -167,12 +172,12 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           {plot ? <span>Instant · No crew required</span> : <div className="dock-crew">
             {CONFIG.building.workerTiers.map((t,i) => <button key={i} data-testid={'worker-tier-' + i}
               aria-pressed={hud.buildWorkerTier === i} onClick={() => onSetWorkerTier(i)}>
-              {i ? i + ' crew' : 'Solo'}<small>{hud.instantBuild || !t.fee ? 'Free' : t.fee + 'c'}</small>
+              {i ? i + ' crew' : 'Solo'}<small>{hud.instantBuild || !t.fee ? 'No fee' : '$' + t.fee}</small>
             </button>)}
           </div>}
           <button className="dock-place" data-testid="btn-start-build" disabled={!!blocked}
             onClick={() => onSelectBlueprint(selectedItem.id)}>
-            {blocked || (plot ? 'Add farming plots' : hud.instantBuild ? 'Place instantly' : 'Start placement') + (fee ? ' · ' + fee + 'c' : '')}
+            {blocked || (plot ? 'Add farming plots' : hud.instantBuild ? 'Place instantly' : 'Start placement') + ' · $' + (price+fee)}
           </button>
         </section>}
       </div>

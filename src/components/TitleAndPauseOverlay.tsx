@@ -96,7 +96,7 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
             Ranch Paused
           </h1>
           <p className="text-center text-xs font-extrabold uppercase tracking-[0.14em] text-[#8a5d36] mb-4">
-            Day {hud.day} · {hud.timeText} · Lv.{hud.level} · {Math.round(hud.coins)} Coins
+            Day {hud.day} · {hud.timeText} · Lv.{hud.level} · ${Math.round(hud.coins)}
           </p>
 
           {/* Master Volume Slider */}

@@ -21,7 +21,7 @@ const game = () => {
     onSiteCompleted:noop,onSiteDemolished:noop
   });
   return Object.assign(Object.create(RanchGame.prototype),{
-    fields,construction,coins:500,buildWorkerTier:3,inventory:new InventorySystem(),chest:new SlotContainer(4),
+    fields,construction,coins:500,addCoins(this:{coins:number},n:number){this.coins+=n;},buildWorkerTier:3,inventory:new InventorySystem(),chest:new SlotContainer(4),
     world:{pondPos:{x:16.5,z:7.4},colliders:[],digTerrain:{isPondWaterAt:()=>false,isDugCell:()=>false}},
     landManager:{getPlayableRadius:()=>72},structureManager:{structures:[]},frontier:{colliders:[]},
     input:{isShiftHeld:()=>false,isControlHeld:()=>false},cameraController:{mode:'overhead'},
@@ -47,7 +47,7 @@ test('Farm menu places adjacent squares beyond starter land without crew fees, d
   place(122,210);
   assert.equal(g.fields.plots.length,3);
   assert.equal(g.inventory.countOf('log'),2);
-  assert.equal(g.coins,500);
+  assert.equal(g.coins,480);
   const p=g.fields.plots[2].data;
   assert.ok(Math.abs(p.x-122.18)<0.001);
   assert.equal(p.state,'plowed');
@@ -97,14 +97,21 @@ test('Town Hall charges once, workers water and collect, full storage protects h
   assert.ok(g.chest.countOf('crop_strawberry')>0);
 });
 
-test('Walking wears a path, staying put does not, plants return on reset',()=>{
+test('Trails appear after 100 passes and recover after 20 inactive minutes across reloads',()=>{
   const trails=new Footpaths(mats,{x:16.5,z:7.4}), actor={};
   const plants=new THREE.InstancedMesh(mats.geo.box(1,1,1),mats.grassBase,1);
   plants.setMatrixAt(0,new THREE.Matrix4().makeTranslation(4,0,0));
   const fields=new FarmFieldManager(mats);
   for(let i=0;i<100;i++)trails.walk(actor,4,0);
   assert.equal(trails.serialize().length,0);
-  for(let n=0;n<5;n++)for(let i=0;i<13;i++)trails.walk(actor,0.8*(n%2?12-i:i),0);
+  const walk=(n:number)=>{for(let i=0;i<13;i++)trails.walk(actor,0.8*(n%2?12-i:i),0);};
+    for(let n=0;n<99;n++) walk(n);
+    trails.update(1,fields,[],[plants]);
+    assert.equal(trails.mesh.count,0);
+    walk(99);
+    trails.update(1,fields,[],[plants]);
+    assert.ok(trails.mesh.count>0);
+    for(let n=100;n<200;n++) walk(n);
   trails.update(1,fields,[],[plants]);
   assert.ok(trails.mesh.count>0);
   assert.equal(plants.instanceMatrix.array[13],-300);
@@ -112,4 +119,111 @@ test('Walking wears a path, staying put does not, plants return on reset',()=>{
   trails.update(1,fields,[],[plants]);
   assert.equal(plants.instanceMatrix.array[13],0);
   assert.equal(trails.mesh.count,0);
+});
+
+test('starter squares support selection, rotation, moving and safe removal across reloads',()=>{
+  const g=game();
+  const squares=g.fields.createField('starter',0,0,3,3);
+  g._raycaster=new THREE.Raycaster(new THREE.Vector3(0,8,0),new THREE.Vector3(0,-1,0));
+  g.pointedItem=()=>null;
+  g.interactables={findNearest:()=>null};
+  g.player={x:0,z:0,getFacingVector:()=>({x:0,z:1})};
+  g.input.isShiftHeld=()=>true;
+  g.input.exitPointerLock=noop;
+  g.structureManager.isPlacementActive=()=>false;
+  g.buildToolMode='select';
+  g.addCoins=(n:number)=>g.coins+=n;
+  g.handlePrimaryLeftClick();
+  assert.equal(g.selectedBuildingId,squares[4].id);
+  assert.equal(g.buildSelectedBuildingInfoHud().canDemolish,true);
+  g.cancelBuildMode();
+  assert.equal(g.selectedBuildingId,null);
+  let picks=0;
+  g.pointedItem=()=>{picks++;return null;};
+  g.getAimedGroundPoint=()=>({x:0,z:0});
+  g.world.digTerrain.getDepthAt=()=>0;
+  g.inventory.getSelectedStack=()=>({itemId:'watering_can',count:1});
+  g.interactables.findNearest=()=>({type:'water',onInteract:noop});
+  g.handlePrimaryLeftClick();
+  g.handlePrimaryLeftClick();
+  assert.equal(picks,0);
+  assert.equal(g.selectedBuildingId,null);
+  g.buildToolMode='select';
+  g.handlePrimaryLeftClick();
+  g.rotateSelectedBuilding();
+  const plot=squares[4];
+  plot.cropId='wheat';plot.state='seeded';plot.water=64;
+  g.demolishSelectedBuilding();
+  assert.equal(g.fields.plots.length,9);
+  g.raycastPointerToGround=()=>({x:120,z:210});
+  g.moveSelectedBuilding();
+  assert.deepEqual([g.construction.cursorX,g.construction.cursorZ],[120,210]);
+  g.cancelBuildMode();
+  assert.deepEqual([plot.x,plot.z,g.coins],[0,0,500]);
+  assert.equal(g.buildToolMode,'none');
+  g.buildToolMode='move';
+  g.handlePrimaryLeftClick();
+  g.confirmStage6Placement();
+  assert.equal(plot.x,120);
+  assert.equal(g.coins,465);
+  g.buildToolMode='demolish';
+  g._raycaster.ray.origin.x=squares[0].x;
+  g._raycaster.ray.origin.z=squares[0].z;
+  g.handleStage6ToolClick();
+  assert.equal(g.fields.plots.length,8);
+  const data=JSON.parse(JSON.stringify(g.fields.serializePlots()));
+  g.fields.loadPlots(data);
+  assert.equal(g.fields.plots.length,8);
+  const moved=g.fields.plots.find((v:any)=>v.data.id===plot.id);
+  assert.equal(moved.root.rotation.y,Math.PI/2);
+  assert.deepEqual(moved.data,plot);
+  g.fields.resetAllPlots();
+  assert.equal(g.fields.plots.length,9);
+  assert.equal(g.fields.plots[4].data.x,0);
+});
+
+test('villager routes follow the drive around grass and reject disconnected paths',()=>{
+  const grid=new Footpaths(mats,{x:16,z:7}).paths;
+  grid.reset([]);
+  grid.addTrail(20,20);
+  const walker={};
+  let x=8,z=2;
+  for(let i=0;i<100;i++){
+    const next=grid.next(walker,x,z,0,12);
+    if(!next)break;
+    assert.ok(grid.contains(next.x,next.z));
+    assert.ok(Math.hypot(next.x-x,next.z-z)<.41);
+    x=next.x; z=next.z;
+  }
+  assert.deepEqual([x,z],[0,12]);
+  assert.equal(grid.next({},20,20,0,12)?.x!>=19.5,true);
+  assert.equal(grid.contains(5,7),false);
+});
+
+test('Road preview and purchase charge two dollars per square without partial payment',()=>{
+  const g=game();
+  g.buildWorkerTier=0;
+  g.audio.playHammerKnock=noop;
+  g.particles={burst:noop};
+  g.inventory.addItem('sand',10);
+  g.raycastPointerToGround=()=>({x:120,z:210});
+  g.construction.startPlacement('dirt_path');
+  g.construction.resizePath('width',-1);
+  g.coins=11;
+  g.updateStage6PlacementCursor();
+  assert.equal(g.lastBuildPlacementHud.cashCost,12);
+  g.confirmStage6Placement();
+  assert.equal(g.coins,11);
+  assert.equal(g.inventory.countOf('sand'),10);
+  g.coins=12;
+  g.confirmStage6Placement();
+  assert.equal(g.coins,0);
+});
+
+test('Older saves keep balances and move Bellwater visitors only once',()=>{
+  const load=(data:unknown)=>deserializeSaveData(JSON.stringify(data))!;
+  const save=load({version:8,coins:701,totalMinutes:12,inventorySlots:[],plots:[],playerX:10,playerZ:1500});
+  assert.equal(save.coins,701);
+  assert.equal(save.playerZ,450);
+  assert.equal(load({...save,playerZ:1500}).playerZ,1500);
 });
