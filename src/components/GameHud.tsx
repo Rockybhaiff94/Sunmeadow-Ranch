@@ -1,3 +1,4 @@
+import { CoffeeLink } from './CoffeeLink';
 import { RECOVERY_SECONDS, SPRINT_SECONDS } from '../game/sprint';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -967,7 +968,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {!hud.driving && !hud.placement && !hud.selectedBuildingInfo && !hud.buildMenuOpen && !hud.buildPlacement && hud.buildToolMode === "none" && <div className="fixed right-3 bottom-3 max-[650px]:bottom-20 pointer-events-auto">
+      {!hud.driving && !hud.placement && !hud.selectedBuildingInfo && !hud.buildMenuOpen && !hud.buildPlacement && hud.buildToolMode === "none" && <div className="fixed right-3 bottom-3 max-[820px]:bottom-20 pointer-events-auto flex gap-2">
           <button
             type="button"
             tabIndex={-1}
@@ -987,6 +988,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               B
             </span>
           </button>
+          <CoffeeLink compact />
       </div>}
 
       {/* Collapsible In-Game Controls Help Panel (Toggle with H) */}

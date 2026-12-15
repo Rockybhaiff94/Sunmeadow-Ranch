@@ -174,7 +174,7 @@ export default function App() {
   // Bind Enter / Space on Title screen for instant start handshake (unless Settings is open)
   useEffect(() => {
     const onTitleKey = (e: KeyboardEvent) => {
-      if(document.querySelector('[data-start]:disabled') || (e.target instanceof HTMLButtonElement)) return;
+      if(document.querySelector('[data-start]:disabled') || e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
       if (hud.mode !== 'title' || hud.activeModal !== null) return;
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();

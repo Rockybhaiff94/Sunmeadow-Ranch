@@ -1,5 +1,6 @@
 import {invite,visit,hasCloudSession,isVisiting,temporaryActivity,activityIssue,connectActivity,cloudWebsite} from '../activity';
 import React from 'react';
+import { CoffeeLink } from './CoffeeLink';
 import { FolderOpen, Home, Play, RotateCcw, Save, Settings, Volume2 } from 'lucide-react';
 import type { HudSnapshot } from '../game/config';
 import { RanchTitleLockup } from './Icons';
@@ -106,10 +107,11 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
           </div>
         </div>
 
-        <div className="w-full text-center">
-          <p className="inline-block px-4 py-1.5 rounded-xl storybook-panel text-[#553821] text-xs md:text-[13px] font-extrabold tracking-wide">
+        <div className="fixed inset-x-3 bottom-3 flex items-end justify-end gap-3 text-center">
+          <p className="hidden sm:block mx-auto px-4 py-1.5 rounded-xl storybook-panel text-[#553821] text-xs md:text-[13px] font-extrabold tracking-wide">
             Free Cursor · WASD / Arrows Move · B Build Menu · E Shops, Gate &amp; Villagers · Left-Click Tool · Settings for Joystick &amp; Outlines
           </p>
+          <CoffeeLink />
         </div>
       </div>
     );
