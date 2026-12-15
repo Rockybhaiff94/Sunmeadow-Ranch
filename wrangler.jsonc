@@ -4,7 +4,6 @@
   "compatibility_date": "2026-06-01",
   "workers_dev": true,
   "preview_urls": false,
-  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "vars": { "DISCORD_CLIENT_ID": "1581619500502220974" },
   "d1_databases": [{
     "binding": "DB",

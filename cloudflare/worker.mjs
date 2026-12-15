@@ -6,6 +6,7 @@ const hex = bytes => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const digest = async key => hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))));
 const cookieName='__Host-sunmeadow';
+const frontend='https://sunmeadow-ranch.vercel.app';
 
 async function load(db, owner){
   const row=await db.prepare('SELECT revision,data FROM ranches WHERE owner=?').bind(owner).first();
@@ -41,7 +42,20 @@ async function discord(req,env,now){
 
 async function route(req,env){
   const url=new URL(req.url), path=url.pathname, db=env.DB, now=Date.now();
-  if(!path.startsWith('/api/')) return env.ASSETS.fetch(req);
+  if(!path.startsWith('/api/')){
+    if(req.method!=='GET' && req.method!=='HEAD') return fail(405,'method');
+    // Existing workers.dev saves depend on their host-only cookie. Let those
+    // players load the Vercel client without forwarding cookies or auth headers.
+    const legacy=/(?:^|;\s*)__Host-sunmeadow=[a-f0-9]{64}(?:;|$)/.test(req.headers.get('Cookie')||'');
+    if(legacy || url.searchParams.has('frame_id') || path.startsWith('/assets/') || path.startsWith('/build-catalog/')){
+      const response=await fetch(frontend+path,{method:req.method,redirect:'manual'});
+      const headers=new Headers(response.headers);
+      headers.delete('set-cookie');
+      headers.set('Cache-Control','private, no-store');
+      return new Response(response.body,{status:response.status,headers});
+    }
+    return new Response(null,{status:302,headers:{Location:frontend+path+url.search,'Cache-Control':'private, no-store'}});
+  }
   if(path==='/api/health' && req.method==='GET'){
     await db.prepare('SELECT revision FROM ranches LIMIT 1').first();
     return json({database:'ready',discordConfigured:!!env.DISCORD_CLIENT_SECRET});
@@ -53,7 +67,7 @@ async function route(req,env){
   const session=req.headers.get('X-Ranch-Session');
   if(path==='/api/browser' && req.method==='POST'){
     const origin=req.headers.get('Origin');
-    if((origin!==url.origin && origin!=='https://sunmeadow-ranch.vercel.app') || session!=='browser') return fail(403,'origin');
+    if((origin!==url.origin && origin!==frontend) || session!=='browser') return fail(403,'origin');
     const key=known?cookie:random();
     return json(await load(db,'web:'+await digest(key)),200,{
       'Set-Cookie':cookieName+'='+key+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000'
