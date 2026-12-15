@@ -36,6 +36,7 @@ import {
   buildRoadStraight,
   buildRopeFence,
   buildScarecrow,
+  buildStonePath,
   buildShippingBoxModel,
   buildSmallCabin,
   buildStorageChestModel,
@@ -277,6 +278,22 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
     isRoad: true,
     xpReward: 6,
     build: (mats) => buildRoadStraight(mats, 'dirt'),
+  },
+  {
+    id: 'stone_road', worldCatalogId: 'stone_road', name: 'Flagstone Road', category: 'roads',
+    description: 'Staggered stone paving. Pick a start and end point for a lane.',
+    size: {width:3,depth:3,height:0.14}, colliderType:'none', materials:[{itemId:'stone',count:4}],
+    buildTime:4, unlockLevel:1, unlockCondition:'Starter Blueprint', defaultUnlocked:true,
+    refundPct:0.5, placementStyle:'road_line', lineStep:3, rotateStepDeg:90, isRoad:true,
+    capacityLabel:'Paved lane', xpReward:6, build:mats => buildStonePath(mats,false),
+  },
+  {
+    id: 'stone_circle', worldCatalogId: 'stone_circle', name: 'Stone Circle', category: 'roads',
+    description: 'Two rings of cobbles for garden paths, gates and courtyards.',
+    size: {width:3,depth:3,height:0.15}, colliderType:'none', materials:[{itemId:'stone',count:5}],
+    buildTime:4, unlockLevel:1, unlockCondition:'Starter Blueprint', defaultUnlocked:true,
+    refundPct:0.5, placementStyle:'single', rotateStepDeg:15, isRoad:true,
+    capacityLabel:'Garden paving', xpReward:6, build:mats => buildStonePath(mats,true),
   },
   {
     id: 'gravel_road',
@@ -630,6 +647,30 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
   // ==========================================================================
   // 3. FARM BUILDINGS
   // ==========================================================================
+  {
+    id: 'farm_plot', worldCatalogId: 'farm_plot', name: 'Farming Plot',
+    category: 'farm_buildings',
+    description: 'Prepared soil for seeds. Click to add adjoining squares. R turns the rows. Esc finishes.',
+    size: { width: 2.12, depth: 2.12, height: 0.12 },
+    colliderType: 'none', materials: [{itemId: 'log', count: 1}],
+    buildTime: 0, unlockLevel: 1, unlockCondition: 'Starter Blueprint', defaultUnlocked: true,
+    refundPct: 1, placementStyle: 'single', rotateStepDeg: 90,
+    capacityLabel: 'One crop plot', xpReward: 0,
+    build: mats => {
+      const root = new THREE.Group();
+      const rim = new THREE.Mesh(mats.geo.box(2.12, 0.055, 2.12), mats.soilBorder);
+      rim.position.y = 0.028;
+      const pad = new THREE.Mesh(mats.geo.box(1.92, 0.082, 1.92), mats.soilTilled);
+      pad.position.y = 0.04;
+      root.add(rim, pad);
+      for (const z of [-0.62,-0.21,0.21,0.62]) {
+        const ridge = new THREE.Mesh(mats.geo.box(1.76,0.055,0.19), mats.soilFurrow);
+        ridge.position.set(0,0.082,z);
+        root.add(ridge);
+      }
+      return autoAssignBuildStages(root, 2);
+    },
+  },
   {
     id: 'barn',
     worldCatalogId: 'barn',
@@ -1898,6 +1939,29 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
   },
 ];
 
+// Keep the ink on the main forms. Tiny hardware and repeated paving stay clean.
+for (const item of BUILD_CATALOG_LIST) {
+  if (item.isRoad || item.isFence || item.id === 'farm_plot') continue;
+  const build = item.build;
+  item.build = mats => {
+    const root = build(mats);
+    const forms: {mesh: THREE.Mesh; area: number}[] = [];
+    root.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh) || obj.userData.isStorybookOutline ||
+          obj.children.some(c=>c.userData.isStorybookOutline) || obj.material.transparent) return;
+      const geo = obj.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const {x,y,z} = geo.boundingBox.getSize(new THREE.Vector3()).multiply(obj.scale);
+      const area = x*y + y*z + x*z;
+      if (area > .14) forms.push({mesh:obj,area});
+    });
+    for (const {mesh} of forms.sort((a,b)=>b.area-a.area).slice(0,4)) {
+      mats.attachOutline(mesh,0x211b18,0.016);
+    }
+    return root;
+  };
+}
+
 export const BUILD_CATALOG: Record<string, BuildCatalogItem> = Object.fromEntries(
   BUILD_CATALOG_LIST.map((item) => [item.id, item])
 );
@@ -1905,7 +1969,9 @@ export const BUILD_CATALOG: Record<string, BuildCatalogItem> = Object.fromEntrie
 export const BUILD_CATALOG_IDS: readonly string[] = BUILD_CATALOG_LIST.map((i) => i.id);
 
 export function getBuildCatalogByCategory(category: BuildCategory): BuildCatalogItem[] {
-  return BUILD_CATALOG_LIST.filter((item) => item.category === category);
+  const items = BUILD_CATALOG_LIST.filter((item) => item.category === category);
+  if (category === 'farm_buildings') items.splice(1, 0, BUILD_CATALOG.scarecrow, BUILD_CATALOG.wooden_fence);
+  return items;
 }
 
 export function isBuildItemUnlocked(

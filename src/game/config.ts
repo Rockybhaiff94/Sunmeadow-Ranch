@@ -37,12 +37,41 @@ export const CONFIG = {
     rainDurationMaxMinutes: 210,
     rainWaterRatePerGameMin: 4.5,
   },
+  ambientLife: {
+    beesCount: 10,
+    butterfliesCount: 6,
+    firefliesCount: 16,
+    petalsPerBlossomTree: 4,
+    leavesPerSheddingTree: 2,
+    scaleBySetting: {
+      off: 0,
+      low: 0.65,
+      normal: 1.0,
+    },
+    beeBuzzHearRadius: 11.5,
+  },
   camera: {
-    fov: 44,
+    fov: 58,
+    overheadFov: 44,
     tiltDeg: 56,
+    minOverheadTiltDeg: 40,
+    maxOverheadTiltDeg: 80,
     defaultDistance: 24,
     minDistance: 13.5,
     maxDistance: 38,
+    thirdPersonDefaultDistance: 5.2,
+    thirdPersonMinDistance: 3.6,
+    thirdPersonMaxDistance: 7.2,
+    thirdPersonHeight: 2.35,
+    thirdPersonShoulderOffset: 0.52,
+    thirdPersonMinPitchDeg: 6,
+    thirdPersonMaxPitchDeg: 55,
+    firstPersonEyeHeight: 1.56,
+    firstPersonMaxPitchDeg: 85,
+    transitionDurationSec: 0.6,
+    keyOrbitSpeedRad: 1.85,
+    mouseOrbitSensitivity: 0.0055,
+    orbitDamping: 11.0,
     zoomStep: 2.2,
     followDamping: 7.5,
     zoomDamping: 9.0,
@@ -51,6 +80,22 @@ export const CONFIG = {
     titleOrbitRadius: 28,
     titleOrbitHeight: 16.5,
     titleOrbitSpeed: 0.085,
+  },
+  digging: {
+    chunkSize: 16,
+    cellSize: 2.0,
+    maxDepth: 3,
+    depthStepMeters: 0.42,
+    pondRequiredDepth: 2,
+    digReach: 3.6,
+    grassRegrowSeconds: 45,
+    reedGrowSeconds: 30,
+  },
+  forestry: {
+    interactReach: 3.8,
+    regrowIntervalSeconds: 75,
+    maxOuterRegrownTrees: 18,
+    fallDurationSec: 1.35,
   },
   player: {
     spawnX: 0,
@@ -125,6 +170,7 @@ export const CONFIG = {
     startDay: 1,
     startMinutes: 8 * 60 + 30, // 08:30 AM cheerful morning start
     minutesPerRealSecond: 2.5,
+    nightSpeedMultiplier: 1.15, // tunable night pacing (20:00..05:30)
   },
   npc: {
     walkSpeed: 1.75,
@@ -179,6 +225,7 @@ export const CONFIG = {
 export type GameMode = 'title' | 'playing' | 'paused';
 
 export type ActiveModal =
+  | 'farm_jobs'
   | null
   | 'inventory'
   | 'chest'
@@ -186,6 +233,8 @@ export type ActiveModal =
   | 'shipping'
   | 'summary'
   | 'land_buy'
+  | 'land_map'
+  | 'model_viewer'
   | 'dealer'
   | 'trailer'
   | 'animals'
@@ -196,7 +245,7 @@ export type ActiveModal =
   | 'settings';
 
 export type BuildGridMode = 'normal' | 'fine' | 'free';
-export type BuildToolMode = 'none' | 'place' | 'demolish' | 'move' | 'rotate' | 'paint';
+export type BuildToolMode = 'none' | 'place' | 'demolish' | 'move' | 'rotate' | 'paint' | 'dig';
 
 export type CropId = 'wheat' | 'carrot' | 'tomato' | 'corn' | 'strawberry' | 'pumpkin';
 
@@ -205,7 +254,10 @@ export type ItemId =
   | 'watering_can'
   | 'sickle'
   | 'axe'
+  | 'steel_axe'
+  | 'chainsaw'
   | 'pickaxe'
+  | 'shovel'
   | 'shears'
   | 'milking_bucket'
   | 'feed_bucket'
@@ -262,7 +314,17 @@ export type ItemId =
   | 'roof_shingles'
   | 'iron_bar'
   | 'rope'
-  | 'paint';
+  | 'paint'
+  // Stage 8 digging, forestry & rare finds
+  | 'soil'
+  | 'clay'
+  | 'branch'
+  | 'resin'
+  | 'birds_nest'
+  | 'old_bottle'
+  | 'fossil'
+  | 'worms'
+  | 'tree_sapling';
 
 export type ItemCategory =
   | 'tool'
@@ -279,7 +341,7 @@ export type ItemCategory =
 /** Legacy alias preserved for compatibility */
 export type ItemKind = ItemId;
 
-export type ToolAnimStyle = 'swing' | 'pour' | 'scatter' | 'slash';
+export type ToolAnimStyle = 'swing' | 'pour' | 'scatter' | 'slash' | 'dig' | 'chainsaw';
 
 export type CatalogCategory =
   | 'building'
@@ -459,6 +521,7 @@ export interface DebugMetrics {
 export interface HudSnapshot {
   mode: GameMode;
   activeModal: ActiveModal;
+  farmJobs: import('./farmHands').FarmJob[];
   coins: number;
   coinDelta: number;
   coinDeltaSeq: number;
@@ -543,6 +606,46 @@ export interface HudSnapshot {
   gateOpen: boolean;
   npcLabels: NpcLabelHud[];
   activeQualityPreset: 'low' | 'medium' | 'high';
+  // Stage 8: 3 Camera Views, Real Night Lantern, 3x3 Land Plots, Digging, Forestry & Model Viewer
+  cameraMode: 'overhead' | 'third_person' | 'first_person';
+  cameraViewLabel: string | null;
+  lanternOn: boolean;
+  nightPhaseLabel: string;
+  moonPhaseName: string;
+  currentLandPlot: LandPlotHudSummary | null;
+  landPlots: LandPlotHudSummary[];
+  treeHealthBar: TreeHealthHud | null;
+  digIndicator: DigIndicatorHud | null;
+  chainsawFuelPct: number;
+  isTouchDevice: boolean;
+}
+
+export interface LandPlotHudSummary {
+  id: string;
+  row: number;
+  col: number;
+  name: string;
+  status: 'locked' | 'for_sale' | 'owned';
+  tier: 1 | 2 | 3 | 4;
+  tierLabel: string;
+  tierName: string;
+  price: number;
+  upgradePrice: number;
+  unlockLevel: number;
+  bonuses: string;
+}
+
+export interface TreeHealthHud {
+  name: string;
+  hp: number;
+  maxHp: number;
+  species: string;
+}
+
+export interface DigIndicatorHud {
+  canDig: boolean;
+  reason: string | null;
+  depth: number;
 }
 
 export interface NpcLabelHud {
@@ -560,6 +663,8 @@ export interface BuildPlacementHudState {
   reason: string | null;
   rotationDeg: number;
   gridMode: BuildGridMode;
+  canResize?: boolean;
+  pathSize?: {width:number; depth:number};
   isLineMode: boolean;
   lineStarted: boolean;
   linePieceCount: number;
@@ -567,6 +672,7 @@ export interface BuildPlacementHudState {
   workerFee: number;
   isMoving: boolean;
   isChainShift: boolean;
+  aiming: boolean;
 }
 
 export interface ConstructionSiteHud {
@@ -612,7 +718,7 @@ export interface BuildingInfoHud {
 
 export interface AnimalHudSummary {
   instanceId: string;
-  species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog';
+  species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog' | 'goat' | 'duck';
   speciesName: string;
   name: string;
   ageStage: 'baby' | 'young' | 'adult';
@@ -631,7 +737,7 @@ export interface AnimalHudSummary {
 
 export interface HoveredAnimalHud {
   instanceId: string;
-  species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog';
+  species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog' | 'goat' | 'duck';
   speciesName: string;
   name: string;
   ageStage: 'baby' | 'young' | 'adult';

@@ -1,3 +1,4 @@
+import {road,blocked} from './regions';
 import type { Collider, ItemId } from './config';
 import { dampAngle, dampScalar, moveWithSliding, resolveCircleVsBox, resolveCircleVsCircle } from './physics';
 import { clampToOrganicRanch } from './terrain';
@@ -9,7 +10,8 @@ export type VehicleId =
   | 'farm_truck'
   | 'combine_harvester'
   | 'quad_bike'
-  | 'horse_cart';
+  | 'horse_cart'
+  | 'tree_cutter_machine';
 
 export type AttachmentId = 'plow' | 'seeder' | 'sprayer' | 'trailer';
 
@@ -351,6 +353,46 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     unlockLevel: 5,
     engineBasePitch: 46,
   },
+  tree_cutter_machine: {
+    id: 'tree_cutter_machine',
+    name: 'Forestry Tree Harvester',
+    shortDesc: 'Heavy articulated timber harvester with front hydraulic saw that fells trees as you drive.',
+    maxSpeed: 8.2,
+    reverseSpeed: 3.8,
+    acceleration: 6.8,
+    braking: 13.0,
+    coastDrag: 4.2,
+    turnRate: 1.55,
+    turnRadius: 5.2,
+    mass: 4200,
+    fuelTankSize: 130,
+    fuelUseRate: 0.88,
+    allowsBoost: false,
+    boostMultiplier: 1.0,
+    boostFuelMultiplier: 1.0,
+    isHorseDrawn: false,
+    openCab: false,
+    seatOffset: { x: 0, y: 2.05, z: 0.35 },
+    exitOffset: { x: -2.4, y: 0, z: 0.2 },
+    collisionRadius: 1.95,
+    halfW: 1.55,
+    halfD: 2.55,
+    wheelRadiusFront: 0.78,
+    wheelRadiusRear: 0.78,
+    headlightPositions: [
+      { x: -0.68, y: 2.38, z: 1.28 },
+      { x: 0.68, y: 2.38, z: 1.28 },
+    ],
+    exhaustPosition: { x: 0.92, y: 2.95, z: -1.15 },
+    attachmentSlot: 'none',
+    hitchOffsetZ: -2.4,
+    cargoSlots: 12,
+    combineTankCapacity: 0,
+    price: 3200,
+    sellRefundRatio: 0.65,
+    unlockLevel: 4,
+    engineBasePitch: 48,
+  },
 };
 
 export const VEHICLE_IDS: readonly VehicleId[] = [
@@ -361,6 +403,7 @@ export const VEHICLE_IDS: readonly VehicleId[] = [
   'large_tractor',
   'farm_truck',
   'combine_harvester',
+  'tree_cutter_machine',
 ];
 
 export const ATTACHMENTS: Record<AttachmentId, AttachmentSpec> = {
@@ -547,7 +590,9 @@ export function stepVehicleKinematics(
     throttleIntensity = Math.abs(clampedThrottle);
     const boostMult = isBoosting ? spec.boostFuelMultiplier : 1;
     const burnFactor = 0.08 + throttleIntensity * 0.92;
-    state.fuel = Math.max(0, state.fuel - spec.fuelUseRate * burnFactor * boostMult * dt);
+    // Reduced rolling resistance along the surfaced highway.
+    const resistance = state.z >= 98 && state.z < 1400 && Math.abs(state.x-road(state.z)) < 6 ? 0.7 : 1;
+    state.fuel = Math.max(0, state.fuel - spec.fuelUseRate * burnFactor * boostMult * dt * resistance);
   } else if (spec.isHorseDrawn) {
     throttleIntensity = Math.min(1, Math.abs(state.speed) / Math.max(1, spec.maxSpeed));
   }
@@ -683,6 +728,7 @@ export function isSpotWalkable(
   playableRadius: number,
   gateOpen = false
 ): boolean {
+  if (playableRadius > 2000 && blocked(x,z,actorRadius)) return false;
   if (clampToOrganicRanch(x, z, actorRadius, playableRadius, gateOpen, _checkOut, 0.08)) {
     return false;
   }

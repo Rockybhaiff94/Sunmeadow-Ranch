@@ -22,28 +22,37 @@ export const ControlsHelpPanel: React.FC<ControlsHelpPanelProps> = ({
     {
       keyLabel: controls.clickAndHoldMove ? 'Hold LMB (Ground)' : 'Left Click',
       desc: controls.clickAndHoldMove
-        ? 'Walk toward cursor or DIY build'
-        : 'Use tool (Hoe/Axe/Pick) & care',
+        ? 'Walk toward cursor, dig/chop, or DIY build'
+        : 'Use tool (Hoe/Shovel/Axe/Pick) & care',
     },
     ...(controls.mouseDragJoystick
       ? [{ keyLabel: 'Hold RMB + Drag', desc: 'Optional drag joystick movement' }]
       : []),
-    { keyLabel: 'Left Click', desc: 'Use tool, care for animals, inspect' },
-    { keyLabel: formatKeyCode(kb.buildMenu), desc: 'Open / close Build Menu (64 pieces)' },
+    {
+      keyLabel: 'V',desc:'Switch driving view',
+    },
+    {
+      keyLabel: `${formatKeyCode(kb.cameraRotLeft)}/${formatKeyCode(kb.cameraRotRight)} · MMB / Alt+Drag`,
+      desc: 'Orbit camera 360° smoothly',
+    },
+    { keyLabel: formatKeyCode(kb.landMap), desc: 'World atlas and ranch land' },
+    { keyLabel: formatKeyCode(kb.buildMenu), desc: 'Build · Farm plots, fences and roads' },
     { keyLabel: `${formatKeyCode(kb.interact)} (or 2×${formatKeyCode(kb.interact)})`, desc: 'Shops / Gates / Villagers / Pet' },
     {
       keyLabel: `${formatKeyCode(kb.ranchBook)} / ${formatKeyCode(kb.inventory)}`,
       desc: 'Ranch Book / 36-slot backpack',
     },
-    { keyLabel: `${formatKeyCode(kb.vehicle)} / Hold ${formatKeyCode(kb.vehicle)}`, desc: 'Board vehicle / Hold 0.6s to exit' },
+    { keyLabel: `${formatKeyCode(kb.vehicle)} / Hold ${formatKeyCode(kb.vehicle)}`, desc: 'Flashlight / Hold 0.6s to board or exit' },
     {
-      keyLabel: `${formatKeyCode(kb.horn)} / ${formatKeyCode(kb.headlights)} / ${formatKeyCode(
-        kb.attach
-      )} / ${formatKeyCode(kb.raiseLower)}`,
-      desc: 'Horn / Lights / Hitch / Lift tool',
+      keyLabel: `${formatKeyCode(kb.headlights)} / ${formatKeyCode(kb.drop)} / N`,
+      desc: 'Lantern & Lights / Drop item / Mute',
+    },
+    {
+      keyLabel: `${formatKeyCode(kb.horn)} / ${formatKeyCode(kb.attach)} / ${formatKeyCode(kb.raiseLower)}`,
+      desc: 'Horn / Hitch / Lift attachment',
     },
     { keyLabel: '1–9 / Wheel', desc: 'Select hotbar / Zoom camera' },
-    { keyLabel: 'F3 / ` (Backtick)', desc: 'Debug info / dev console' },
+    { keyLabel: 'F3 / F6 / `', desc: 'Debug / 3D Model Viewer / Console' },
   ];
 
   return (

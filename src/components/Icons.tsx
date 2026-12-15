@@ -845,6 +845,131 @@ export const ItemIcon: React.FC<{ kind: ItemId; className?: string }> = ({
     );
   }
 
+  // --- STAGE 8: DIGGING, FORESTRY TOOLS & FINDS ---
+  if (kind === 'shovel') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <line x1="8" y1="24" x2="21" y2="11" stroke="#3c2210" strokeWidth="5.2" strokeLinecap="round" />
+        <line x1="8" y1="24" x2="21" y2="11" stroke="#b97b42" strokeWidth="2.8" strokeLinecap="round" />
+        <path d="M20 7 L26 13 L23 17 C20.5 18.5 18 17 17 14 Z" fill="#a8b4be" stroke="#263038" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M6 26 L10 22" stroke="#5c3518" strokeWidth="4" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'steel_axe') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <line x1="7" y1="26" x2="21" y2="9" stroke="#2e1b0e" strokeWidth="5.4" strokeLinecap="round" />
+        <line x1="7" y1="26" x2="21" y2="9" stroke="#8a5228" strokeWidth="3" strokeLinecap="round" />
+        <path d="M16 7 L25.5 5 C28 9.5 27 16 22 19 L15 12 Z" fill="#d5e2ec" stroke="#1e2a34" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M24.5 7 C26 10.5 25.5 14.5 22.5 17" fill="none" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="19" cy="11.5" r="1.4" fill="#e0642c" />
+      </svg>
+    );
+  }
+
+  if (kind === 'chainsaw') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <rect x="4" y="13" width="12" height="10" rx="2.5" fill="#e05824" stroke="#541e09" strokeWidth="2" />
+        <path d="M6 13 V9.5 H13 V13" fill="none" stroke="#282f36" strokeWidth="2.4" strokeLinejoin="round" />
+        <path d="M16 15 H27 C29 15 29.5 21 27 21 H16 Z" fill="#c7d2dc" stroke="#263038" strokeWidth="2" strokeLinejoin="round" />
+        <line x1="18" y1="18" x2="26" y2="18" stroke="#525d68" strokeWidth="1.6" strokeDasharray="2 2" />
+      </svg>
+    );
+  }
+
+  if (kind === 'soil') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <path d="M4 24 C7 13 12 10 16 10 C20 10 25 13 28 24 Z" fill="#7c5230" stroke="#3c2411" strokeWidth="2" strokeLinejoin="round" />
+        <circle cx="12.5" cy="18.5" r="1.4" fill="#52331b" />
+        <circle cx="18.5" cy="16.5" r="1.3" fill="#9c6c42" />
+        <circle cx="21" cy="21" r="1.4" fill="#52331b" />
+      </svg>
+    );
+  }
+
+  if (kind === 'clay') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <path d="M6 22 C5 15 10 9 17 9 C24 9 27 14 26 21 C25 25 19 26 13 25.5 C9 25 6.5 24 6 22 Z" fill="#c26b46" stroke="#5c2a17" strokeWidth="2" />
+        <path d="M11 14 C13 12.5 16 12.2 18.5 13" fill="none" stroke="#e39978" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'branch') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <path d="M6 25 L24 8" stroke="#6e4522" strokeWidth="4.2" strokeLinecap="round" />
+        <path d="M14 17 L11 10" stroke="#6e4522" strokeWidth="2.8" strokeLinecap="round" />
+        <path d="M19 13 L25 14" stroke="#6e4522" strokeWidth="2.6" strokeLinecap="round" />
+        <ellipse cx="25.5" cy="8.5" rx="3.2" ry="2" transform="rotate(-25 25.5 8.5)" fill="#5fa34b" stroke="#274f1e" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  if (kind === 'resin') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <path d="M16 5 C16 5 9 13.5 9 19 A7 7 0 0 0 23 19 C23 13.5 16 5 16 5 Z" fill="#e89a25" stroke="#6e3e08" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M13 18.5 A3.2 3.2 0 0 0 15.5 22" fill="none" stroke="#fff0b8" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'birds_nest') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <ellipse cx="16" cy="20" rx="11" ry="6.2" fill="#9c6c3b" stroke="#4a2e14" strokeWidth="2" />
+        <ellipse cx="16" cy="17.5" rx="8.5" ry="3.8" fill="#6e4622" />
+        <ellipse cx="13.5" cy="17" rx="2.4" ry="3" fill="#9bd8f0" stroke="#386a80" strokeWidth="1.2" />
+        <ellipse cx="18.2" cy="17.2" rx="2.4" ry="3" fill="#a8e2f7" stroke="#386a80" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  if (kind === 'old_bottle') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <rect x="13" y="5" width="6" height="5" rx="1" fill="#b8844c" stroke="#4a2c14" strokeWidth="1.5" />
+        <path d="M13 10 H19 L22 15 V25 C22 26.2 21 27 19.8 27 H12.2 C11 27 10 26.2 10 25 V15 Z" fill="#77b89c" stroke="#234d3c" strokeWidth="2" strokeLinejoin="round" />
+        <line x1="13" y1="16" x2="13" y2="23" stroke="#ccf2e0" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'fossil') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <circle cx="16" cy="16" r="10.5" fill="#d9ccb0" stroke="#5c4d38" strokeWidth="2" />
+        <path d="M16 16 C16 13.5 19 13.5 19 16 C19 19.5 14 20.5 12.5 17 C11 13 15 9.5 19.5 10.5 C23.5 11.5 24 17 22 20.5" fill="none" stroke="#6e5a3e" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'worms') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <path d="M6 21 C9 14 14 14 16 18 C18 22 23 22 26 14" fill="none" stroke="#d97b82" strokeWidth="4" strokeLinecap="round" />
+        <path d="M6 21 C9 14 14 14 16 18 C18 22 23 22 26 14" fill="none" stroke="#80353b" strokeWidth="1" strokeDasharray="2 3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (kind === 'tree_sapling') {
+    return (
+      <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+        <line x1="16" y1="27" x2="16" y2="12" stroke="#6e4522" strokeWidth="3.2" strokeLinecap="round" />
+        <path d="M16 18 C10 17 8 12 11 9 C14 10 16 13 16 16 Z" fill="#63a84f" stroke="#25521b" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M16 15 C22 14 24 9 21 6 C18 7 16 10 16 13 Z" fill="#77bd60" stroke="#25521b" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M11 27 H21" stroke="#7a502c" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
       <path
@@ -873,6 +998,16 @@ export const AnimalIcon: React.FC<{ species: string; className?: string }> = ({
   species,
   className = 'w-11 h-11',
 }) => {
+  if(species==='duck')return <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+    <path d="M4 19Q13 22 23 17V13H31V23Q31 33 18 33Q6 32 4 19" fill="#f6e3bb" stroke="#543b26" strokeWidth="2"/>
+    <circle cx="27" cy="13" r="7" fill="#32725b" stroke="#543b26" strokeWidth="2"/><circle cx="30" cy="12" r="1.4"/>
+    <path d="M32 14L39 16L32 18" fill="#ffb542"/><path d="M8 23Q23 18 22 26Q17 31 8 23" fill="#906041"/>
+  </svg>
+  if(species==='goat')return <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+    <path d="M14 16Q3 6 6 3L18 13M26 16Q37 6 34 3L22 13" fill="#cd9856" stroke="#543b26" strokeWidth="2"/>
+    <path d="M11 14L2 16L10 21L16 30L20 36L24 30L30 21L38 16L29 14Q20 7 11 14Z" fill="#f4dfba" stroke="#543b26" strokeWidth="2"/>
+    <circle cx="14" cy="19" r="2"/><circle cx="26" cy="19" r="2"/><ellipse cx="20" cy="26" rx="4" ry="2" fill="#d39277"/>
+  </svg>
   if (species === 'chicken') {
     return (
       <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
@@ -1031,6 +1166,18 @@ export const VehicleSilhouetteIcon: React.FC<{ vehicleId: string; className?: st
         <rect x="23" y="14" width="11" height="4" rx="1.5" fill="#2d343b" />
         <circle cx="18" cy="28" r="6.5" fill="#282d33" stroke="#121518" strokeWidth="2" />
         <circle cx="46" cy="28" r="6.5" fill="#282d33" stroke="#121518" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (vehicleId === 'tree_cutter_machine') {
+    return (
+      <svg viewBox="0 0 64 40" className={className} aria-hidden="true">
+        <rect x="10" y="14" width="28" height="12" rx="2.5" fill="#d97a26" stroke="#592e0a" strokeWidth="2" />
+        <rect x="18" y="6" width="15" height="10" rx="2" fill="#9ed8f8" stroke="#25485c" strokeWidth="1.8" />
+        <line x1="38" y1="16" x2="54" y2="19" stroke="#363d45" strokeWidth="3.6" strokeLinecap="round" />
+        <circle cx="55" cy="21" r="6" fill="#cfd8e0" stroke="#263038" strokeWidth="2" strokeDasharray="3 2" />
+        <circle cx="17" cy="29" r="6.8" fill="#282d33" stroke="#121518" strokeWidth="2" />
+        <circle cx="33" cy="29" r="6.8" fill="#282d33" stroke="#121518" strokeWidth="2" />
       </svg>
     );
   }

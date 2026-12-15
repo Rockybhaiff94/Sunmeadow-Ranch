@@ -1,20 +1,31 @@
+import {Atlas,Navigator,MapOptions} from './components/Atlas'
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONFIG, type BuildToolMode, type CropId, type HudSnapshot, type ItemId } from './game/config';
 import type { AnimalId, StructureTypeId } from './game/animalLogic';
 import type { ContainerKind } from './game/inventory';
 import type { AttachmentId, VehicleId } from './game/vehiclePhysics';
 import { RanchGame } from './game/game';
-import { DEFAULT_SETTINGS, type GameSettings, type QualityPreset } from './game/settings';
+import type { LandPlotId } from './game/landManager';
+import {
+  DEFAULT_SETTINGS,
+  type CameraViewMode,
+  type GameSettings,
+  type ModelQuality,
+  type QualityPreset,
+} from './game/settings';
 import { GameHud } from './components/GameHud';
 import { GameModals } from './components/GameModals';
 import { BuildMenu } from './components/BuildMenu';
 import { BuildingInfoPanel } from './components/BuildingInfoPanel';
+import { LandMapModal } from './components/LandMapModal';
+import { ModelViewerModal } from './components/ModelViewerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleAndPauseOverlay } from './components/TitleAndPauseOverlay';
 
 const INITIAL_HUD: HudSnapshot = {
   mode: 'title',
   activeModal: null,
+  farmJobs: [],
   coins: CONFIG.economy.startingCoins,
   coinDelta: 0,
   coinDeltaSeq: 0,
@@ -118,6 +129,17 @@ const INITIAL_HUD: HudSnapshot = {
   gateOpen: false,
   npcLabels: [],
   activeQualityPreset: 'medium',
+  cameraMode: 'overhead',
+  cameraViewLabel: null,
+  lanternOn: false,
+  nightPhaseLabel: 'Morning',
+  moonPhaseName: 'Waxing Gibbous',
+  currentLandPlot: null,
+  landPlots: [],
+  treeHealthBar: null,
+  digIndicator: null,
+  chainsawFuelPct: 100,
+  isTouchDevice: false,
 };
 
 export default function App() {
@@ -255,8 +277,8 @@ export default function App() {
   }, []);
 
   // Stage 5: Farm Animals & Structures callbacks
-  const handleBuyAnimal = useCallback((species: AnimalId) => {
-    gameRef.current?.buyAnimal(species);
+  const handleBuyAnimal = useCallback((species: AnimalId,variant?:number) => {
+    gameRef.current?.buyAnimal(species,variant);
   }, []);
 
   const handleSellAnimal = useCallback((instanceId: string) => {
@@ -401,6 +423,39 @@ export default function App() {
     gameRef.current?.resetSettings();
   }, []);
 
+  // Stage 8: Camera, Lantern, Land Plots & 3D Model Viewer callbacks
+  const handleSetCameraMode = useCallback((mode: CameraViewMode) => {
+    gameRef.current?.setCameraMode(mode);
+  }, []);
+
+  const handleCycleCameraMode = useCallback((dir: 1 | -1) => {
+    gameRef.current?.cycleCameraMode(dir);
+  }, []);
+
+  const handleToggleLantern = useCallback(() => {
+    gameRef.current?.toggleLantern();
+  }, []);
+
+  const handleToggleLandMap = useCallback(() => {
+    gameRef.current?.toggleLandMap();
+  }, []);
+
+  const handleToggleModelViewer = useCallback(() => {
+    gameRef.current?.toggleModelViewer();
+  }, []);
+
+  const handleChangeModelQuality = useCallback((q: ModelQuality) => {
+    gameRef.current?.setModelQuality(q);
+  }, []);
+
+  const handleBuyLandPlot = useCallback((plotId: LandPlotId) => {
+    gameRef.current?.buyLandPlot(plotId);
+  }, []);
+
+  const handleUpgradeLandPlot = useCallback((plotId: LandPlotId) => {
+    gameRef.current?.upgradeLandPlot(plotId);
+  }, []);
+
   return (
     <main className="relative w-screen h-screen overflow-hidden">
       {/* Isolated WebGL canvas mount — React HUD state updates never tear down or reset the 3D scene */}
@@ -429,8 +484,14 @@ export default function App() {
         onToggleInventory={handleToggleInventory}
         onToggleRanchBook={handleToggleRanchBook}
         onToggleBuildMenu={handleToggleBuildMenu}
+        onToggleLandMap={handleToggleLandMap}
+        onToggleModelViewer={handleToggleModelViewer}
+        onSetCameraMode={handleSetCameraMode}
+        onCycleCameraMode={handleCycleCameraMode}
+        onToggleLantern={handleToggleLantern}
         onCancelStructurePlacement={handleCancelStructurePlacement}
         onCancelBuildMode={handleCancelBuildMode}
+        onResizePath={(axis, step) => gameRef.current?.resizeBuildPath(axis,step)}
         onCycleBuildGridMode={handleCycleBuildGridMode}
         onSkipConstructionSite={handleSkipConstructionSite}
         onDismissTutorial={handleDismissTutorial}
@@ -470,6 +531,7 @@ export default function App() {
       )}
 
       <GameModals
+        onHireFarmHand={id => gameRef.current?.hireFarmHand(id)}
         hud={hud}
         onClose={handleCloseModal}
         onMoveSlot={handleMoveSlot}
@@ -494,8 +556,34 @@ export default function App() {
         onCraftRecipe={handleCraftRecipe}
       />
 
+      {hud.mode==='playing'&&!hud.activeModal&&gameRef.current&&<Navigator game={gameRef.current}/>}
+      {hud.activeModal === 'land_map' && gameRef.current && (<Atlas game={gameRef.current}>
+        <LandMapModal
+          open={true}
+          plots={hud.landPlots}
+          currentPlotId={hud.currentLandPlot?.id ?? null}
+          playerX={hud.playerX}
+          playerZ={hud.playerZ}
+          coins={hud.coins}
+          level={hud.level}
+          onClose={handleCloseModal}
+          onBuyPlot={handleBuyLandPlot}
+          onUpgradePlot={handleUpgradeLandPlot}
+        /></Atlas>
+      )}
+
+      {hud.activeModal === 'model_viewer' && (
+        <ModelViewerModal
+          open={true}
+          modelQuality={hud.settings.graphics.modelQuality}
+          onChangeModelQuality={handleChangeModelQuality}
+          onClose={handleCloseModal}
+        />
+      )}
+
       {hud.activeModal === 'settings' && (
         <SettingsModal
+          atlas={gameRef.current&&<MapOptions game={gameRef.current}/>}
           settings={hud.settings}
           onUpdate={handleUpdateSettings}
           onApplyPreset={handleApplyQualityPreset}

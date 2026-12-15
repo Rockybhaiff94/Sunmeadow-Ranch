@@ -9,6 +9,10 @@
 export type QualityLevel = 'low' | 'medium' | 'high';
 export type QualityPreset = QualityLevel;
 export type ShadowQuality = QualityLevel;
+export type ModelQuality = QualityLevel;
+export type AmbientLifeLevel = 'off' | 'low' | 'normal';
+export type NightDarknessLevel = 'soft' | 'normal' | 'dark';
+export type CameraViewMode = 'overhead' | 'third_person' | 'first_person';
 export type LanguageCode = 'en' | 'es' | 'fr' | 'de' | 'ja';
 
 export type KeybindAction =
@@ -23,6 +27,12 @@ export type KeybindAction =
   | 'buildMenu'
   | 'inventory'
   | 'ranchBook'
+  | 'landMap'
+  | 'cameraRotLeft'
+  | 'cameraRotRight'
+  | 'cameraCycle'
+  | 'cameraCycleBack'
+  | 'modelViewer'
   | 'horn'
   | 'headlights'
   | 'attach'
@@ -32,7 +42,7 @@ export type KeybindAction =
 export interface KeybindMeta {
   action: KeybindAction;
   label: string;
-  group: 'Movement' | 'Actions' | 'Menus' | 'Vehicles';
+  group: 'Movement' | 'Camera' | 'Actions' | 'Menus' | 'Vehicles';
   defaultCode: string;
 }
 
@@ -42,20 +52,36 @@ export const KEYBIND_LIST: readonly KeybindMeta[] = [
   { action: 'moveLeft', label: 'Move Left / Steer Left', group: 'Movement', defaultCode: 'KeyA' },
   { action: 'moveRight', label: 'Move Right / Steer Right', group: 'Movement', defaultCode: 'KeyD' },
   { action: 'run', label: 'Sprint / Boost', group: 'Movement', defaultCode: 'ShiftLeft' },
+  { action: 'cameraRotLeft', label: 'Rotate Camera Left', group: 'Camera', defaultCode: 'KeyZ' },
+  { action: 'cameraRotRight', label: 'Rotate Camera Right', group: 'Camera', defaultCode: 'KeyC' },
+  { action: 'cameraCycle', label: 'Next Camera View', group: 'Camera', defaultCode: 'F4' },
+  { action: 'cameraCycleBack', label: 'Previous Camera View', group: 'Camera', defaultCode: 'F5' },
   { action: 'interact', label: 'Interact / Gate / Pet', group: 'Actions', defaultCode: 'KeyE' },
-  { action: 'drop', label: 'Drop Held Item', group: 'Actions', defaultCode: 'KeyZ' },
+  { action: 'drop', label: 'Drop Held Item', group: 'Actions', defaultCode: 'KeyX' },
   { action: 'buildMenu', label: 'Build Menu', group: 'Menus', defaultCode: 'KeyB' },
+  { action: 'landMap', label: 'Land Map', group: 'Menus', defaultCode: 'KeyM' },
   { action: 'inventory', label: 'Inventory Backpack', group: 'Menus', defaultCode: 'KeyI' },
   { action: 'ranchBook', label: 'Ranch Book', group: 'Menus', defaultCode: 'KeyK' },
+  { action: 'modelViewer', label: 'Model Viewer Studio', group: 'Menus', defaultCode: 'F6' },
   { action: 'debug', label: 'Debug Overlay', group: 'Menus', defaultCode: 'F3' },
-  { action: 'vehicle', label: 'Board / Hold Exit Vehicle', group: 'Vehicles', defaultCode: 'KeyF' },
+  { action: 'vehicle', label: 'Tap flashlight / Hold to board or exit', group: 'Vehicles', defaultCode: 'KeyF' },
   { action: 'horn', label: 'Vehicle Horn', group: 'Vehicles', defaultCode: 'KeyQ' },
-  { action: 'headlights', label: 'Vehicle Headlights', group: 'Vehicles', defaultCode: 'KeyL' },
+  { action: 'headlights', label: 'Lantern / Vehicle Headlights', group: 'Vehicles', defaultCode: 'KeyL' },
   { action: 'attach', label: 'Hitch / Detach Tool', group: 'Vehicles', defaultCode: 'KeyG' },
   { action: 'raiseLower', label: 'Raise / Lower / Rotate', group: 'Vehicles', defaultCode: 'KeyR' },
 ] as const;
 
 export type KeybindMap = Record<KeybindAction, string>;
+
+export interface CameraSettings {
+  mode: CameraViewMode;
+  rotationSpeed: number; // 0.4 .. 2.2
+  zoomSpeed: number; // 0.4 .. 2.2
+  fov: number; // 50 .. 90
+  invertY: boolean;
+  headBob: boolean;
+  pointerLockFirstPerson: boolean;
+}
 
 export interface ControlSettings {
   mouseDragJoystick: boolean;
@@ -79,6 +105,9 @@ export interface GraphicsSettings {
   grassDensity: number; // 0.2 .. 1.0
   treeSway: boolean;
   particles: boolean;
+  ambientLife: AmbientLifeLevel;
+  nightDarkness: NightDarknessLevel;
+  modelQuality: QualityLevel;
 }
 
 export interface AudioSettings {
@@ -99,13 +128,16 @@ export interface GameplaySettings {
 export interface GameSettings {
   version: number;
   autoDetectedPreset: boolean;
+  camera: CameraSettings;
   controls: ControlSettings;
   graphics: GraphicsSettings;
   audio: AudioSettings;
   gameplay: GameplaySettings;
 }
 
-export const SETTINGS_STORAGE_KEY = 'sunmeadow_ranch_settings_v7';
+export const SETTINGS_STORAGE_KEY = 'sunmeadow_ranch_settings_v8';
+export const CAMERA_MODE_STORAGE_KEY = 'sunmeadow_ranch_camera_mode_v8';
+const LEGACY_SETTINGS_KEY = 'sunmeadow_ranch_settings_v7';
 
 export function createDefaultKeybinds(): KeybindMap {
   const out = {} as KeybindMap;
@@ -128,6 +160,9 @@ export const QUALITY_PRESET_VALUES: Record<
     grassDensity: 0.35,
     treeSway: false,
     particles: false,
+    ambientLife: 'off',
+    nightDarkness: 'normal',
+    modelQuality: 'low',
   },
   medium: {
     outlineStrength: 0.72,
@@ -138,6 +173,9 @@ export const QUALITY_PRESET_VALUES: Record<
     grassDensity: 0.7,
     treeSway: true,
     particles: true,
+    ambientLife: 'low',
+    nightDarkness: 'normal',
+    modelQuality: 'medium',
   },
   high: {
     outlineStrength: 0.85,
@@ -148,13 +186,25 @@ export const QUALITY_PRESET_VALUES: Record<
     grassDensity: 1.0,
     treeSway: true,
     particles: true,
+    ambientLife: 'normal',
+    nightDarkness: 'normal',
+    modelQuality: 'high',
   },
 };
 
 export function createDefaultSettings(): GameSettings {
   return {
-    version: 7,
+    version: 8,
     autoDetectedPreset: false,
+    camera: {
+      mode: 'overhead',
+      rotationSpeed: 1.0,
+      zoomSpeed: 1.0,
+      fov: 62,
+      invertY: false,
+      headBob: true,
+      pointerLockFirstPerson: false,
+    },
     controls: {
       mouseDragJoystick: false,
       pointerLock: false,
@@ -196,8 +246,9 @@ export function applyQualityPreset(
   return {
     ...settings,
     graphics: {
-      qualityPreset: preset,
       ...QUALITY_PRESET_VALUES[preset],
+      nightDarkness: settings.graphics.nightDarkness,
+      qualityPreset: preset,
     },
   };
 }
@@ -241,6 +292,16 @@ export function findKeybindConflicts(
 }
 
 /** Converts a browser KeyboardEvent.code (e.g. "KeyE", "ShiftLeft") into a clean friendly label. */
+export function saveCameraMode(mode: CameraViewMode): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CAMERA_MODE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
 export function formatKeyCode(code: string): string {
   if (!code) return '—';
   if (code.startsWith('Key')) return code.slice(3);
@@ -265,6 +326,7 @@ export function sanitizeSettings(raw: unknown): GameSettings {
   const def = createDefaultSettings();
   if (!raw || typeof raw !== 'object') return def;
   const p = raw as Partial<GameSettings>;
+  const cam = (p.camera ?? {}) as Partial<CameraSettings>;
   const c = (p.controls ?? {}) as Partial<ControlSettings>;
   const g = (p.graphics ?? {}) as Partial<GraphicsSettings>;
   const a = (p.audio ?? {}) as Partial<AudioSettings>;
@@ -278,6 +340,10 @@ export function sanitizeSettings(raw: unknown): GameSettings {
         keybinds[item.action] = candidate;
       }
     }
+    // Migrate v7 drop=KeyZ to KeyX so Z/C camera rotation stays conflict-free
+    if ((p.version ?? 7) < 8 && keybinds.drop === 'KeyZ') {
+      keybinds.drop = 'KeyX';
+    }
   }
 
   const preset: QualityLevel =
@@ -288,6 +354,22 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     g.shadowQuality === 'low' || g.shadowQuality === 'medium' || g.shadowQuality === 'high'
       ? g.shadowQuality
       : preset;
+  const ambientLife: AmbientLifeLevel =
+    g.ambientLife === 'off' || g.ambientLife === 'low' || g.ambientLife === 'normal'
+      ? g.ambientLife
+      : def.graphics.ambientLife;
+  const nightDarkness: NightDarknessLevel =
+    g.nightDarkness === 'soft' || g.nightDarkness === 'normal' || g.nightDarkness === 'dark'
+      ? g.nightDarkness
+      : def.graphics.nightDarkness;
+  const modelQuality: QualityLevel =
+    g.modelQuality === 'low' || g.modelQuality === 'medium' || g.modelQuality === 'high'
+      ? g.modelQuality
+      : preset;
+  const cameraMode: CameraViewMode =
+    cam.mode === 'overhead' || cam.mode === 'third_person' || cam.mode === 'first_person'
+      ? cam.mode
+      : def.camera.mode;
 
   const lang =
     gp.language === 'en' ||
@@ -299,8 +381,19 @@ export function sanitizeSettings(raw: unknown): GameSettings {
       : 'en';
 
   return {
-    version: 7,
+    version: 8,
     autoDetectedPreset: Boolean(p.autoDetectedPreset),
+    camera: {
+      mode: cameraMode,
+      rotationSpeed: clamp(Number(cam.rotationSpeed ?? def.camera.rotationSpeed), 0.4, 2.2),
+      zoomSpeed: clamp(Number(cam.zoomSpeed ?? def.camera.zoomSpeed), 0.4, 2.2),
+      fov: clamp(Number(cam.fov ?? def.camera.fov), 50, 90),
+      invertY: Boolean(cam.invertY ?? def.camera.invertY),
+      headBob: typeof cam.headBob === 'boolean' ? cam.headBob : def.camera.headBob,
+      pointerLockFirstPerson: Boolean(
+        cam.pointerLockFirstPerson ?? def.camera.pointerLockFirstPerson
+      ),
+    },
     controls: {
       mouseDragJoystick: Boolean(c.mouseDragJoystick ?? def.controls.mouseDragJoystick),
       pointerLock: Boolean(c.pointerLock ?? def.controls.pointerLock),
@@ -331,6 +424,9 @@ export function sanitizeSettings(raw: unknown): GameSettings {
       grassDensity: clamp(Number(g.grassDensity ?? def.graphics.grassDensity), 0.2, 1.0),
       treeSway: typeof g.treeSway === 'boolean' ? g.treeSway : def.graphics.treeSway,
       particles: typeof g.particles === 'boolean' ? g.particles : def.graphics.particles,
+      ambientLife,
+      nightDarkness,
+      modelQuality,
     },
     audio: {
       masterVolume: clamp(Number(a.masterVolume ?? def.audio.masterVolume), 0, 1),
@@ -353,9 +449,18 @@ export function sanitizeSettings(raw: unknown): GameSettings {
 export function loadSettings(): GameSettings {
   try {
     if (typeof localStorage === 'undefined') return createDefaultSettings();
-    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return createDefaultSettings();
-    return sanitizeSettings(JSON.parse(raw));
+    const raw =
+      localStorage.getItem(SETTINGS_STORAGE_KEY) ?? localStorage.getItem(LEGACY_SETTINGS_KEY);
+    const parsed = raw ? sanitizeSettings(JSON.parse(raw)) : createDefaultSettings();
+    const savedCamMode = localStorage.getItem(CAMERA_MODE_STORAGE_KEY);
+    if (
+      savedCamMode === 'overhead' ||
+      savedCamMode === 'third_person' ||
+      savedCamMode === 'first_person'
+    ) {
+      parsed.camera.mode = savedCamMode;
+    }
+    return parsed;
   } catch {
     return createDefaultSettings();
   }
@@ -365,6 +470,7 @@ export function saveSettings(settings: GameSettings): boolean {
   try {
     if (typeof localStorage === 'undefined') return false;
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(CAMERA_MODE_STORAGE_KEY, settings.camera.mode);
     return true;
   } catch {
     return false;

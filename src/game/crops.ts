@@ -90,12 +90,15 @@ function buildWheatStage(stage: number, mats: MaterialLibrary): THREE.Group {
         g,
         headGeo,
         stage === 3 ? wheatHead : mats.leafSunlit,
-        ox + stalk.rotation.z * 0.34,
+        ox - stalk.rotation.z * stalkH,
         stalkH + 0.08,
         oz,
         stage === 3
       );
       head.rotation.z = stalk.rotation.z * 1.7;
+      head.scale.y = 0.86 + (i % 4) * 0.09;
+      addCropPart(g, geo.cone(0.048,0.38,5), stage === 3 ? mats.thatchRoof : mats.leafBright,
+        ox + (i%2 ? 0.09 : -0.09), stalkH*0.61, oz, false).rotation.z = i%2 ? -0.64 : 0.64;
     }
   }
   return g;
@@ -107,12 +110,8 @@ function buildCarrotStage(stage: number, mats: MaterialLibrary): THREE.Group {
   const { geo } = mats;
 
   const spots: [number, number][] = [
-    [-0.46, -0.42],
-    [0.14, -0.44],
-    [0.52, -0.06],
-    [-0.34, 0.12],
-    [0.2, 0.36],
-    [-0.48, 0.46],
+    [-0.56, -0.4], [0, -0.4], [0.56, -0.4],
+    [-0.56, 0.4], [0, 0.4], [0.56, 0.4],
   ];
 
   const leafH = stage === 0 ? 0.18 : stage === 1 ? 0.32 : stage === 2 ? 0.46 : 0.58;
@@ -135,6 +134,7 @@ function buildCarrotStage(stage: number, mats: MaterialLibrary): THREE.Group {
         stage === 3
       );
       crown.scale.set(1.0, 0.85, 1.0);
+      addCropPart(g,geo.cone(0.04,0.4,5),mats.leafDeep,ox,0.35,oz,false).rotation.x = 0.32;
     }
     const f1 = addCropPart(g, frondGeo, mats.leafMid, ox, leafH * 0.5 + 0.08, oz, stage >= 2);
     f1.rotation.z = 0.22;
@@ -204,6 +204,7 @@ function buildTomatoStage(stage: number, mats: MaterialLibrary): THREE.Group {
       addCropPart(g, fruitGeo, mats.appleRed, ox + 0.22, 0.52, oz + 0.2, false);
       addCropPart(g, fruitGeo, mats.appleRed, ox - 0.2, 0.36, oz + 0.18, false);
       addCropPart(g, fruitGeo, mats.appleRed, ox + 0.06, 0.72, oz + 0.14, false);
+      addCropPart(g,geo.cone(0.07,0.055,5),mats.leafDeep,ox+0.06,0.824,oz+0.14,false);
     }
   }
   return g;
@@ -222,7 +223,7 @@ function buildCornStage(stage: number, mats: MaterialLibrary): THREE.Group {
 
   const h = stage === 0 ? 0.26 : stage === 1 ? 0.7 : stage === 2 ? 1.2 : 1.58;
   const stalkGeo = geo.cylinder(0.048, 0.078, h, 5);
-  const leafGeo = geo.box(0.36, 0.04, 0.11);
+  const leafGeo = geo.sphere(1,6,4);
   const cobGeo = geo.cylinder(0.065, 0.08, 0.32, 6);
   const tasselGeo = geo.cone(0.085, 0.24, 5);
 
@@ -231,9 +232,11 @@ function buildCornStage(stage: number, mats: MaterialLibrary): THREE.Group {
     addCropPart(g, stalkGeo, mats.leafMid, ox, h * 0.5, oz, stage >= 1);
     if (stage >= 1) {
       const l1 = addCropPart(g, leafGeo, mats.leafSunlit, ox + 0.18, h * 0.48, oz, false);
-      l1.rotation.z = -0.38;
+      l1.scale.set(0.27,0.035,0.095);
+      l1.rotation.z = 0.42;
       const l2 = addCropPart(g, leafGeo, mats.leafBright, ox - 0.18, h * 0.64, oz, false);
-      l2.rotation.z = 0.38;
+      l2.scale.set(0.27,0.035,0.095);
+      l2.rotation.z = -0.42;
     }
     if (stage >= 3) {
       const cob = addCropPart(g, cobGeo, mats.dandelionYellow, ox + 0.12, h * 0.56, oz + 0.06, false);
@@ -274,6 +277,7 @@ function buildStrawberryStage(stage: number, mats: MaterialLibrary): THREE.Group
       ]) {
         const b = addCropPart(g, berryGeo, mats.berryRed, ox + bx, 0.18, oz + bz, false);
         b.rotation.x = Math.PI;
+        addCropPart(g,geo.cone(0.074,0.055,5),mats.leafDeep,ox+bx,0.266,oz+bz,false);
       }
     }
   }
@@ -329,6 +333,13 @@ function buildPumpkinStage(stage: number, mats: MaterialLibrary): THREE.Group {
     body.scale.set(1.22 * pScale, 0.82 * pScale, 1.22 * pScale);
     if (stage === 3) {
       mats.attachOutline(body, PALETTE.woodDark, 0.02);
+      for (let i=0;i<8;i++) {
+        const angle = i*Math.PI/4;
+        const rib = addCropPart(g,geo.sphere(1,7,5),mats.pumpkinOrange,
+          Math.sin(angle)*0.34,0.345,Math.cos(angle)*0.34,false);
+        rib.scale.set(0.19,0.346,0.224);
+        rib.rotation.y = angle;
+      }
     }
     // Curved green-brown woody pumpkin stem
     const stem = addCropPart(g, geo.cylinder(0.055, 0.09, 0.26, 6), mats.leafDeep, 0, 0.69 * pScale, 0, false);

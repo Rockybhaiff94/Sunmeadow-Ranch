@@ -144,6 +144,35 @@ function createContactShadowTexture(): THREE.Texture | null {
   return tex;
 }
 
+/** Shared soft matte material helper for Stage 8 procedural structures, terrain, and trees. */
+export function createSoftMat(
+  color: number,
+  roughness = 0.86,
+  metalness = 0.04,
+  opts?: {
+    flatShading?: boolean;
+    transparent?: boolean;
+    opacity?: number;
+    side?: THREE.Side;
+    emissive?: number;
+    emissiveIntensity?: number;
+    depthWrite?: boolean;
+  }
+): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness,
+    flatShading: opts?.flatShading ?? true,
+    transparent: opts?.transparent ?? false,
+    opacity: opts?.opacity ?? 1,
+    side: opts?.side ?? THREE.FrontSide,
+    emissive: opts?.emissive ?? 0x000000,
+    emissiveIntensity: opts?.emissiveIntensity ?? 0,
+    depthWrite: opts?.depthWrite ?? true,
+  });
+}
+
 export function createMaterialLibrary(maxAnisotropy = 4): MaterialLibrary {
   const disposables: (THREE.Material | THREE.Texture)[] = [];
   const flatCache = new Map<string, THREE.MeshToonMaterial>();

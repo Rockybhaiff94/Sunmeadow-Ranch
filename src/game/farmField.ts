@@ -3,6 +3,8 @@ import { CONFIG, type CropId, type PlotState } from './config';
 import { CROPS, buildWitheredCropMesh } from './crops';
 import type { MaterialLibrary } from './materials';
 import { disposeUnsharedGeometries } from './renderOpt';
+import { getTerrainHeight } from './terrain';
+import { followGrade } from './followGrade';
 
 export interface FarmPlotData {
   id: string;
@@ -21,6 +23,8 @@ export interface FarmPlotData {
 
 export interface SerializedPlotData {
   id: string;
+  // Only player-placed squares need coordinates. Starter plots keep their original IDs.
+  placed?: { x: number; z: number; quarterTurn: boolean };
   state: PlotState;
   cropId: CropId | null;
   stage: number;
@@ -264,7 +268,7 @@ export class FarmFieldManager {
 
         const root = new THREE.Group();
         root.name = `plot-${id}`;
-        root.position.set(px, 0, pz);
+        root.position.set(px, getTerrainHeight(px, pz), pz);
 
         // Single-mesh rustic timber plot border rim (1 draw call instead of 4 per plot)
         const borderBase = new THREE.Mesh(borderBaseGeo, this.mats.soilBorder);
@@ -338,6 +342,57 @@ export class FarmFieldManager {
     return created;
   }
 
+  public snapPlot(x: number, z: number): {x: number; z: number} | null {
+    const step = CONFIG.farming.plotSpacing;
+    let nearest = step * 1.65;
+    let result: {x:number; z:number} | null = null;
+    for (const {data: p} of this.plots) {
+      const dx = x - p.x, dz = z - p.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      result = {x: p.x + Math.round(dx / step) * step, z: p.z + Math.round(dz / step) * step};
+    }
+    return result;
+  }
+
+  public addPlot(x: number, z: number, quarterTurn = false): FarmPlotData | null {
+    if (!Number.isFinite(x) || !Number.isFinite(z) ||
+        this.plots.some(({data: p}) => Math.abs(x-p.x) < 2.12 && Math.abs(z-p.z) < 2.12)) return null;
+    const field = `placed-${Math.round(x*100)}-${Math.round(z*100)}`;
+    const [p] = this.createField(field, x, z, 1, 1);
+    const visual = this.plots[this.plots.length - 1];
+    visual.root.rotation.y = quarterTurn ? Math.PI / 2 : 0;
+    followGrade(visual.root);
+    p.state = 'plowed';
+    this.rebuildPlotVisual(visual);
+    return p;
+  }
+
+  public removePlot(id: string): boolean {
+    const i = this.plots.findIndex(p => p.data.id === id);
+    const pv = this.plots[i];
+    if (!pv || !pv.data.fieldId.startsWith('placed-') || pv.data.cropId) return false;
+    this.releasePlot(i);
+    return true;
+  }
+
+  private releasePlot(i: number): void {
+    const [pv] = this.plots.splice(i, 1);
+    if (this.highlightedPlot === pv) {
+      this.highlightedPlot = null;
+      this.highlightGroup.visible = false;
+    }
+    this.group.remove(pv.root);
+    disposeUnsharedGeometries(pv.root);
+  }
+
+  private clearPlacedPlots(): void {
+    for (let i = this.plots.length - 1; i >= 0; i--) {
+      if (this.plots[i].data.fieldId.startsWith('placed-')) this.releasePlot(i);
+    }
+  }
+
   /** Creates cuttable tall grass patches inside the starter yard for Sickle -> Hay gathering. */
   public buildTallGrassPatches(): void {
     const spots: [number, number][] = [
@@ -395,7 +450,7 @@ export class FarmFieldManager {
     let best: TallGrassPatch | null = null;
     let bestDist = reach;
     for (const p of this.tallGrassPatches) {
-      if (p.cut) continue;
+      if (p.cut || !p.mesh.visible) continue;
       const d = Math.hypot(p.x - px, p.z - pz);
       if (d < bestDist) {
         bestDist = d;
@@ -436,7 +491,8 @@ export class FarmFieldManager {
     this.highlightedPlot = best;
     if (best) {
       this.highlightGroup.visible = true;
-      this.highlightGroup.position.set(best.data.x, 0, best.data.z);
+      this.highlightGroup.position.copy(best.root.position);
+      followGrade(this.highlightGroup);
     } else {
       this.highlightGroup.visible = false;
     }
@@ -585,6 +641,7 @@ export class FarmFieldManager {
   }
 
   public resetAllPlots(): void {
+    this.clearPlacedPlots();
     for (const pv of this.plots) {
       pv.data.state = 'grass';
       pv.data.cropId = null;
@@ -601,6 +658,9 @@ export class FarmFieldManager {
   public serializePlots(): SerializedPlotData[] {
     return this.plots.map((pv) => ({
       id: pv.data.id,
+      placed: pv.data.fieldId.startsWith('placed-')
+        ? { x: pv.data.x, z: pv.data.z, quarterTurn: pv.root.rotation.y !== 0 }
+        : undefined,
       state: pv.data.state,
       cropId: pv.data.cropId,
       stage: pv.data.stage,
@@ -611,6 +671,10 @@ export class FarmFieldManager {
   }
 
   public loadPlots(saved: readonly SerializedPlotData[]): void {
+    this.clearPlacedPlots();
+    for (const p of saved) {
+      if (p.placed && p.id.startsWith('placed-')) this.addPlot(p.placed.x, p.placed.z, p.placed.quarterTurn);
+    }
     const map = new Map(saved.map((p) => [p.id, p]));
     for (const pv of this.plots) {
       const s = map.get(pv.data.id);

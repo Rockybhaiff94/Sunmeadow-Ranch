@@ -467,6 +467,47 @@ export function buildVehicleModel(vehicleId: VehicleId, mats: MaterialLibrary): 
     return { root, parts };
   }
 
+  if (vehicleId === 'tree_cutter_machine') {
+    addShadowBlob(root, 1.75, 2.5, mats);
+    // Heavy articulated forestry chassis + forestry yellow/olive cab
+    addPart(bodyGroup, geo.box(1.72, 0.54, 3.85), mats.metalDark, 0, 0.76, -0.15);
+    const engineHood = addPart(bodyGroup, geo.box(1.56, 0.95, 1.65), mats.tractorYellow, 0, 1.45, -1.08);
+    mats.attachOutline(engineHood, 0xd8ad38, 0.022);
+    // Armored glass forestry cab
+    const cab = addPart(bodyGroup, geo.box(1.62, 1.25, 1.48), mats.tractorGreen, 0, 1.72, 0.42);
+    mats.attachOutline(cab, 0x4f9452, 0.022);
+    addPart(bodyGroup, geo.box(1.48, 0.76, 0.08), mats.glassCab, 0, 1.88, 1.16, false, false);
+    addPart(bodyGroup, geo.box(1.74, 0.14, 1.64), mats.tractorYellow, 0, 2.38, 0.42);
+    // Exhaust pipe
+    addPart(bodyGroup, geo.cylinder(0.08, 0.1, 1.45, 7), mats.metalDark, 0.88, 2.35, -1.15);
+    // Articulated front hydraulic boom & circular saw felling head (uses combineReel slot to spin!)
+    const boomBase = addPart(bodyGroup, geo.box(0.42, 0.42, 1.15), mats.tractorYellow, 0, 1.18, 1.62);
+    boomBase.rotation.x = 0.24;
+    const boomArm = addPart(bodyGroup, geo.box(0.32, 0.34, 1.38), mats.metalDark, 0, 1.28, 2.42);
+    boomArm.rotation.x = -0.32;
+    // Grapple claws + spinning forestry saw disc
+    addPart(bodyGroup, geo.box(1.12, 0.18, 0.24), mats.barnRed, 0, 0.95, 2.95);
+    addPart(bodyGroup, geo.box(0.18, 0.18, 0.62), mats.barnRed, -0.52, 0.95, 3.22);
+    addPart(bodyGroup, geo.box(0.18, 0.18, 0.62), mats.barnRed, 0.52, 0.95, 3.22);
+    const sawPivot = new THREE.Group();
+    sawPivot.position.set(0, 0.72, 3.16);
+    addPart(sawPivot, geo.cylinder(0.68, 0.68, 0.08, 12), mats.metalSteel, 0, 0, 0);
+    addPart(sawPivot, geo.box(1.38, 0.09, 0.12), mats.barnRed, 0, 0, 0, false, false);
+    bodyGroup.add(sawPivot);
+    parts.combineReel = sawPivot;
+
+    // 4 oversized knobby forestry wheels
+    addSteerableWheel(root, mats, -1.16, 0.78, 1.08, 0.78, 0.56, mats.tractorYellow, true, parts);
+    addSteerableWheel(root, mats, 1.16, 0.78, 1.08, 0.78, 0.56, mats.tractorYellow, true, parts);
+    addSteerableWheel(root, mats, -1.16, 0.78, -1.18, 0.78, 0.56, mats.tractorYellow, false, parts);
+    addSteerableWheel(root, mats, 1.16, 0.78, -1.18, 0.78, 0.56, mats.tractorYellow, false, parts);
+
+    addHeadlights(bodyGroup, mats, spec.headlightPositions, 0.14, parts);
+    parts.steeringWheel = buildSteeringColumn(bodyGroup, mats, 0, 1.75, 0.78, -0.45);
+    addStorybookAccents(bodyGroup, mats, { flagPos: [-0.72, 2.42, -0.18], flagColor: 0xe5be52 }, parts);
+    return { root, parts };
+  }
+
   // horse_cart: Low-poly chestnut horse harnessed to a classic wooden farm wagon!
   addShadowBlob(root, 1.25, 2.55, mats);
   // Wagon bed (rear half z = -2.05 to +0.25)
@@ -821,10 +862,14 @@ export class Vehicle {
       }
     }
 
-    // Combine harvester cutting reel spins while driving
+    // Combine harvester cutting reel / Forestry harvester circular saw spins while driving
     if (this.parts.combineReel) {
-      const reelSpeed = Math.abs(this.kinematics.speed) > 0.2 ? 4.8 : 0.6;
-      this.parts.combineReel.rotation.x += dt * reelSpeed;
+      const reelSpeed = Math.abs(this.kinematics.speed) > 0.2 ? 6.5 : 0.9;
+      if (this.spec.id === 'tree_cutter_machine') {
+        this.parts.combineReel.rotation.y += dt * reelSpeed * 1.4;
+      } else {
+        this.parts.combineReel.rotation.x += dt * reelSpeed;
+      }
     }
 
     // Fluttering farm pennant flag on roof/rollbar

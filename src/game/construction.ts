@@ -1,3 +1,5 @@
+import { getTerrainHeight } from './terrain';
+import { followGrade } from './followGrade';
 import * as THREE from 'three';
 import type {
   BuildGridMode,
@@ -36,7 +38,24 @@ import type { ParticlePool } from './particles';
 import type { AudioEngine } from './audio';
 import type { FenceSegment2D } from './animalLogic';
 
+
+type PathSize = {width:number; depth:number};
+
+function pathDefinition(base: BuildCatalogItem, size?: PathSize): BuildCatalogItem {
+  if (!size || !(base.placementStyle === 'road_line' || base.id === 'stone_circle')) return base;
+  if (![size.width,size.depth].every(n => Number.isInteger(n) && n >= 1 && n <= 8)) return base;
+  const ratio = size.width * size.depth / (base.size.width * base.size.depth);
+  return {...base, size:{...base.size,width:size.width,depth:size.depth},
+    materials:base.materials.map(m => ({...m,count:Math.ceil(m.count * ratio)}))};
+}
+
+function scalePath(model: THREE.Group, def: BuildCatalogItem, bounce = 1) {
+  const base = BUILD_CATALOG[def.id].size;
+  model.scale.set(bounce * def.size.width/base.width, 1/Math.sqrt(bounce), bounce * def.size.depth/base.depth);
+}
+
 export interface SerializedBuiltSite {
+  pathSize?: PathSize;
   instanceId: string;
   buildId: string;
   x: number;
@@ -103,6 +122,7 @@ export interface BuiltSite {
 }
 
 export interface PlacementContext {
+  snapPlot?: (x: number, z: number) => {x: number; z: number};
   playableRadius: number;
   isOnWater: (x: number, z: number) => boolean;
   isBlockedByWorld: (x: number, z: number, halfW: number, halfD: number) => string | null;
@@ -147,6 +167,28 @@ function createHatchedLockedTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
+// Draw a dashed perimeter and a front-facing pointer in one ground-plane mesh.
+function placementGuide(width: number, depth: number): THREE.BufferGeometry {
+  const vertices: number[] = [];
+  const w = width / 2 + 0.24, d = depth / 2 + 0.24;
+  function edge(x: number, y: number, dx: number, dy: number) {
+    const length = Math.hypot(dx, dy);
+    const count = Math.ceil(length / 0.55);
+    const nx = -dy / length * 0.085, ny = dx / length * 0.085;
+    for (let i = 0; i < count; i++) {
+      const a = x + dx * i / count, b = y + dy * i / count;
+      const c = a + dx * 0.68 / count, e = b + dy * 0.68 / count;
+      vertices.push(a,b,0, c,e,0, a+nx,b+ny,0, c,e,0, c+nx,e+ny,0, a+nx,b+ny,0);
+    }
+  }
+  edge(-w,-d,2*w,0);
+  edge(w,-d,0,2*d);
+  edge(w,d,-2*w,0);
+  edge(-w,d,0,-2*d);
+  vertices.push(-0.36,-d-0.12,0, 0,-d-0.64,0, 0.36,-d-0.12,0);
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+}
+
 export class ConstructionManager {
   public readonly root = new THREE.Group();
   public readonly sites: BuiltSite[] = [];
@@ -165,6 +207,8 @@ export class ConstructionManager {
   private readonly ghostContainer = new THREE.Group();
   private ghostMesh: THREE.Group | null = null;
   private ghostFootprint: THREE.Mesh | null = null;
+  private aimAnchor: { x: number; z: number } | null = null;
+  private readonly previewMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   private readonly linePreviewGroup = new THREE.Group();
   private readonly ghostValidMat: THREE.MeshBasicMaterial;
   private readonly ghostInvalidMat: THREE.MeshBasicMaterial;
@@ -225,15 +269,15 @@ export class ConstructionManager {
       depthWrite: false,
     });
     this.outlineValidMat = new THREE.MeshBasicMaterial({
-      color: 0x10b981,
+      color: 0xe3fff3,
       transparent: true,
-      opacity: 0.65,
+      opacity: 1,
       depthWrite: false,
     });
     this.outlineInvalidMat = new THREE.MeshBasicMaterial({
       color: 0xef4444,
       transparent: true,
-      opacity: 0.7,
+      opacity: 1,
       depthWrite: false,
     });
 
@@ -305,9 +349,10 @@ export class ConstructionManager {
       return null;
     }
     this.toolHighlight.visible = true;
-    this.toolHighlight.position.set(site.x, 0.085, site.z);
-    this.toolHighlight.rotation.z = -site.rotationY;
+    this.toolHighlight.position.set(site.x, site.root.position.y + 0.085, site.z);
+    this.toolHighlight.rotation.z = site.rotationY;
     this.toolHighlight.scale.set(site.def.size.width + 0.55, site.def.size.depth + 0.55, 1);
+    followGrade(this.toolHighlight);
     if (toolMode === 'demolish') this.toolHighlightMat.color.setHex(0xef4444);
     else if (toolMode === 'paint') this.toolHighlightMat.color.setHex(0x38bdf8);
     else this.toolHighlightMat.color.setHex(0xf59e0b);
@@ -321,19 +366,53 @@ export class ConstructionManager {
     return this.gridMode;
   }
 
+  public pathSize?: PathSize;
+
+  get placementDefinition() {
+    if (!this.activeBuildId) return null;
+    return pathDefinition(BUILD_CATALOG[this.activeBuildId], this.pathSize);
+  }
+
+  get canResize() {
+    const base = this.activeBuildId && BUILD_CATALOG[this.activeBuildId];
+    return !!base && (base.placementStyle === 'road_line' || base.id === 'stone_circle');
+  }
+
+  resizePath(axis:'width'|'depth', delta:number) {
+    if (!this.canResize || !this.ghostMesh || !this.ghostFootprint) return;
+    const size = {...(this.pathSize ?? {width:3,depth:3})};
+    size[axis] = Math.max(1,Math.min(8,size[axis]+Math.sign(delta)));
+    this.lineStart = null;
+    this.pathSize = size;
+    scalePath(this.ghostMesh, this.placementDefinition!);
+    this.ghostFootprint.geometry.dispose();
+    this.ghostFootprint.geometry = placementGuide(size.width,size.depth);
+  }
+
+  moveMaterials(def:BuildCatalogItem) {
+    const old = this.sites.find(s=>s.instanceId===this.movingSiteId);
+    if (!old || !this.pathSize) return [];
+    return def.materials.map((m,i)=>({...m,count:m.count-old.def.materials[i].count})).filter(m=>m.count>0);
+  }
+
   public startPlacement(buildId: string, movingSiteId: string | null = null): boolean {
-    const def = BUILD_CATALOG[buildId];
+    const def = this.sites.find(s=>s.instanceId===movingSiteId)?.def ?? BUILD_CATALOG[buildId];
     if (!def) return false;
     this.cancelPlacement();
     this.activeBuildId = buildId;
+    if (buildId === 'farm_plot') this.rotationY = 0;
     this.movingSiteId = movingSiteId;
     this.lineStart = null;
     this.lineSegments = [];
 
     const ghost = def.build(this.mats);
+    if (this.canResize && movingSiteId) {
+      this.pathSize = {width:def.size.width,depth:def.size.depth};
+      scalePath(ghost,def);
+    }
     ghost.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.material = this.ghostValidMat;
+        this.previewMaterials.set(obj, obj.material);
         obj.castShadow = false;
         obj.receiveShadow = false;
       }
@@ -342,7 +421,7 @@ export class ConstructionManager {
     this.ghostContainer.add(ghost);
 
     // Footprint ground outline
-    const fpGeo = new THREE.PlaneGeometry(def.size.width + 0.2, def.size.depth + 0.2);
+    const fpGeo = placementGuide(def.size.width, def.size.depth);
     const fp = new THREE.Mesh(fpGeo, this.outlineValidMat);
     fp.rotation.x = -Math.PI / 2;
     fp.position.y = 0.075;
@@ -353,6 +432,9 @@ export class ConstructionManager {
   }
 
   public cancelPlacement(): void {
+    this.pathSize = undefined;
+    this.aimAnchor = null;
+    this.previewMaterials.clear();
     this.activeBuildId = null;
     this.movingSiteId = null;
     this.lineStart = null;
@@ -377,7 +459,7 @@ export class ConstructionManager {
 
   public rotatePlacement(direction: 1 | -1, fineOverride: boolean): void {
     const def = this.activeBuildId ? BUILD_CATALOG[this.activeBuildId] : null;
-    const stepDeg = fineOverride ? 15 : def?.rotateStepDeg ?? 15;
+    const stepDeg = fineOverride && def?.id !== 'farm_plot' ? 15 : def?.rotateStepDeg ?? 15;
     this.rotationY = normalizeAngleRad(this.rotationY + direction * ((stepDeg * Math.PI) / 180));
   }
 
@@ -410,6 +492,7 @@ export class ConstructionManager {
     // Check overlap with existing built sites (roads can sit cleanly under gates/signs/lamps)
     for (const s of this.sites) {
       if (s.instanceId === ignoreSiteId || s.status === 'demolishing') continue;
+      if (def.id === 'farm_plot' && s.buildId === 'scarecrow') continue;
       if (def.isRoad && (s.def.isGate || s.def.colliderType === 'circle')) continue;
       if (s.def.isRoad && (def.isGate || def.colliderType === 'circle')) continue;
 
@@ -435,19 +518,31 @@ export class ConstructionManager {
     rawX: number,
     rawZ: number,
     ctx: PlacementContext,
-    shiftHeld: boolean
+    shiftHeld: boolean,
+    aimHeld = false
   ): BuildPlacementHudState | null {
     if (!this.activeBuildId) return null;
-    const def = BUILD_CATALOG[this.activeBuildId];
+    const def = this.placementDefinition;
     if (!def) return null;
 
-    const snapped = snapWorldPosition(rawX, rawZ, this.gridMode);
-    this.cursorX = snapped.x;
-    this.cursorZ = snapped.z;
-
     const isLineCapable =
-      !this.movingSiteId &&
+      !this.movingSiteId && !this.pathSize &&
       (def.placementStyle === 'road_line' || def.placementStyle === 'fence_line');
+
+    if (aimHeld && !isLineCapable && def.id !== 'farm_plot') {
+      this.aimAnchor ??= { x: this.cursorX, z: this.cursorZ };
+      const dx = rawX - this.aimAnchor.x, dz = rawZ - this.aimAnchor.z;
+      if (Math.hypot(dx, dz) > 0.8) {
+        const step = Math.PI / 12;
+        this.rotationY = normalizeAngleRad(Math.round(Math.atan2(dx, dz) / step) * step);
+      }
+    } else {
+      this.aimAnchor = null;
+      const snapped = def.id === 'farm_plot' && ctx.snapPlot && this.gridMode !== 'free'
+        ? ctx.snapPlot(rawX, rawZ) : snapWorldPosition(rawX, rawZ, this.gridMode);
+      this.cursorX = snapped.x;
+      this.cursorZ = snapped.z;
+    }
 
     // Compute segments (1 if single or line not started, N if line started)
     if (isLineCapable && this.lineStart) {
@@ -470,7 +565,7 @@ export class ConstructionManager {
     // Validate every segment
     let reason: string | null = null;
     for (const seg of this.lineSegments) {
-      const segDef = BUILD_CATALOG[seg.buildId] ?? def;
+      const segDef = seg.buildId === def.id ? def : BUILD_CATALOG[seg.buildId] ?? def;
       const err = this.validateSingleSpot(
         segDef,
         seg.x,
@@ -487,9 +582,9 @@ export class ConstructionManager {
 
     // Check materials & coins (skip material check when moving an existing building)
     const pieceCount = this.lineSegments.length;
-    const totalReq = this.movingSiteId ? [] : scaleMaterials(def.materials, pieceCount);
+    const totalReq = this.movingSiteId ? this.moveMaterials(def) : scaleMaterials(def.materials, pieceCount);
     const checklist = computeMaterialChecklist(totalReq, ctx.availableMaterials);
-    if (!reason && !this.movingSiteId && !checklist.canAfford) {
+    if (!reason && !checklist.canAfford) {
       const firstMissing = checklist.items.find((i) => !i.ok);
       reason = firstMissing
         ? `Need ${firstMissing.missing} more ${firstMissing.name}`
@@ -517,16 +612,18 @@ export class ConstructionManager {
       this.clearLinePreview();
       if (this.ghostMesh) {
         this.ghostMesh.visible = true;
-        this.ghostMesh.position.set(this.cursorX, 0.03, this.cursorZ);
+        this.ghostMesh.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ) + 0.03, this.cursorZ);
         this.ghostMesh.rotation.y = this.rotationY;
-        this.ghostMesh.traverse((o) => {
-          if (o instanceof THREE.Mesh) o.material = ghostMat;
-        });
+        if (def.isRoad || def.isFence || def.id === 'farm_plot') followGrade(this.ghostMesh);
+        for (const [mesh, original] of this.previewMaterials) {
+          mesh.material = this.placementValid ? original : ghostMat;
+        }
       }
       if (this.ghostFootprint) {
         this.ghostFootprint.visible = true;
-        this.ghostFootprint.position.set(this.cursorX, 0.075, this.cursorZ);
-        this.ghostFootprint.rotation.z = -this.rotationY;
+        this.ghostFootprint.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ) + 0.075, this.cursorZ);
+        this.ghostFootprint.rotation.z = this.rotationY;
+        followGrade(this.ghostFootprint);
         this.ghostFootprint.material = outlineMat;
       }
     }
@@ -539,6 +636,8 @@ export class ConstructionManager {
       reason: this.placementReason,
       rotationDeg: Math.round((this.rotationY * 180) / Math.PI) % 360,
       gridMode: this.gridMode,
+      canResize: this.canResize,
+      pathSize: this.pathSize,
       isLineMode: isLineCapable,
       lineStarted: this.lineStart !== null,
       linePieceCount: pieceCount,
@@ -551,6 +650,7 @@ export class ConstructionManager {
       workerFee: this.movingSiteId ? CONFIG.building.moveFee : ctx.workerFee,
       isMoving: this.movingSiteId !== null,
       isChainShift: shiftHeld,
+      aiming: !!this.aimAnchor,
     };
   }
 
@@ -563,8 +663,9 @@ export class ConstructionManager {
         this.mats.geo.box(def.size.width * 0.94, Math.max(0.24, def.size.height * 0.7), def.size.depth * 0.94),
         mat
       );
-      box.position.set(seg.x, Math.max(0.14, def.size.height * 0.35), seg.z);
+      box.position.set(seg.x, getTerrainHeight(seg.x,seg.z) + Math.max(0.14, def.size.height * 0.35), seg.z);
       box.rotation.y = seg.rotationY;
+      followGrade(box);
       this.linePreviewGroup.add(box);
     }
   }
@@ -578,6 +679,7 @@ export class ConstructionManager {
     z: number,
     rotationY: number,
     options: {
+      pathSize?: PathSize;
       workerCount: number;
       instant?: boolean;
       wallColor?: number;
@@ -590,8 +692,8 @@ export class ConstructionManager {
       fill?: number;
     }
   ): BuiltSite | null {
-    const def = BUILD_CATALOG[buildId];
-    if (!def) return null;
+    if (!BUILD_CATALOG[buildId]) return null;
+    const def = pathDefinition(BUILD_CATALOG[buildId], options.pathSize);
 
     const instanceId = options.instanceId ?? `bldg_${this.nextId++}`;
     const numMatch = /^bldg_(\d+)$/.exec(instanceId);
@@ -600,8 +702,9 @@ export class ConstructionManager {
     }
 
     const root = new THREE.Group();
-    root.position.set(x, 0, z);
+    root.position.set(x, getTerrainHeight(x,z), z);
     root.rotation.y = rotationY;
+    if (def.isRoad || def.isFence) followGrade(root);
 
     const modelGroup = def.build(this.mats);
     const wallColor = options.wallColor ?? def.defaultWallColor ?? 0xc58d52;
@@ -609,13 +712,14 @@ export class ConstructionManager {
     if (def.supportsPaint) {
       applyBuildingColors(modelGroup, wallColor, roofColor, this.mats);
     }
+    if (def.isRoad) scalePath(modelGroup, def);
     root.add(modelGroup);
 
     // Collect staged parts
     const stagedParts: StagedPart[] = [];
     let maxStage = 0;
     modelGroup.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
+      if (!(obj instanceof THREE.Mesh) || obj.userData.isStorybookOutline) return;
       const stage = typeof obj.userData.buildStage === 'number' ? obj.userData.buildStage : 0;
       const anim: StageAnimStyle = obj.userData.stageAnim ?? 'rise';
       if (stage > maxStage) maxStage = stage;
@@ -804,18 +908,24 @@ export class ConstructionManager {
     if (!site || site.status === 'demolishing') return false;
     site.rotationY = normalizeAngleRad(site.rotationY + (deltaDeg * Math.PI) / 180);
     site.root.rotation.y = site.rotationY;
+    if (site.def.isRoad || site.def.isFence) followGrade(site.root);
     this.audio.playUiClick();
     return true;
   }
 
-  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number): boolean {
+  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number, pathSize?: PathSize): boolean {
     const site = this.sites.find((s) => s.instanceId === instanceId);
     if (!site || site.status === 'demolishing') return false;
+    if (pathSize && site.def.isRoad) {
+      site.def = pathDefinition(BUILD_CATALOG[site.buildId], pathSize);
+      scalePath(site.modelGroup,site.def);
+    }
     site.x = newX;
     site.z = newZ;
     site.rotationY = newRotY;
-    site.root.position.set(newX, 0, newZ);
+    site.root.position.set(newX, getTerrainHeight(newX,newZ), newZ);
     site.root.rotation.y = newRotY;
+    if (site.def.isRoad || site.def.isFence) followGrade(site.root);
     site.completionBounce = 0.28;
     this.particles.burst(newX, 0.6, newZ, 12, 0xd8c39e, 2.4, 0.5);
     if (site.def.isUtility === 'electric_pole') {
@@ -943,9 +1053,9 @@ export class ConstructionManager {
         site.completionBounce = Math.max(0, site.completionBounce - dt);
         const t = site.completionBounce / 0.42;
         const spring = 1 + Math.sin(t * Math.PI * 2) * 0.075 * t;
-        site.modelGroup.scale.set(spring, 1 / Math.sqrt(spring), spring);
+        scalePath(site.modelGroup,site.def,spring);
         if (site.completionBounce <= 0.001) {
-          site.modelGroup.scale.set(1, 1, 1);
+          scalePath(site.modelGroup,site.def);
         }
       }
 
@@ -1288,7 +1398,7 @@ export class ConstructionManager {
       const remainSec = (1 - s.progress) * s.buildTime;
       const reach = Math.max(s.def.size.width, s.def.size.depth) * 0.55 + 3.0;
       const playerNear = Math.hypot(playerX - s.x, playerZ - s.z) <= reach;
-      scratch.set(s.x, Math.max(1.8, s.def.size.height * 0.6 + 0.9), s.z);
+      scratch.set(s.x, s.root.position.y + Math.max(1.8, s.def.size.height * 0.6 + 0.9), s.z);
       out.push({
         instanceId: s.instanceId,
         buildId: s.buildId,
@@ -1313,6 +1423,7 @@ export class ConstructionManager {
       .map((s) => ({
         instanceId: s.instanceId,
         buildId: s.buildId,
+        pathSize: s.def !== BUILD_CATALOG[s.buildId] ? {width:s.def.size.width,depth:s.def.size.depth} : undefined,
         x: Number(s.x.toFixed(2)),
         z: Number(s.z.toFixed(2)),
         rotationY: Number(s.rotationY.toFixed(3)),
@@ -1333,6 +1444,7 @@ export class ConstructionManager {
     for (const item of list) {
       this.spawnSite(item.buildId, item.x, item.z, item.rotationY, {
         instanceId: item.instanceId,
+        pathSize: item.pathSize,
         workerCount: item.workerCount ?? 1,
         status: item.status === 'complete' ? 'complete' : 'constructing',
         initialProgress: item.progress ?? 1,

@@ -249,9 +249,40 @@ export class NpcAgent {
     return line;
   }
 
-  public update(dt: number, colliders: readonly Collider[], playerX: number, playerZ: number): void {
+  public isIndoors = false;
+
+  public update(
+    dt: number,
+    colliders: readonly Collider[],
+    playerX: number,
+    playerZ: number,
+    isNight = false
+  ): void {
     this.idleTime += dt;
     let moving = false;
+
+    // At night villagers head back to the farmhouse porch and step indoors
+    if (isNight) {
+      const doorX = 0;
+      const doorZ = -4.2;
+      const distDoor = Math.hypot(doorX - this.x, doorZ - this.z);
+      if (this.isIndoors || distDoor < 2.2) {
+        this.isIndoors = true;
+        this.root.visible = false;
+        return;
+      }
+      this.targetX = doorX;
+      this.targetZ = doorZ;
+      this.pauseTimer = 0;
+    } else if (this.isIndoors) {
+      this.isIndoors = false;
+      this.root.visible = true;
+      this.x = this.homeX;
+      this.z = this.homeZ;
+      this.targetX = this.homeX;
+      this.targetZ = this.homeZ;
+      this.pauseTimer = 1.0;
+    }
 
     const distToPlayer = Math.hypot(playerX - this.x, playerZ - this.z);
 

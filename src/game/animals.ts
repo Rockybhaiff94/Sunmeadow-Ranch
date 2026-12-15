@@ -1,3 +1,4 @@
+import {mountLivestock} from './horse';
 import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
 import type { MaterialLibrary } from './materials';
@@ -119,27 +120,6 @@ function addPart(
   return m;
 }
 
-function makeLegPivot(
-  parent: THREE.Object3D,
-  geo: THREE.BufferGeometry,
-  mat: THREE.Material,
-  hx: number,
-  hy: number,
-  hz: number,
-  legLen: number,
-  cast = true
-): THREE.Group {
-  const pivot = new THREE.Group();
-  pivot.position.set(hx, hy, hz);
-  const leg = new THREE.Mesh(geo, mat);
-  leg.position.set(0, -legLen * 0.5, 0);
-  leg.castShadow = cast;
-  leg.receiveShadow = true;
-  pivot.add(leg);
-  parent.add(pivot);
-  return pivot;
-}
-
 function buildStatusIcons(
   mats: MaterialLibrary,
   heightOffset: number
@@ -187,27 +167,7 @@ function buildStatusIcons(
   return { sickIcon, warnIcon, heartIcon, sleepIcon };
 }
 
-function addGlossyEye(
-  parent: THREE.Object3D,
-  mats: MaterialLibrary,
-  eyeMat: THREE.Material,
-  x: number,
-  y: number,
-  z: number,
-  size = 0.036,
-  facingSide = false
-): void {
-  const { geo } = mats;
-  addPart(parent, geo.sphere(size, 6, 5), eyeMat, x, y, z, false, false);
-  const ox = facingSide ? (x >= 0 ? size * 0.68 : -size * 0.68) : size * 0.34;
-  const oz = facingSide ? size * 0.28 : size * 0.68;
-  addPart(parent, geo.box(size * 0.55, size * 0.55, size * 0.45), mats.awningWhite, x + ox, y + size * 0.38, z + oz, false, false);
-}
-
-/**
- * Builds charming flat-shaded low-poly articulated procedural 3D models for all 6 farm animals,
- * using strictly shared geometries and deduplicated materials for steady 60 FPS with 60+ animals.
- */
+/** Bind the shared Blender skin to independent per-animal animation controls. */
 export function buildAnimalModel(
   species: AnimalId,
   variant: number,
@@ -237,322 +197,12 @@ export function buildAnimalModel(
   let baseBodyY = 0;
   let iconHeight = 1.2;
 
-  const eyeMat = mats.getFlatMaterial(0x1f1c1b, 0.4);
-
-  if (species === 'chicken') {
-    const featherMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0xfbf6ea, 0.86)
-        : mats.getFlatMaterial(0xb86e3b, 0.86);
-    const wingMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0xefe6d4, 0.88)
-        : mats.getFlatMaterial(0x965529, 0.88);
-    const beakMat = mats.getFlatMaterial(0xf2a922, 0.65);
-    const combMat = mats.barnRed;
-
-    baseBodyY = 0.34;
-    iconHeight = 1.05;
-    bodyPivot.position.y = baseBodyY;
-
-    // Plump oval body with warm storybook outline
-    const torso = addPart(bodyPivot, geo.dodecahedron(0.24, 1), featherMat, 0, 0.04, 0);
-    torso.scale.set(0.95, 0.88, 1.24);
-    mats.attachOutline(torso, variant % 2 === 0 ? 0xfbf6ea : 0xb86e3b, 0.015);
-
-    // Layered tail feathers
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.12, -0.24);
-    addPart(tailPivot, geo.cone(0.11, 0.25, 4), wingMat, 0, 0.08, -0.06, false, true).rotation.x = -0.65;
-    addPart(tailPivot, geo.cone(0.08, 0.2, 4), featherMat, 0, 0.14, -0.04, false, true).rotation.x = -0.4;
-    bodyPivot.add(tailPivot);
-
-    // Small flapping wings
-    for (const side of [-1, 1]) {
-      const wp = new THREE.Group();
-      wp.position.set(side * 0.21, 0.06, 0.02);
-      const wm = addPart(wp, geo.box(0.06, 0.18, 0.28), wingMat, side * 0.03, -0.04, -0.02, false, true);
-      wm.rotation.z = side * -0.15;
-      bodyPivot.add(wp);
-      wings.push(wp);
-    }
-
-    // Head with comb, wattle, beak, glossy eyes
-    headPivot.position.set(0, 0.16, 0.22);
-    const chHead = addPart(headPivot, geo.dodecahedron(0.135, 1), featherMat, 0, 0.09, 0.02);
-    mats.attachOutline(chHead, variant % 2 === 0 ? 0xfbf6ea : 0xb86e3b, 0.014);
-    const beak = addPart(headPivot, geo.cone(0.05, 0.14, 4), beakMat, 0, 0.07, 0.17, false, false);
-    beak.rotation.x = Math.PI / 2;
-    addPart(headPivot, geo.box(0.05, 0.11, 0.14), combMat, 0, 0.22, 0.02, false, false);
-    addPart(headPivot, geo.box(0.05, 0.07, 0.05), combMat, 0, -0.01, 0.13, false, false);
-    for (const ex of [-0.11, 0.11]) {
-      addGlossyEye(headPivot, mats, eyeMat, ex, 0.11, 0.08, 0.026, true);
-    }
-    bodyPivot.add(headPivot);
-
-    // Thin legs
-    const legGeo = geo.box(0.045, 0.24, 0.045);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, beakMat, -0.09, -0.1, 0.02, 0.24, false);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, beakMat, 0.09, -0.1, 0.02, 0.24, false);
-  } else if (species === 'sheep') {
-    const woolMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0xf7f2e4, 0.96)
-        : mats.getFlatMaterial(0xeae0cb, 0.96);
-    const skinMat = mats.getFlatMaterial(0xdacbb4, 0.9);
-    const faceMat = mats.getFlatMaterial(0x3a3431, 0.86);
-
-    baseBodyY = 0.68;
-    iconHeight = 1.48;
-    bodyPivot.position.y = baseBodyY;
-
-    // Bare inner body (visible when freshly sheared!)
-    const bareBody = addPart(bodyPivot, geo.box(0.46, 0.4, 0.82), skinMat, 0, 0.04, 0);
-    bareBody.receiveShadow = true;
-
-    // Overlapping cloud-like fluffy wool puffs (scales down smoothly when sheared!)
-    woolGroup = new THREE.Group();
-    const puffs: [number, number, number, number][] = [
-      [0, 0.08, 0.02, 0.44],
-      [0, 0.1, -0.28, 0.38],
-      [0, 0.1, 0.28, 0.37],
-      [-0.24, 0.06, -0.04, 0.33],
-      [0.24, 0.06, -0.04, 0.33],
-      [0, 0.26, 0, 0.32],
-      [-0.18, 0.2, 0.2, 0.24],
-      [0.18, 0.2, -0.2, 0.24],
-    ];
-    for (let i = 0; i < puffs.length; i++) {
-      const [px, py, pz, r] = puffs[i];
-      const puff = addPart(woolGroup, geo.dodecahedron(r, 1), woolMat, px, py, pz);
-      if (i === 0) mats.attachOutline(puff, 0xf7f2e4, 0.018);
-    }
-    bodyPivot.add(woolGroup);
-
-    // Fluffy bobtail
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.08, -0.52);
-    addPart(tailPivot, geo.dodecahedron(0.15, 1), woolMat, 0, -0.04, -0.06, false, true);
-    bodyPivot.add(tailPivot);
-
-    // Dark expressive head + fluffy wool forelock + floppy ears + glossy eyes
-    headPivot.position.set(0, 0.14, 0.52);
-    const shHead = addPart(headPivot, geo.dodecahedron(0.21, 1), faceMat, 0, 0.02, 0.12);
-    shHead.scale.set(0.92, 0.88, 1.12);
-    mats.attachOutline(shHead, 0x3a3431, 0.015);
-    addPart(headPivot, geo.dodecahedron(0.17, 1), woolMat, 0, 0.18, 0.05, false, true);
-    for (const side of [-1, 1]) {
-      const ear = addPart(headPivot, geo.box(0.16, 0.075, 0.1), faceMat, side * 0.22, 0.1, 0.05, false, false);
-      ear.rotation.z = side * -0.35;
-      ears.push(ear);
-      addGlossyEye(headPivot, mats, eyeMat, side * 0.13, 0.06, 0.24, 0.032, false);
-    }
-    bodyPivot.add(headPivot);
-
-    // 4 dark legs
-    const legGeo = geo.box(0.11, 0.48, 0.11);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, faceMat, -0.2, -0.2, 0.28, 0.48, false);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, faceMat, 0.2, -0.2, 0.28, 0.48, false);
-    legs.bl = makeLegPivot(bodyPivot, legGeo, faceMat, -0.2, -0.2, -0.28, 0.48, false);
-    legs.br = makeLegPivot(bodyPivot, legGeo, faceMat, 0.2, -0.2, -0.28, 0.48, false);
-  } else if (species === 'cow') {
-    const coatMat = mats.getFlatMaterial(0xf7f3eb, 0.84);
-    const patchMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0x282729, 0.88)
-        : mats.getFlatMaterial(0x7c4a2a, 0.86);
-    const snoutMat = mats.getFlatMaterial(0xeba9ad, 0.82);
-    const hornMat = mats.strawHat;
-
-    baseBodyY = 0.92;
-    iconHeight = 1.95;
-    bodyPivot.position.y = baseBodyY;
-
-    // Broad spotted torso + brass cowbell
-    const cowTorso = addPart(bodyPivot, geo.box(0.84, 0.72, 1.48), coatMat, 0, 0.06, 0);
-    mats.attachOutline(cowTorso, 0xf7f3eb, 0.022);
-    addPart(bodyPivot, geo.box(0.86, 0.4, 0.48), patchMat, 0, 0.14, -0.24, false, true);
-    addPart(bodyPivot, geo.box(0.45, 0.36, 0.42), patchMat, 0.22, 0.16, 0.34, false, true);
-    addPart(bodyPivot, geo.box(0.38, 0.28, 0.35), patchMat, -0.26, 0.05, 0.14, false, true);
-    // Pink udder underneath
-    addPart(bodyPivot, geo.box(0.38, 0.18, 0.38), snoutMat, 0, -0.34, -0.28, false, false);
-    // Red collar + brass cowbell
-    addPart(bodyPivot, geo.box(0.56, 0.1, 0.12), mats.barnRed, 0, 0.12, 0.74, false, false);
-    addPart(bodyPivot, geo.cone(0.075, 0.13, 6), mats.tractorYellow, 0, -0.02, 0.8, false, false);
-
-    // Swinging tail with tuft
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.18, -0.74);
-    addPart(tailPivot, geo.box(0.07, 0.56, 0.07), coatMat, 0, -0.28, -0.04, false, false);
-    addPart(tailPivot, geo.dodecahedron(0.09, 0), patchMat, 0, -0.58, -0.05, false, false);
-    bodyPivot.add(tailPivot);
-
-    // Head with wide pink muzzle, nostrils, horns, ears, glossy eyes
-    headPivot.position.set(0, 0.2, 0.78);
-    const cowHead = addPart(headPivot, geo.box(0.48, 0.46, 0.52), coatMat, 0, 0.04, 0.16);
-    mats.attachOutline(cowHead, 0xf7f3eb, 0.018);
-    addPart(headPivot, geo.box(0.44, 0.24, 0.22), snoutMat, 0, -0.08, 0.46, false, true);
-    for (const side of [-1, 1]) {
-      addPart(headPivot, geo.box(0.045, 0.045, 0.03), eyeMat, side * 0.11, -0.05, 0.57, false, false);
-      const horn = addPart(headPivot, geo.cone(0.055, 0.22, 5), hornMat, side * 0.22, 0.32, 0.1, false, false);
-      horn.rotation.z = side * -0.35;
-      const ear = addPart(headPivot, geo.box(0.18, 0.09, 0.1), patchMat, side * 0.31, 0.16, 0.08, false, false);
-      ear.rotation.z = side * -0.2;
-      ears.push(ear);
-      addGlossyEye(headPivot, mats, eyeMat, side * 0.23, 0.1, 0.32, 0.04, true);
-    }
-    bodyPivot.add(headPivot);
-
-    // 4 sturdy legs with dark hooves
-    const legGeo = geo.box(0.17, 0.66, 0.17);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, coatMat, -0.29, -0.26, 0.5, 0.66);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, coatMat, 0.29, -0.26, 0.5, 0.66);
-    legs.bl = makeLegPivot(bodyPivot, legGeo, coatMat, -0.29, -0.26, -0.5, 0.66);
-    legs.br = makeLegPivot(bodyPivot, legGeo, coatMat, 0.29, -0.26, -0.5, 0.66);
-  } else if (species === 'pig') {
-    const pinkMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0xf4a4b0, 0.82)
-        : mats.getFlatMaterial(0xe991a0, 0.82);
-    const snoutMat = mats.getFlatMaterial(0xd87988, 0.8);
-
-    baseBodyY = 0.56;
-    iconHeight = 1.25;
-    bodyPivot.position.y = baseBodyY;
-
-    // Round plump body with warm outline
-    const body = addPart(bodyPivot, geo.dodecahedron(0.42, 1), pinkMat, 0, 0.05, 0);
-    body.scale.set(0.95, 0.82, 1.38);
-    mats.attachOutline(body, 0xf4a4b0, 0.018);
-
-    // Curly tail
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.12, -0.54);
-    const curl = addPart(tailPivot, geo.torus(0.075, 0.025, 5, 8), snoutMat, 0, 0.02, -0.05, false, false);
-    curl.rotation.y = Math.PI / 2;
-    bodyPivot.add(tailPivot);
-
-    // Head + prominent snout + nostrils + floppy ears + glossy eyes
-    headPivot.position.set(0, 0.1, 0.52);
-    const pigHead = addPart(headPivot, geo.dodecahedron(0.26, 1), pinkMat, 0, 0.02, 0.14);
-    pigHead.scale.set(1.05, 0.94, 0.98);
-    mats.attachOutline(pigHead, 0xf4a4b0, 0.016);
-    addPart(headPivot, geo.box(0.24, 0.17, 0.15), snoutMat, 0, -0.05, 0.39, false, false);
-    for (const side of [-1, 1]) {
-      addPart(headPivot, geo.box(0.035, 0.045, 0.03), eyeMat, side * 0.055, -0.045, 0.465, false, false);
-      const ear = addPart(headPivot, geo.box(0.14, 0.14, 0.08), snoutMat, side * 0.19, 0.21, 0.12, false, false);
-      ear.rotation.x = 0.38;
-      ears.push(ear);
-      addGlossyEye(headPivot, mats, eyeMat, side * 0.15, 0.08, 0.33, 0.034, false);
-    }
-    bodyPivot.add(headPivot);
-
-    // 4 short trotter legs
-    const legGeo = geo.box(0.13, 0.36, 0.13);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, pinkMat, -0.2, -0.2, 0.32, 0.36, false);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, pinkMat, 0.2, -0.2, 0.32, 0.36, false);
-    legs.bl = makeLegPivot(bodyPivot, legGeo, pinkMat, -0.2, -0.2, -0.32, 0.36, false);
-    legs.br = makeLegPivot(bodyPivot, legGeo, pinkMat, 0.2, -0.2, -0.32, 0.36, false);
-  } else if (species === 'horse') {
-    const coatHex = variant % 3 === 0 ? 0x8e4f2b : variant % 3 === 1 ? 0xf3eee4 : 0x2c2928;
-    const maneHex = variant % 3 === 0 ? 0x382012 : variant % 3 === 1 ? 0xcfc5b4 : 0x161414;
-    const coatMat = mats.getFlatMaterial(coatHex, 0.78);
-    const maneMat = mats.getFlatMaterial(maneHex, 0.9);
-    const hoofMat = mats.tireRubber;
-
-    baseBodyY = 1.15;
-    iconHeight = 2.45;
-    bodyPivot.position.y = baseBodyY;
-
-    // Sleek torso with warm outline
-    const horseTorso = addPart(bodyPivot, geo.box(0.74, 0.68, 1.62), coatMat, 0, 0.04, 0);
-    mats.attachOutline(horseTorso, coatHex, 0.022);
-
-    // Built-in saddle attachment point (ready for Stage 6+ horse riding!)
-    saddlePoint = new THREE.Object3D();
-    saddlePoint.name = 'horse-saddle-point';
-    saddlePoint.position.set(0, 0.42, 0.04);
-    bodyPivot.add(saddlePoint);
-
-    // Flowing tail
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.16, -0.82);
-    addPart(tailPivot, geo.box(0.15, 0.74, 0.16), maneMat, 0, -0.34, -0.06, false, true);
-    bodyPivot.add(tailPivot);
-
-    // Arched neck, head, white forehead blaze, mane, perky ears, glossy eyes
-    headPivot.position.set(0, 0.22, 0.68);
-    const neck = addPart(headPivot, geo.box(0.36, 0.76, 0.4), coatMat, 0, 0.28, 0.1);
-    neck.rotation.x = 0.38;
-    const mane = addPart(headPivot, geo.box(0.13, 0.74, 0.18), maneMat, 0, 0.36, -0.06, false, true);
-    mane.rotation.x = 0.38;
-    const hHead = addPart(headPivot, geo.box(0.34, 0.34, 0.66), coatMat, 0, 0.64, 0.38);
-    mats.attachOutline(hHead, coatHex, 0.018);
-    addPart(headPivot, geo.box(0.11, 0.08, 0.44), mats.awningWhite, 0, 0.78, 0.46, false, false);
-    for (const side of [-1, 1]) {
-      const ear = addPart(headPivot, geo.cone(0.06, 0.18, 4), coatMat, side * 0.12, 0.88, 0.22, false, false);
-      ears.push(ear);
-      addGlossyEye(headPivot, mats, eyeMat, side * 0.165, 0.68, 0.48, 0.038, true);
-    }
-    bodyPivot.add(headPivot);
-
-    // 4 long articulated legs
-    const legGeo = geo.box(0.16, 0.88, 0.16);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, coatMat, -0.25, -0.27, 0.56, 0.88);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, coatMat, 0.25, -0.27, 0.56, 0.88);
-    legs.bl = makeLegPivot(bodyPivot, legGeo, coatMat, -0.25, -0.27, -0.56, 0.88);
-    legs.br = makeLegPivot(bodyPivot, legGeo, coatMat, 0.25, -0.27, -0.56, 0.88);
-    for (const lp of [legs.fl, legs.fr, legs.bl, legs.br]) {
-      addPart(lp, geo.box(0.17, 0.12, 0.17), hoofMat, 0, -0.84, 0, false, false);
-    }
-  } else {
-    // Loyal Farm Dog (golden collie / tricolor)
-    const furMat =
-      variant % 2 === 0
-        ? mats.getFlatMaterial(0xc98a42, 0.86)
-        : mats.getFlatMaterial(0x523929, 0.86);
-    const chestMat = mats.getFlatMaterial(0xf7efe0, 0.88);
-    const collarMat = mats.barnRed;
-
-    baseBodyY = 0.5;
-    iconHeight = 1.2;
-    bodyPivot.position.y = baseBodyY;
-
-    const dogBody = addPart(bodyPivot, geo.box(0.38, 0.34, 0.72), furMat, 0, 0.04, 0);
-    mats.attachOutline(dogBody, variant % 2 === 0 ? 0xc98a42 : 0x523929, 0.016);
-    addPart(bodyPivot, geo.box(0.34, 0.26, 0.22), chestMat, 0, 0.02, 0.28, false, true);
-    // Red collar + gold bone tag
-    addPart(bodyPivot, geo.box(0.36, 0.1, 0.12), collarMat, 0, 0.14, 0.32, false, false);
-    addPart(bodyPivot, geo.sphere(0.04, 6, 5), mats.tractorYellow, 0, 0.08, 0.39, false, false);
-
-    // Happy wagging tail
-    tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.14, -0.35);
-    const tailMesh = addPart(tailPivot, geo.box(0.08, 0.34, 0.08), furMat, 0, 0.14, -0.08, false, false);
-    tailMesh.rotation.x = -0.55;
-    bodyPivot.add(tailPivot);
-
-    // Expressive head + snout + happy pink tongue + perky ears + glossy eyes
-    headPivot.position.set(0, 0.2, 0.36);
-    const dogHead = addPart(headPivot, geo.dodecahedron(0.19, 1), furMat, 0, 0.06, 0.1);
-    mats.attachOutline(dogHead, variant % 2 === 0 ? 0xc98a42 : 0x523929, 0.015);
-    addPart(headPivot, geo.box(0.18, 0.14, 0.22), chestMat, 0, 0.01, 0.32, false, false);
-    addPart(headPivot, geo.box(0.08, 0.06, 0.05), eyeMat, 0, 0.05, 0.43, false, false);
-    addPart(headPivot, geo.box(0.06, 0.07, 0.04), mats.cheekRosy, 0, -0.06, 0.39, false, false);
-    for (const side of [-1, 1]) {
-      const ear = addPart(headPivot, geo.cone(0.06, 0.16, 4), furMat, side * 0.12, 0.25, 0.08, false, false);
-      ear.rotation.z = side * -0.18;
-      ears.push(ear);
-      addGlossyEye(headPivot, mats, eyeMat, side * 0.1, 0.1, 0.25, 0.032, false);
-    }
-    bodyPivot.add(headPivot);
-
-    const legGeo = geo.box(0.1, 0.38, 0.1);
-    legs.fl = makeLegPivot(bodyPivot, legGeo, chestMat, -0.13, -0.12, 0.22, 0.38, false);
-    legs.fr = makeLegPivot(bodyPivot, legGeo, chestMat, 0.13, -0.12, 0.22, 0.38, false);
-    legs.bl = makeLegPivot(bodyPivot, legGeo, furMat, -0.13, -0.12, -0.22, 0.38, false);
-    legs.br = makeLegPivot(bodyPivot, legGeo, furMat, 0.13, -0.12, -0.22, 0.38, false);
-  }
+  const model=mountLivestock(root,bodyPivot,headPivot,legs,ears,variant,species,wings);
+  baseBodyY=bodyPivot.position.y;
+  iconHeight={chicken:1.08,duck:.97,dog:1.4,goat:1.73,sheep:1.74,cow:variant>=2?2.24:2.02,pig:1.31,horse:2.69}[species];
+  tailPivot=model.tail;
+  woolGroup=model.fleece??null;
+  saddlePoint=model.saddle;
 
   const { sickIcon, warnIcon, heartIcon, sleepIcon } = buildStatusIcons(mats, iconHeight);
   root.add(sickIcon, warnIcon, heartIcon, sleepIcon);
@@ -609,6 +259,9 @@ export class Animal {
   public woolProgress = 1.0; // 1 = full wool ready to shear
   public productTimerMinutes = 0;
   public milkReady = true;
+  get isBird(){return this.species==='chicken'||this.species==='duck'}
+  get isBull(){return this.species==='cow' && this.variant>=2}
+
   public breedingCooldownDays = 0;
   public fertilizedEggDays = 0;
 
@@ -644,6 +297,18 @@ export class Animal {
     this.spec = ANIMALS[species];
     this.name = name;
     this.variant = variant % Math.max(1, this.spec.variants);
+    if(this.isBird||species==='goat'){
+      const male=this.variant>=3;
+      const label=species==='duck'?['Duck','Drake']:species==='goat'?['Doe','Buck']:['Hen','Rooster'];
+      this.spec={...this.spec,name:label[Number(male)]};
+      if(male)this.spec={...this.spec,productItem:null,productTimeMinutes:0};
+      this.milkReady=species==='goat'&&!male;
+    }
+    if(species==='sheep')this.spec={...this.spec,name:this.variant>=2?'Ram':'Ewe'};
+    if(this.isBull){
+      this.milkReady=false;
+      this.spec={...this.spec,name:'Bull',productItem:null,productTimeMinutes:0};
+    }
     this.x = x;
     this.z = z;
     this.yaw = yaw;
@@ -725,13 +390,8 @@ export class Animal {
 
   public syncWoolVisual(): void {
     if (!this.rig.woolGroup) return;
-    if (this.woolProgress < 0.15) {
-      this.rig.woolGroup.visible = false;
-    } else {
-      this.rig.woolGroup.visible = true;
-      const s = 0.55 + this.woolProgress * 0.45;
-      this.rig.woolGroup.scale.set(s, s, s);
-    }
+    // Shrink the skinned fleece inside the undercoat after shearing.
+    this.rig.woolGroup.scale.setScalar(.61+.39*this.woolProgress);
   }
 
   public triggerPetBounce(): void {
@@ -740,13 +400,13 @@ export class Animal {
 
   private pickRandomIdleBehavior(): AnimalIdleSubBehavior {
     const r = Math.random();
-    if (this.species === 'chicken') {
+    if (this.isBird) {
       if (r < 0.42) return 'peck';
       if (r < 0.65) return 'look_around';
       if (r < 0.82) return 'scratch';
       return 'sit_lie';
     }
-    if (this.species === 'sheep') {
+    if (this.species === 'sheep'||this.species==='goat') {
       if (r < 0.4) return 'graze';
       if (r < 0.56) return 'hop';
       if (r < 0.72) return 'chew';
@@ -841,7 +501,7 @@ export class Animal {
           this.woolProgress = Math.min(1, this.woolProgress + dtGameMinutes / this.spec.productTimeMinutes);
           this.syncWoolVisual();
         }
-      } else if (this.species === 'cow') {
+      } else if (this.spec.productItem==='milk') {
         if (!this.milkReady && this.stats.hunger > 40 && this.stats.thirst > 40) {
           this.productTimerMinutes += dtGameMinutes;
           if (this.productTimerMinutes >= this.spec.productTimeMinutes) {
@@ -850,7 +510,7 @@ export class Animal {
             ctx.onNotify?.(`${this.name} is ready to be milked!`, 'product');
           }
         }
-      } else if (this.species === 'chicken' || this.species === 'pig') {
+      } else if (this.isBird || this.species === 'pig') {
         if (this.stats.hunger > 35 && this.stats.thirst > 35) {
           this.productTimerMinutes += dtGameMinutes;
           if (this.productTimerMinutes >= this.spec.productTimeMinutes) {
@@ -859,13 +519,13 @@ export class Animal {
             const itemId = getQualityProductItemId(this.spec.productItem, quality);
             let dropX = this.x + (Math.random() - 0.5) * 0.7;
             let dropZ = this.z + (Math.random() - 0.5) * 0.7;
-            if (this.species === 'chicken' && matchingShelter?.nestPositions && matchingShelter.nestPositions.length > 0) {
+            if (this.isBird && matchingShelter?.nestPositions && matchingShelter.nestPositions.length > 0) {
               const nest = matchingShelter.nestPositions[Math.floor(Math.random() * matchingShelter.nestPositions.length)];
               dropX = nest.x;
               dropZ = nest.z;
             }
             ctx.onDropProduct?.(itemId, dropX, dropZ, this.name);
-            if (this.species === 'chicken') {
+            if (this.isBird) {
               ctx.onNotify?.(`${this.name} laid an egg!`, 'product');
             } else {
               ctx.onNotify?.(`${this.name} unearthed a truffle!`, 'product');
@@ -1136,7 +796,7 @@ export class Animal {
       this.z = nextZ;
 
       // Drive gait phase strictly by real distance travelled (zero foot sliding!)
-      const strideFactor = this.species === 'chicken' ? 8.2 : this.species === 'horse' ? 3.2 : 4.6;
+      const strideFactor = this.isBird ? 8.2 : this.species === 'horse' ? 3.2 : 4.6;
       this.stridePhase += distMoved * strideFactor;
     }
 
@@ -1160,8 +820,8 @@ export class Animal {
         if (t.kind !== 'water') continue;
       } else {
         if (t.kind === 'water') continue;
-        if (this.species === 'chicken' && t.kind === 'hay') continue;
-        if (this.species !== 'chicken' && t.kind === 'chicken_food') continue;
+        if (this.isBird && t.kind === 'hay') continue;
+        if (!this.isBird && t.kind === 'chicken_food') continue;
       }
       const d = Math.hypot(t.x - this.x, t.z - this.z);
       if (d < bestD) {
@@ -1179,7 +839,7 @@ export class Animal {
     const isMoving = moveBlend > 0.08;
 
     // Leg swing driven by distance-travelled stridePhase (diagonal pairs for quadrupeds!)
-    const swingAmp = (this.species === 'horse' ? 0.56 : 0.44) * moveBlend;
+    const swingAmp = (this.species === 'horse' ? 0.34 : 0.44) * moveBlend;
     const s = Math.sin(this.stridePhase);
     if (this.rig.legs.fl) {
       const target = isMoving ? s * swingAmp : 0;
@@ -1200,6 +860,18 @@ export class Animal {
       this.rig.legs.br.rotation.x += (target - this.rig.legs.br.rotation.x) * damp;
     }
 
+    {
+      for(const id of ['fl','fr','bl','br'] as const){
+        const thigh=this.rig.legs[id];if(!thigh)continue;
+        const knee=thigh.getObjectByName(id+'K')!;
+        const hoof=thigh.getObjectByName(id+'H')!;
+        const phase=this.stridePhase+(id==='fl'||id==='br'?0:Math.PI);
+        const lift=Math.max(0,-Math.cos(phase))*moveBlend;
+        knee.rotation.x=(id[0]==='f' ? .49 : -.43)*lift;
+        hoof.rotation.x=-thigh.rotation.x-knee.rotation.x+.17*lift;
+      }
+    }
+
     // Desired idle / movement posture targets
     let goalHeadX = 0;
     let goalHeadY = 0;
@@ -1207,7 +879,7 @@ export class Animal {
     let goalSit = 0;
 
     if (isMoving) {
-      if (this.species === 'chicken') {
+      if (this.isBird) {
         goalHeadX = Math.sin(this.stridePhase * 2) * 0.22;
         goalBodyY = Math.abs(Math.sin(this.stridePhase)) * 0.04;
       } else if (this.species === 'cow') {
@@ -1345,7 +1017,7 @@ export class AnimalManager {
   private readonly mats: MaterialLibrary;
   private idCounter = 0;
   private speciesCounts: Record<AnimalId, number> = {
-    chicken: 0,
+    chicken: 0, goat:0, duck:0,
     sheep: 0,
     cow: 0,
     pig: 0,
@@ -1375,7 +1047,16 @@ export class AnimalManager {
     this.idCounter += 1;
     const idx = this.speciesCounts[species]++;
     const id = options?.forcedInstanceId ?? `animal-${species}-${this.idCounter}`;
-    const name = options?.name ?? pickDefaultAnimalName(species, idx);
+    const variant=options?.variant ?? idx;
+    let name=options?.name;
+    if(name===undefined){
+      const count=ANIMALS[species].variants;
+      const names=species==='cow'?['Clover','Hazel','Flint','Alder']:species==='sheep'?['Daisy','Biscuit','Briar','Oak']:null;
+      const base=names?.[variant%count]??pickDefaultAnimalName(species,variant%count);
+      name=base;
+      let suffix=2;
+      while(this.animals.some(a=>a.name===name))name=base+' '+suffix++;
+    }
     const spec = ANIMALS[species];
     const ageDays = options?.ageDays ?? spec.growthDays.youngToAdult; // Adult by default when bought/spawned
     const homeArea: HomeArea = options?.homeArea ?? {
@@ -1392,7 +1073,7 @@ export class AnimalManager {
       x,
       z,
       options?.yaw ?? Math.random() * Math.PI * 2,
-      options?.variant ?? idx,
+      variant,
       ageDays,
       homeArea,
       this.mats
@@ -1469,14 +1150,15 @@ export class AnimalManager {
   ): void {
     // 1. Hatch fertilized chicken eggs after 2 game days
     for (const a of [...this.animals]) {
-      if (a.species === 'chicken' && a.fertilizedEggDays > 0) {
+      if (a.isBird && a.variant<3 && a.fertilizedEggDays > 0) {
         a.fertilizedEggDays -= 1;
         if (a.fertilizedEggDays <= 0) {
-          const baby = this.spawnAnimal('chicken', a.x + 0.6, a.z + 0.5, {
+          const baby = this.spawnAnimal(a.species, a.x + 0.6, a.z + 0.5, {
             ageDays: 0,
+            variant:a.variant%3+(Math.random()<.5?0:3),
             homeArea: { ...a.homeArea },
           });
-          onBirth(baby, `A baby chick (${baby.name}) hatched in the coop!`);
+          onBirth(baby, `A baby ${a.species==='duck'?'duckling':'chick'} (${baby.name}) hatched in the coop!`);
         }
       }
     }
@@ -1491,7 +1173,7 @@ export class AnimalManager {
         : null;
       const penCap = shelter ? shelter.capacity : 6;
       const penCount = this.animals.filter(
-        (x) => x.species === a.species && x.homeArea.shelterId === a.homeArea.shelterId
+        (x) => (shelter ? x.spec.shelterType === a.spec.shelterType : x.species === a.species) && x.homeArea.shelterId === a.homeArea.shelterId
       ).length;
 
       for (let j = i + 1; j < this.animals.length; j++) {
@@ -1503,12 +1185,14 @@ export class AnimalManager {
             paired.add(b.instanceId);
             a.breedingCooldownDays = 4;
             b.breedingCooldownDays = 4;
-            if (a.species === 'chicken') {
-              a.fertilizedEggDays = 2;
-              onBirth(a, `${a.name} laid a fertilized egg that will hatch in 2 days!`);
+            if (a.isBird) {
+              const mother=a.variant<3?a:b;
+              mother.fertilizedEggDays=2;
+              onBirth(mother, `${mother.name} laid a fertilized egg that will hatch in 2 days!`);
             } else {
               const baby = this.spawnAnimal(a.species, (a.x + b.x) * 0.5 + 0.6, (a.z + b.z) * 0.5 + 0.6, {
                 ageDays: 0,
+                variant: a.species==='goat' ? (Math.random()<.5?0:3)+(Math.random()<.5?a.variant:b.variant)%3 : a.species==='pig' ? (Math.random()<.5?a.variant:b.variant) : (a.species==='cow'||a.species==='sheep') ? (Math.random()<.5?0:2)+(Math.random()<.5?a.variant:b.variant)%2 : undefined,
                 homeArea: { ...a.homeArea },
               });
               const babyWord =
@@ -1518,7 +1202,7 @@ export class AnimalManager {
                     ? 'calf'
                     : a.species === 'pig'
                       ? 'piglet'
-                      : 'foal';
+                      : a.species==='goat'?'kid':'foal';
               onBirth(baby, `A baby ${babyWord} (${baby.name}) was born!`);
             }
             break;
@@ -1541,7 +1225,7 @@ export class AnimalManager {
         a.syncWoolVisual();
         grown++;
       }
-      if (a.species === 'cow' && !a.milkReady) {
+      if (a.spec.productItem==='milk' && !a.milkReady) {
         a.milkReady = true;
         grown++;
       }
@@ -1587,7 +1271,7 @@ export class AnimalManager {
       a.stats = { ...s.stats };
       a.woolProgress = typeof s.woolProgress === 'number' ? s.woolProgress : 1;
       a.productTimerMinutes = typeof s.productTimerMinutes === 'number' ? s.productTimerMinutes : 0;
-      a.milkReady = s.milkReady !== false;
+      a.milkReady = a.spec.productItem==='milk' && s.milkReady !== false;
       a.breedingCooldownDays = typeof s.breedingCooldownDays === 'number' ? s.breedingCooldownDays : 0;
       a.dogStaying = Boolean(s.dogStaying);
       a.fertilizedEggDays = typeof s.fertilizedEggDays === 'number' ? s.fertilizedEggDays : 0;

@@ -1,3 +1,4 @@
+import {blocked} from './regions';
 import type { BoxCollider, CircleCollider, Collider } from './config';
 import { clampToOrganicRanch } from './terrain';
 
@@ -205,6 +206,12 @@ export function moveWithSliding(
     }
   }
 
+  if(playableRadius>2000 && blocked(x,z,actorRadius)){
+    if(!blocked(startX,z,actorRadius))x=startX;
+    else if(!blocked(x,startZ,actorRadius))z=startZ;
+    else {x=startX;z=startZ}
+    hit=true;
+  }
   out.x = x;
   out.z = z;
   return hit;

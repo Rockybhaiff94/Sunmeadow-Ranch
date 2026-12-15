@@ -42,7 +42,27 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     stackSize: 1,
     sellPrice: 0,
     icon: 'axe',
-    description: 'Chops small trees and saplings around the ranch into Logs.',
+    description: 'Chops trees on owned ranch land into Logs and Branches.',
+  },
+  steel_axe: {
+    id: 'steel_axe',
+    name: 'Steel Axe',
+    type: 'tool',
+    stackSize: 1,
+    sellPrice: 120,
+    buyPrice: 240,
+    icon: 'steel_axe',
+    description: 'Forged steel felling axe. Chops trees twice as fast as a Wood Axe.',
+  },
+  chainsaw: {
+    id: 'chainsaw',
+    name: 'Forestry Chainsaw',
+    type: 'tool',
+    stackSize: 1,
+    sellPrice: 310,
+    buyPrice: 620,
+    icon: 'chainsaw',
+    description: 'High-speed petrol chainsaw. Tears through large trees rapidly (uses fuel).',
   },
   pickaxe: {
     id: 'pickaxe',
@@ -52,6 +72,15 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     sellPrice: 0,
     icon: 'pickaxe',
     description: 'Mines limestone rocks around the ranch for Stone and Gravel.',
+  },
+  shovel: {
+    id: 'shovel',
+    name: 'Iron Shovel',
+    type: 'tool',
+    stackSize: 1,
+    sellPrice: 0,
+    icon: 'shovel',
+    description: 'Digs holes up to 3 levels deep, removes tree stumps, and helps create ponds.',
   },
   shears: {
     id: 'shears',
@@ -590,7 +619,174 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     icon: 'paint',
     description: 'Weather-resistant exterior paint for finishing and repainting buildings.',
   },
+  // --- Stage 8: Digging, Forestry & Rare Finds ---
+  soil: {
+    id: 'soil',
+    name: 'Rich Soil',
+    type: 'material',
+    stackSize: 999,
+    sellPrice: 3,
+    buyPrice: 6,
+    icon: 'soil',
+    description: 'Freshly dug loam. Select and click a hole to fill it back in.',
+  },
+  clay: {
+    id: 'clay',
+    name: 'Potter Clay',
+    type: 'material',
+    stackSize: 999,
+    sellPrice: 7,
+    buyPrice: 14,
+    icon: 'clay',
+    description: 'Dense riverbank clay useful for firing red bricks or selling.',
+  },
+  branch: {
+    id: 'branch',
+    name: 'Tree Branch',
+    type: 'material',
+    stackSize: 999,
+    sellPrice: 3,
+    icon: 'branch',
+    description: 'Kindling and sturdy branches gathered from felled trees.',
+  },
+  resin: {
+    id: 'resin',
+    name: 'Pine Resin',
+    type: 'resource',
+    stackSize: 99,
+    sellPrice: 18,
+    icon: 'resin',
+    description: 'Fragrant amber sap collected from felled pines and orchard trees.',
+  },
+  birds_nest: {
+    id: 'birds_nest',
+    name: "Abandoned Bird's Nest",
+    type: 'product',
+    stackSize: 16,
+    sellPrice: 32,
+    icon: 'birds_nest',
+    description: 'Delicate woven twig nest tumbled from high branches.',
+  },
+  old_bottle: {
+    id: 'old_bottle',
+    name: 'Antique Glass Bottle',
+    type: 'product',
+    stackSize: 16,
+    sellPrice: 48,
+    icon: 'old_bottle',
+    description: 'Sun-tinted vintage bottle unearthed while digging.',
+  },
+  fossil: {
+    id: 'fossil',
+    name: 'Valley Fossil',
+    type: 'product',
+    stackSize: 16,
+    sellPrice: 85,
+    icon: 'fossil',
+    description: 'Spiral ammonite imprint preserved in deep valley stone.',
+  },
+  worms: {
+    id: 'worms',
+    name: 'Garden Worms',
+    type: 'feed',
+    stackSize: 99,
+    sellPrice: 9,
+    icon: 'worms',
+    description: 'Wriggly soil helpers—chickens love them as a treat!',
+  },
+  tree_sapling: {
+    id: 'tree_sapling',
+    name: 'Tree Sapling',
+    type: 'seed',
+    stackSize: 32,
+    sellPrice: 12,
+    buyPrice: 28,
+    icon: 'tree_sapling',
+    description: 'Plant in dug ground to grow a fresh oak, maple, pine, or blossom tree.',
+  },
 };
+
+export interface ForestryToolSpec {
+  id: 'wood_axe' | 'steel_axe' | 'chainsaw' | 'tree_cutter_machine';
+  itemId?: ItemId;
+  vehicleId?: 'tree_cutter_machine';
+  name: string;
+  damagePerHit: number;
+  cooldownSec: number;
+  stumpDamage: number;
+  fuelPerUse: number;
+  requiredLevel: number;
+  buyPrice: number;
+  craftRecipe?: { itemId: ItemId; count: number }[];
+  description: string;
+}
+
+export const TOOLS: Record<ForestryToolSpec['id'], ForestryToolSpec> = {
+  wood_axe: {
+    id: 'wood_axe',
+    itemId: 'axe',
+    name: 'Wood Axe',
+    damagePerHit: 18,
+    cooldownSec: 0.56,
+    stumpDamage: 8,
+    fuelPerUse: 0,
+    requiredLevel: 1,
+    buyPrice: 0,
+    description: 'Reliable starter axe. Takes several swings to fell mature trees.',
+  },
+  steel_axe: {
+    id: 'steel_axe',
+    itemId: 'steel_axe',
+    name: 'Steel Axe',
+    damagePerHit: 36,
+    cooldownSec: 0.44,
+    stumpDamage: 16,
+    fuelPerUse: 0,
+    requiredLevel: 2,
+    buyPrice: 240,
+    craftRecipe: [
+      { itemId: 'iron_bar', count: 3 },
+      { itemId: 'wood_plank', count: 2 },
+    ],
+    description: 'Tempered steel head that bites twice as deep into timber.',
+  },
+  chainsaw: {
+    id: 'chainsaw',
+    itemId: 'chainsaw',
+    name: 'Forestry Chainsaw',
+    damagePerHit: 62,
+    cooldownSec: 0.28,
+    stumpDamage: 30,
+    fuelPerUse: 2.5,
+    requiredLevel: 3,
+    buyPrice: 620,
+    craftRecipe: [
+      { itemId: 'iron_bar', count: 6 },
+      { itemId: 'nails', count: 4 },
+      { itemId: 'jerry_can', count: 1 },
+    ],
+    description: 'Motorized saw that slices through thick trunks rapidly (uses fuel).',
+  },
+  tree_cutter_machine: {
+    id: 'tree_cutter_machine',
+    vehicleId: 'tree_cutter_machine',
+    name: 'Tree Cutting Machine',
+    damagePerHit: 125,
+    cooldownSec: 0.35,
+    stumpDamage: 100,
+    fuelPerUse: 1.8,
+    requiredLevel: 4,
+    buyPrice: 2800,
+    description: 'Heavy forestry harvester with front hydraulic saw head. Fells & clears fast!',
+  },
+};
+
+export function getForestryToolForItem(itemId: ItemId | null): ForestryToolSpec | null {
+  if (itemId === 'axe') return TOOLS.wood_axe;
+  if (itemId === 'steel_axe') return TOOLS.steel_axe;
+  if (itemId === 'chainsaw') return TOOLS.chainsaw;
+  return null;
+}
 
 export const ITEM_IDS: readonly ItemId[] = Object.keys(ITEMS) as ItemId[];
 
@@ -698,32 +894,195 @@ export function buildItemMesh(kind: ItemId, mats: MaterialLibrary): THREE.Group 
     return group;
   }
 
-  if (kind === 'axe') {
-    const handle = new THREE.Mesh(geo.cylinder(0.036, 0.042, 1.05, 6), mats.woodMedium);
+  if (kind === 'axe' || kind === 'steel_axe') {
+    const isSteel = kind === 'steel_axe';
+    const handle = new THREE.Mesh(
+      geo.cylinder(0.032, 0.042, 1.06, 7),
+      isSteel ? mats.woodDark : mats.woodMedium
+    );
     handle.position.set(0, 0.46, 0);
     handle.castShadow = true;
-    const head = new THREE.Mesh(geo.box(0.08, 0.24, 0.3), mats.metalSteel);
-    head.position.set(0, 0.92, 0.1);
-    head.castShadow = true;
-    const edge = new THREE.Mesh(geo.box(0.04, 0.28, 0.12), mats.metalDark);
-    edge.position.set(0, 0.92, 0.24);
-    group.add(handle, head, edge);
+    const gripWrap = new THREE.Mesh(geo.cylinder(0.045, 0.046, 0.24, 7), mats.twineBrown);
+    gripWrap.position.set(0, 0.16, 0);
+    const poll = new THREE.Mesh(geo.box(0.085, 0.14, 0.14), isSteel ? mats.metalSteel : mats.metalDark);
+    poll.position.set(0, 0.92, -0.02);
+    poll.castShadow = true;
+    const cheek = new THREE.Mesh(
+      geo.box(0.065, 0.24, 0.22),
+      isSteel ? mats.getFlatMaterial(0xdbe4ec, 0.28, 0.72) : mats.metalSteel
+    );
+    cheek.position.set(0, 0.92, 0.12);
+    cheek.castShadow = true;
+    const bit = new THREE.Mesh(
+      geo.box(0.028, 0.3, 0.11),
+      isSteel ? mats.getFlatMaterial(0xf2f7fb, 0.22, 0.8) : mats.metalDark
+    );
+    bit.position.set(0, 0.92, 0.25);
+    group.add(handle, gripWrap, poll, cheek, bit);
+    return group;
+  }
+
+  if (kind === 'chainsaw') {
+    const body = new THREE.Mesh(geo.box(0.24, 0.24, 0.36), mats.getFlatMaterial(0xe05a1e, 0.42, 0.15));
+    body.position.set(0, 0.2, 0.08);
+    body.castShadow = true;
+    const motorVent = new THREE.Mesh(geo.box(0.26, 0.14, 0.18), mats.metalDark);
+    motorVent.position.set(0, 0.2, 0.06);
+    const topHandle = new THREE.Mesh(geo.torus(0.14, 0.024, 6, 10, Math.PI), mats.tireRubber);
+    topHandle.position.set(0, 0.31, 0.06);
+    const rearGrip = new THREE.Mesh(geo.box(0.08, 0.14, 0.18), mats.tireRubber);
+    rearGrip.position.set(0, 0.16, -0.14);
+    const bar = new THREE.Mesh(geo.box(0.03, 0.11, 0.56), mats.metalSteel);
+    bar.position.set(0, 0.18, 0.5);
+    bar.castShadow = true;
+    const chain = new THREE.Mesh(geo.box(0.042, 0.128, 0.58), mats.metalDark);
+    chain.position.set(0, 0.18, 0.5);
+    const tipNose = new THREE.Mesh(geo.cylinder(0.056, 0.056, 0.036, 8), mats.tractorYellow);
+    tipNose.rotation.z = Math.PI / 2;
+    tipNose.position.set(0, 0.18, 0.78);
+    group.add(body, motorVent, topHandle, rearGrip, bar, chain, tipNose);
+    return group;
+  }
+
+  if (kind === 'shovel') {
+    const shaft = new THREE.Mesh(geo.cylinder(0.032, 0.036, 1.02, 7), mats.woodLight);
+    shaft.position.set(0, 0.5, 0);
+    shaft.castShadow = true;
+    const dGripBar = new THREE.Mesh(geo.cylinder(0.024, 0.024, 0.18, 6), mats.woodDark);
+    dGripBar.rotation.z = Math.PI / 2;
+    dGripBar.position.set(0, 0.02, 0);
+    const collar = new THREE.Mesh(geo.cylinder(0.044, 0.052, 0.14, 7), mats.metalDark);
+    collar.position.set(0, 0.96, 0);
+    const blade = new THREE.Mesh(geo.box(0.24, 0.28, 0.04), mats.metalSteel);
+    blade.position.set(0, 1.12, 0.03);
+    blade.rotation.x = 0.14;
+    blade.castShadow = true;
+    const bladeTip = new THREE.Mesh(geo.cone(0.125, 0.16, 4), mats.metalSteel);
+    bladeTip.rotation.y = Math.PI / 4;
+    bladeTip.scale.set(1.2, 1.0, 0.28);
+    bladeTip.position.set(0, 1.32, 0.06);
+    bladeTip.rotation.x = 0.14;
+    const stepLip = new THREE.Mesh(geo.box(0.26, 0.035, 0.07), mats.metalDark);
+    stepLip.position.set(0, 1.0, 0.01);
+    group.add(shaft, dGripBar, collar, blade, bladeTip, stepLip);
     return group;
   }
 
   if (kind === 'pickaxe') {
-    const handle = new THREE.Mesh(geo.cylinder(0.036, 0.04, 1.05, 6), mats.woodLight);
+    const handle = new THREE.Mesh(geo.cylinder(0.034, 0.04, 1.06, 7), mats.woodLight);
     handle.position.set(0, 0.46, 0);
     handle.castShadow = true;
-    const hub = new THREE.Mesh(geo.box(0.11, 0.12, 0.14), mats.metalDark);
+    const grip = new THREE.Mesh(geo.cylinder(0.044, 0.044, 0.22, 7), mats.twineBrown);
+    grip.position.set(0, 0.14, 0);
+    const hub = new THREE.Mesh(geo.box(0.11, 0.13, 0.16), mats.metalDark);
     hub.position.set(0, 0.95, 0);
-    const frontPick = new THREE.Mesh(geo.cone(0.055, 0.34, 4), mats.metalSteel);
+    const frontPick = new THREE.Mesh(geo.cone(0.055, 0.36, 5), mats.metalSteel);
     frontPick.rotation.x = Math.PI * 0.56;
-    frontPick.position.set(0, 0.92, 0.2);
-    const backPick = new THREE.Mesh(geo.cone(0.05, 0.28, 4), mats.metalSteel);
-    backPick.rotation.x = -Math.PI * 0.56;
-    backPick.position.set(0, 0.92, -0.17);
-    group.add(handle, hub, frontPick, backPick);
+    frontPick.position.set(0, 0.92, 0.22);
+    frontPick.castShadow = true;
+    const backPick = new THREE.Mesh(geo.box(0.08, 0.06, 0.26), mats.metalSteel);
+    backPick.rotation.x = -0.18;
+    backPick.position.set(0, 0.93, -0.16);
+    backPick.castShadow = true;
+    group.add(handle, grip, hub, frontPick, backPick);
+    return group;
+  }
+
+  if (kind === 'soil' || kind === 'clay') {
+    const mat =
+      kind === 'clay'
+        ? mats.getFlatMaterial(0xb46d4c, 0.88, 0.02)
+        : mats.getFlatMaterial(0x6e4b30, 0.95, 0.0);
+    const mound = new THREE.Mesh(geo.dodecahedron(0.24, 0), mat);
+    mound.scale.set(1.25, 0.65, 1.15);
+    mound.position.y = 0.14;
+    mound.castShadow = true;
+    const clod = new THREE.Mesh(geo.dodecahedron(0.12, 0), mat);
+    clod.position.set(0.16, 0.09, 0.12);
+    group.add(mound, clod);
+    return group;
+  }
+
+  if (kind === 'branch') {
+    const main = new THREE.Mesh(geo.cylinder(0.04, 0.055, 0.62, 6), mats.bark);
+    main.rotation.z = Math.PI / 2 - 0.15;
+    main.position.y = 0.08;
+    main.castShadow = true;
+    const twig = new THREE.Mesh(geo.cylinder(0.02, 0.032, 0.28, 5), mats.bark);
+    twig.rotation.z = 0.7;
+    twig.position.set(0.12, 0.14, 0.04);
+    const leaf = new THREE.Mesh(geo.dodecahedron(0.07, 0), mats.leafAccent);
+    leaf.position.set(0.24, 0.22, 0.05);
+    group.add(main, twig, leaf);
+    return group;
+  }
+
+  if (kind === 'resin') {
+    const drop = new THREE.Mesh(geo.dodecahedron(0.16, 0), mats.getFlatMaterial(0xe39b24, 0.25, 0.1));
+    drop.scale.set(0.9, 1.2, 0.9);
+    drop.position.y = 0.16;
+    drop.castShadow = true;
+    group.add(drop);
+    return group;
+  }
+
+  if (kind === 'birds_nest') {
+    const bowl = new THREE.Mesh(geo.torus(0.17, 0.065, 6, 10), mats.twineBrown);
+    bowl.rotation.x = Math.PI / 2;
+    bowl.position.y = 0.08;
+    bowl.castShadow = true;
+    const egg1 = new THREE.Mesh(geo.sphere(0.055, 6, 5), mats.getFlatMaterial(0x9cd3e8, 0.4));
+    egg1.position.set(-0.04, 0.1, 0.02);
+    const egg2 = new THREE.Mesh(geo.sphere(0.052, 6, 5), mats.getFlatMaterial(0x9cd3e8, 0.4));
+    egg2.position.set(0.05, 0.1, -0.02);
+    group.add(bowl, egg1, egg2);
+    return group;
+  }
+
+  if (kind === 'old_bottle') {
+    const body = new THREE.Mesh(geo.cylinder(0.1, 0.11, 0.34, 8), mats.getFlatMaterial(0x63a69f, 0.22, 0.15));
+    body.position.y = 0.17;
+    body.castShadow = true;
+    const neck = new THREE.Mesh(geo.cylinder(0.042, 0.065, 0.14, 8), mats.getFlatMaterial(0x63a69f, 0.22, 0.15));
+    neck.position.y = 0.4;
+    const cork = new THREE.Mesh(geo.cylinder(0.04, 0.036, 0.06, 6), mats.woodMedium);
+    cork.position.y = 0.48;
+    group.add(body, neck, cork);
+    return group;
+  }
+
+  if (kind === 'fossil') {
+    const rock = new THREE.Mesh(geo.cylinder(0.2, 0.22, 0.09, 8), mats.stone);
+    rock.position.y = 0.05;
+    rock.castShadow = true;
+    const spiral = new THREE.Mesh(geo.torus(0.1, 0.028, 6, 12), mats.barnTrim);
+    spiral.rotation.x = Math.PI / 2;
+    spiral.position.y = 0.1;
+    group.add(rock, spiral);
+    return group;
+  }
+
+  if (kind === 'worms') {
+    const wormMat = mats.getFlatMaterial(0xc96b67, 0.55);
+    const dirt = new THREE.Mesh(geo.cylinder(0.18, 0.2, 0.07, 8), mats.getFlatMaterial(0x6e4b30, 0.95));
+    dirt.position.y = 0.04;
+    const w1 = new THREE.Mesh(geo.torus(0.09, 0.022, 5, 10, Math.PI * 1.4), wormMat);
+    w1.rotation.x = Math.PI / 2;
+    w1.position.set(-0.02, 0.09, 0);
+    group.add(dirt, w1);
+    return group;
+  }
+
+  if (kind === 'tree_sapling') {
+    const pot = new THREE.Mesh(geo.cylinder(0.14, 0.1, 0.18, 8), mats.roofTerracotta);
+    pot.position.y = 0.09;
+    pot.castShadow = true;
+    const stem = new THREE.Mesh(geo.cylinder(0.022, 0.032, 0.34, 6), mats.bark);
+    stem.position.y = 0.3;
+    const crown = new THREE.Mesh(geo.dodecahedron(0.16, 0), mats.leafMid);
+    crown.position.y = 0.5;
+    crown.castShadow = true;
+    group.add(pot, stem, crown);
     return group;
   }
 

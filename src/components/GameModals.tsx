@@ -1,3 +1,4 @@
+import { FARM_JOBS, type FarmJob } from '../game/farmHands';
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -49,9 +50,17 @@ const ANIMAL_SUPPLY_IDS: readonly ItemId[] = [
   'animal_medicine',
 ];
 
+const choices:Partial<Record<AnimalId,string[]>>={
+  dog:['Golden cream','Tricolor','Red white','Slate white'],
+  goat:['Honey doe','Walnut doe','Pied doe','Honey buck','Walnut buck','Pied buck'],
+  chicken:['White hen','Red hen','Black hen','White rooster','Red rooster','Black rooster'],
+  duck:['Pekin duck','Mallard duck','Cayuga duck','Pekin drake','Mallard drake','Cayuga drake']
+};
+
 interface GameModalsProps {
   hud: HudSnapshot;
   onClose: () => void;
+  onHireFarmHand: (id: FarmJob) => void;
   onMoveSlot: (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind, toIdx: number) => void;
   onQuickTransfer: (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind) => void;
   onSelectSeedCrop: (cropId: CropId) => void;
@@ -62,7 +71,7 @@ interface GameModalsProps {
   onBuyAttachment: (attachmentId: AttachmentId) => void;
   onBuyJerryCan: () => void;
   onBuildGarage: () => void;
-  onBuyAnimal: (species: AnimalId) => void;
+  onBuyAnimal: (species: AnimalId,variant?:number) => void;
   onSellAnimal: (instanceId: string) => void;
   onStartStructurePlacement: (type: StructureTypeId) => void;
   onBuyAnimalSupply: (itemId: ItemId, qty?: number) => void;
@@ -162,6 +171,7 @@ const SlotCell: React.FC<SlotCellProps> = ({
 };
 
 export const GameModals: React.FC<GameModalsProps> = ({
+  onHireFarmHand,
   hud,
   onClose,
   onMoveSlot,
@@ -188,11 +198,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [inspected, setInspected] = useState<ItemStack | null>(null);
   const [dealerTab, setDealerTab] = useState<'vehicles' | 'attachments' | 'fleet'>('vehicles');
+  const [selection,setSelection]=useState<Record<string,number>>({});
+  const [pig,setPig]=useState(0);
+  const [sheep,setSheep]=useState(0);
+  const [cattle,setCattle]=useState(0);
   const [animalTab, setAnimalTab] = useState<'livestock' | 'buildings' | 'supplies'>('livestock');
   const [craftTab, setCraftTab] = useState<'all' | 'sawmill' | 'stonecutter'>('all');
   const [renameDraft, setRenameDraft] = useState('');
 
   useEffect(() => {
+    setDragging(null);
+    setInspected(null);
     if (hud.activeModal === 'rename_animal') {
       setRenameDraft(hud.activeRenameAnimalName);
     } else if (hud.activeModal === 'crafting') {
@@ -230,6 +246,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   return (
     <div
       role="dialog"
+      aria-label={hud.activeModal === "inventory" ? "Ranch Backpack" : undefined}
       aria-modal="true"
       data-ui-interactive="true"
       data-testid={`modal-${hud.activeModal}`}
@@ -238,16 +255,35 @@ export const GameModals: React.FC<GameModalsProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      {hud.activeModal === 'farm_jobs' && (
+        <section className="storybook-panel rounded-3xl p-5 max-w-md space-y-3">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[#915329]">Bellwater Town Hall · {hud.coins} coins</p>
+          <h2 className="font-storybook text-2xl font-bold">Hire farm workers</h2>
+          <p className="text-sm">Pay once. Workers tend all your planted fields during daylight while you explore.</p>
+          {FARM_JOBS.map(j => {
+            const hired = hud.farmJobs.includes(j.id);
+            return <div className="storybook-card rounded-2xl p-3" key={j.id}>
+              <button disabled={hired || hud.coins < j.fee} onClick={()=>onHireFarmHand(j.id)}
+                className="float-right rounded-xl bg-[#ae5024] text-white font-bold px-3 py-2 disabled:bg-[#75634c]">
+                {hired ? 'Hired' : 'Hire · ' + j.fee + 'c'}
+              </button>
+              <strong>{j.name} · {j.job}</strong>
+              <p className="text-sm mt-1">{j.detail}</p>
+            </div>;
+          })}
+          <button className="font-bold py-2 w-full rounded-xl bg-[#754f30] text-white" onClick={onClose}>Done</button>
+        </section>
+      )}
       {/* 1. INVENTORY MODAL (9 Hotbar + 27 Backpack = 36 slots) */}
       {hud.activeModal === 'inventory' && (
-        <div className="w-full max-w-[600px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
+        <div onDragEnd={() => setDragging(null)} className="ranch-pack w-full max-w-[530px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
           <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[#e6c484]/25">
             <div className="flex items-center gap-2.5">
               <Package className="w-5 h-5 text-[#f7c948]" />
               <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df]">
                 Ranch Backpack
               </h2>
-              <span className="text-xs font-bold text-[#d7ba8c]">Drag & drop to organize</span>
+              <span className="hidden sm:inline text-xs font-bold text-[#d7ba8c]">Drag & drop to organize</span>
             </div>
             <button
               type="button"
@@ -332,7 +368,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           </div>
 
           {/* Item Inspector Footer */}
-          <div className="min-h-[46px] px-3.5 py-2 rounded-xl bg-[#22160d] border border-[#e6c484]/25 flex items-center justify-between gap-3">
+          <div className="h-[66px] overflow-auto px-3.5 py-2 rounded-xl bg-[#22160d] border border-[#e6c484]/25 flex items-center justify-between gap-3">
             {inspectedDef && inspected ? (
               <>
                 <div className="flex items-center gap-2.5">
@@ -1245,6 +1281,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
               {ANIMAL_IDS.map((species) => {
                 const spec = ANIMALS[species];
+                const chosen=selection[species]??0;
+                const male=chosen>=3&&species!=='dog';
+                const detail=male?(species==='goat'?'Large-horned buck. Pair with a doe for kids.':species==='duck'?'Drake with curled tail feathers. Pair with a female duck.':'Rooster with a large red comb and long tail. Pair with a hen.'):spec.description;
                 const unlocked = hud.allAnimalsUnlocked || hud.level >= spec.unlockLevel;
                 const canBuy = unlocked && hud.coins >= spec.buyPrice;
                 const ownedCount = hud.animals.filter((a) => a.species === species).length;
@@ -1282,11 +1321,23 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           )}
                         </div>
                         <p className="text-[11px] text-[#d5bd95] leading-snug mt-0.5">
-                          {spec.description}
+                          {species==='cow'&&cattle>=2?'Large-horned breeding bull. Does not produce milk.':detail}
                         </p>
+                        {choices[species]&&<select className="rounded bg-[#422c20] text-xs text-[#fff3ce] p-1" aria-label={spec.name+' variant'} value={chosen} onChange={e=>setSelection({...selection,[species]:Number(e.target.value)})}>
+                          {choices[species]?.map((label,i)=><option key={label} value={i}>{label}</option>)}
+                        </select>}
+                        {species==='pig'&&<select className="rounded bg-[#422c20] text-xs text-[#fff3ce] p-1" aria-label="Pig coat" value={pig} onChange={e=>setPig(Number(e.target.value))}>
+                          {['Blossom pink','Dusty rose','Black saddleback','Cinnamon belt','Ink spotted','Ginger spotted'].map((coat,i)=><option key={coat} value={i}>{coat}</option>)}
+                        </select>}
+                        {species==='sheep'&&<select className="rounded bg-[#422c20] text-xs text-[#fff3ce] p-1" aria-label="Sheep sex and fleece" value={sheep} onChange={e=>setSheep(Number(e.target.value))}>
+                          {['Ewe · Cream','Ewe · Warm ivory','Ram · Cream','Ram · Warm ivory'].map((name,i)=><option key={name} value={i}>{name}</option>)}
+                        </select>}
+                        {species==='cow'&&<select className="rounded bg-[#422c20] text-xs text-[#fff3ce] p-1" aria-label="Cattle sex and coat" value={cattle} onChange={e=>setCattle(Number(e.target.value))}>
+                          {['Cow · Black and white','Cow · Brown and white','Bull · Black and white','Bull · Brown and white'].map((name,i)=><option key={name} value={i}>{name}</option>)}
+                        </select>}
                         <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[10.5px] font-bold text-[#e6cca1]">
                           <span>Fav: {favName}</span>
-                          {spec.productItem && (
+                          {spec.productItem && !male && !(species==='cow'&&cattle>=2) && (
                             <span className="text-[#ffe38e]">· Makes {spec.productItem}</span>
                           )}
                           {shelterCap !== null && (
@@ -1307,7 +1358,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         type="button"
                         disabled={!canBuy}
                         data-testid={`buy-animal-${species}`}
-                        onClick={() => onBuyAnimal(species)}
+                        onClick={() => onBuyAnimal(species,species==='cow'?cattle:species==='sheep'?sheep:species==='pig'?pig:chosen)}
                         className={`px-3.5 py-1 rounded-xl text-xs font-extrabold transition-colors ${
                           canBuy
                             ? 'bg-[#469b4b] hover:bg-[#52ad57] text-[#fffdf5] cursor-pointer'

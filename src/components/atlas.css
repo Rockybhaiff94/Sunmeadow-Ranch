@@ -1,0 +1,28 @@
+.atlas,.atlas-bearing,.mini-map{position:fixed;z-index:65;color:#55391f;background:#fff2d4;border:3px solid #946536;box-shadow:0 4px 0 #593a24,0 14px 42px #37241455;border-radius:22px;font:700 14px/1.35 Georgia,serif}
+.atlas{inset:4%;display:flex;flex-direction:column;padding:12px;box-shadow:0 0 0 100vmax #281f1788;overflow:hidden}
+.atlas header,.atlas-nav{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.atlas header{padding-bottom:10px}.atlas header strong{margin-right:auto;font-size:22px}
+.atlas button,.atlas summary,.atlas-options select{border-radius:10px;background:#f4dbac;padding:8px 11px;cursor:pointer;border:1px solid #c6975f}
+.atlas button:hover,.atlas button[aria-pressed=true]{background:#386656;color:#fff3d3}
+.atlas main{display:grid;grid-template-columns:1fr min(30%,275px);min-height:0;flex:1;gap:10px}
+.atlas section{position:relative;overflow:hidden;border:5px double #ac875a;border-radius:15px;background:radial-gradient(#fff3ce,#edd4a2)}
+.atlas svg{width:100%;height:100%;position:absolute;touch-action:none;cursor:grab}
+.atlas aside{overflow:auto}.atlas aside>*{margin-bottom:7px;width:100%;text-align:left}
+.atlas aside input:not([type=checkbox]),.atlas article{padding:12px;background:#fffcf2;border-radius:11px;border:1px solid #bd995f}
+.atlas aside label,.atlas-options label{display:block;padding:6px}.atlas article p{margin:8px 0}
+.atlas-nav,.compass{position:absolute;left:12px;bottom:12px}.atlas-nav span,.compass{background:#fff3dcdf;padding:6px;border-radius:10px;text-align:center}.compass{top:10px;bottom:auto;font-size:21px}
+.atlas-land>div{position:absolute;top:65px}
+.mini-map{right:1rem;top:26%;width:clamp(78px,9vw,134px);overflow:hidden;border-radius:50%;z-index:24;cursor:pointer}.mini-map span{position:absolute;top:0;left:25%;width:50%;background:#fff4d6;font-size:11px}.mini-map canvas{width:100%}
+.atlas-bearing{top:15%;left:50%;transform:translateX(-50%);padding:4px 12px;pointer-events:none;z-index:23}.atlas-bearing b{font-size:22px}
+.pulse{animation:atlasPulse 1.6s infinite alternate}@keyframes atlasPulse{to{opacity:.32}}
+@media(max-width:740px){.atlas{inset:1%;padding:6px;font-size:12px}.atlas header strong{display:none}.atlas button{padding:6px}.atlas main{grid-template-columns:1fr;grid-template-rows:65% 35%}.atlas-land>div{top:60px}}
+.atlas svg{inset:0;user-select:none}
+.atlas svg:active{cursor:grabbing}
+.atlas aside{min-height:0;scrollbar-gutter:stable}
+.atlas-nav i{display:block;border:solid currentColor;border-width:0 2px 2px;height:5px;margin:auto}
+.atlas-land{position:relative;flex:1;min-height:0}
+.atlas-land>div{position:absolute;inset:0;overflow:auto;align-items:flex-start;background:transparent;padding:0}
+.atlas-land>div>div{margin:auto}
+.atlas section{min-width:0;min-height:0}
+@media(max-width:740px){.atlas main{grid-template-rows:minmax(0,2fr) minmax(0,1fr)}.atlas-nav{bottom:4px;left:4px;gap:3px}.atlas-nav span{font-size:10px;padding:2px}.compass{font-size:13px}}
+@media(max-height:500px) and (orientation:landscape){.atlas main{grid-template-columns:1fr 32%;grid-template-rows:minmax(0,1fr)}}

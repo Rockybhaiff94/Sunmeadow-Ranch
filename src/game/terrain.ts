@@ -1,3 +1,4 @@
+import {biome,road,river,width,water,crossings} from './regions';
 /**
  * Pure terrain heightmap, organic forest-clearing ranch boundary, and curving city-road geometry math.
  * Keeps the central homestead, farm plots, building pads, pond basin, and road cleanly flat (y = 0)
@@ -72,6 +73,27 @@ export function getTerrainHeight(x: number, z: number): number {
   const dist = Math.hypot(x, z);
 
   // Keep the main playable ranch clearing + city road smoothly flat for crisp farming & construction
+  if (dist > 94) {
+    const r=biome(x,z);
+    const roadDistance=Math.abs(x-road(z));
+    if(z>=94 && z<=1355 && roadDistance<7) return 0;
+    if(r.id==='city')return 0;
+    const shore=Math.abs(z-river(x))-width(x);
+    const pond=Math.hypot(x-134,z-786)-32;
+    if(water(x,z)){
+      if(z<900 && crossings.some(a=>Math.abs(x-a)<(a===0?5.3:4)))return 0;
+      return -1.3;
+    }
+    const ramp=(v:number)=>Math.max(0,Math.min(1,v));
+    const edge=Math.max(Math.abs(x)-750,-z-362);
+    const [l,t,right,b]=r.bounds;
+    const amp=r.amplitude*ramp(Math.min(x-l,z-t,right-x,b-z)/52);
+    const y=amp*(.54+.52*smoothNoise2D(x,z))*ramp(Math.min(shore,pond,1860-z)/24)
+      *(z>94&&z<1355?ramp((roadDistance-7)/20):1)+Math.max(0,edge)*.78;
+    const blend=ramp((dist-94)/32);
+    const foothills=5*Math.exp(-(((dist-150)/32)**2))*ramp((Math.abs(x)-10)/30);
+    return (y+foothills)*blend+(1-blend)*computeRawHillsHeight(x,z,Math.min(dist,110));
+  }
   if (dist < 48) return 0;
 
   // Flatten smoothly along the southern city road corridor so players & vehicles drive cleanly down it
@@ -122,6 +144,10 @@ export function clampToOrganicRanch(
   out: { x: number; z: number },
   skinWidth = 0.015
 ): boolean {
+  if(basePlayableRadius>2000){
+    out.x=px;out.z=pz;
+    return false;
+  }
   // Allow travelling along the southern city road when the entrance gate is open
   if (gateOpen && pz >= RANCH_GATE_Z - 3.5 && pz <= CITY_ROAD_END_Z - 3.2) {
     const roadCenter = getCityRoadCenterX(pz);

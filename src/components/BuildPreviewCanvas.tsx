@@ -35,8 +35,8 @@ export const BuildPreviewCanvas: React.FC<BuildPreviewCanvasProps> = ({ buildId 
     if (!def) return;
 
     const software = isSoftwareWebGL();
-    const width = Math.max(180, host.clientWidth || 220);
-    const height = Math.max(130, host.clientHeight || 152);
+    const width = host.clientWidth || 180;
+    const height = host.clientHeight || 130;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -139,10 +139,18 @@ export const BuildPreviewCanvas: React.FC<BuildPreviewCanvasProps> = ({ buildId 
       }
     };
 
+    const resize = new ResizeObserver(() => {
+      if (!host.clientWidth || !host.clientHeight) return;
+      camera.aspect = host.clientWidth / host.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(host.clientWidth, host.clientHeight, false);
+    });
+    resize.observe(host);
     renderOnce();
 
     return () => {
       disposed = true;
+      resize.disconnect();
       cancelAnimationFrame(frameHandle);
       clearTimeout(frameHandle);
       pedestal.geometry.dispose();

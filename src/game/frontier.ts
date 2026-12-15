@@ -1,0 +1,212 @@
+import * as T from 'three'
+import {biome,road,river,width,water,BRIDGES,POI,RANCH_STOP,type Travel} from './regions'
+import {getTerrainHeight as ground} from './terrain'
+import type {Collider} from './config'
+import {City,CITY_STOP} from './city'
+import type {MaterialLibrary} from './materials'
+
+const distantCrown=new T.IcosahedronGeometry(1,0)
+const cube=new T.BoxGeometry(),rock=new T.DodecahedronGeometry(1),cone=new T.ConeGeometry(1,1,7),log=new T.CylinderGeometry(.83,1,1,7)
+const paint=new T.MeshStandardMaterial({flatShading:true,roughness:1})
+const floor=new T.MeshStandardMaterial({vertexColors:true,flatShading:true})
+const color=new T.Color()
+class Batch {
+ parts=new Map<T.BufferGeometry,Array<[T.Matrix4,number]>>()
+ pose=new T.Object3D()
+ add(g:T.BufferGeometry,c:number,x:number,y:number,z:number,w:number,h:number,d=w,yaw=0,roll=0){
+  const o=this.pose;o.position.set(x,y,z);o.rotation.set(0,yaw,roll);o.scale.set(w,h,d);o.updateMatrix()
+  if(!this.parts.has(g))this.parts.set(g,[])
+  this.parts.get(g)!.push([o.matrix.clone(),c])
+ }
+ flush(group:T.Group){
+  for(const [g,items] of this.parts){
+   const mesh=new T.InstancedMesh(g,paint,items.length)
+   items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,color.setHex(c))})
+   mesh.receiveShadow=true;mesh.castShadow=items.length<480;group.add(mesh)
+   if(g===grassBlade || g===blossom) mesh.userData.groundPlant=true
+  }
+ }
+}
+const wood=0x945f3e,stone=0x928679,green=0x749e44
+function tree(b:Batch,x:number,z:number,s:number,id:string,r:number){
+ const y=ground(x,z)
+ b.add(log,wood,x,y+s*1.5,z,.26*s,3.3*s)
+ if(id==='pine'||id==='snow'||r<.23){
+  for(let j=0;j<3;j++)b.add(cone,id==='snow'&&j?0xeaf3f4:0x315e49+j*0x071203,x,y+(2.5+j*1.26)*s,z,(1.9-j*.38)*s,3.3*s)
+ }else{
+  b.add(rock,r>.82?0xbe702f:0x608f41,x,y+3.9*s,z,2.1*s,2.28*s)
+  b.add(rock,r>.82?0xe79a43:0x90b64f,x+s,y+3.65*s,z+.35*s,1.52*s,1.7*s)
+ }
+}
+function sign(g:T.Group,x:number,z:number,title:string){
+ if(typeof document==='undefined')return
+ const c=document.createElement('canvas');c.width=512;c.height=112
+ const ctx=c.getContext('2d')!;ctx.fillStyle='#603e28';ctx.fillRect(0,0,512,112);ctx.fillStyle='#ffedbf';ctx.fillRect(7,7,498,98)
+ ctx.fillStyle='#503725';ctx.font='bold 47px Georgia';ctx.textAlign='center';ctx.fillText(title,256,71,475)
+ const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace
+ for(const dir of [0,Math.PI]){
+ const m=new T.Mesh(new T.PlaneGeometry(3.7,.82),new T.MeshBasicMaterial({map:tex}))
+ m.rotation.y=dir;m.position.set(x,ground(x,z)+2,z+.02*Math.cos(dir));g.add(m)
+ }
+}
+function landmark(b:Batch,x:number,z:number,id:string){
+ const y=ground(x,z)
+ const add=(g:T.BufferGeometry,c:number,a:number,h:number,v:number,w:number,l:number,d=w)=>b.add(g,c,x+a,y+h,z+v,w,l,d)
+ switch(id){
+ case 'forest':tree(b,x,z,2.7,id,.56);break
+ case 'mountains':case 'pine':
+ add(cube,wood,0,1.6,0,5,3.2,4);add(cone,0x814231,0,4,0,4.3,2.4);add(cube,0x362923,0,1,-2.05,2,2,.16)
+ for(const a of [-2,2])add(cube,0xdaa56a,a,1.6,-2.15,.28,3.3,.26)
+ break
+ case 'snow':add(log,0x6cc6bf,0,.3,0,4,.48);for(let j=0;j<15;j++)add(rock,stone,4*cos(j),.24,4*sin(j),.88,.6);break
+ case 'marsh':for(let j=-16;j<=16;j++)add(cube,wood,0,.33,j*.62,3,.23,.58);break
+ case 'meadow':for(let j=-1;j<=1;j++){add(cube,0xefaf43,j*2,.65,0,1,1.3);add(cone,wood,j*2,1.58,0,1,.65)}break
+ case 'coast':for(let j=0;j<6;j++)add(log,j%2?0xf9eacb:0xc34936,0,1.5+j*3,0,3-j*.22,3)
+ add(log,0xffcc63,0,19,0,2,2);add(cone,wood,0,21,0,2.9,2)
+ for(let j=0;j<27;j++)add(cube,wood,10,.32,j*1.4,5,.25,1.37)
+ break
+ case 'river':add(rock,stone,0,2,0,6,4);add(cube,0x84d9ee,0,2.2,5,5,4.5,2);add(cube,0x72b9cb,0,.19,10,5,.3,11);break
+ default:add(rock,0xa55537,0,4,0,3,7,2)
+ }
+}
+const {sin,cos}=Math
+function chunk(i:number,j:number){
+ const g=new T.Group(),b=new Batch(),cols:Collider[]=[]
+ const x0=i*64,z0=j*64
+ let seed=((i+151)*731+(j+153)*1831)
+ const rnd=()=>((seed=seed*16807%2147483647)/2147483647)
+ const block=(x:number,z:number,radius:number)=>cols.push({id:'grove-'+i+'-'+j+'-'+cols.length,kind:'circle',x,z,radius})
+ if(i< -2||i>=2||j< -2||j>=2){
+  const geo=new T.PlaneGeometry(64,64,32,32);geo.rotateX(-Math.PI/2)
+  const p=geo.attributes.position,colors=[]
+  for(let k=0;k<p.count;k++){
+   const x=x0+32+p.getX(k),z=z0+32+p.getZ(k),y=ground(x,z)
+   p.setY(k,y)
+   const id=biome(x,z).id
+   const tint=({forest:0x87b15a,city:0x9bbb6d,meadow:0xa5c85b,river:0x81ad64,coast:0xecd292,snow:0xeaf6ff,pine:0x547748,canyon:0xe3a060,marsh:0x789a62,mountains:y>13?0xececeb:0xa19a7c} as Record<string,number>)[id]||0x87ad59
+   color.setHex(Math.abs(z-river(x))<width(x)+4?0xd7ba7d:tint).multiplyScalar(.96+.054*sin(.3*x)*cos(.13*z))
+   colors.push(color.r,color.g,color.b)
+  }
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));geo.computeVertexNormals()
+  const mesh=new T.Mesh(geo,floor);mesh.position.set(x0+32,0,z0+32);mesh.receiveShadow=true;mesh.userData.tile=true;g.add(mesh)
+ }
+ // Leave tracks through the dense outer belt at the four compass points.
+ if(Math.hypot(x0+32,z0+32)<175)for(let k=0;k<256;k++){
+  const angle=k*Math.PI/128,x=121*sin(angle),z=121*cos(angle)
+  if(x<x0||x>=x0+64||z<z0||z>=z0+64||Math.min(Math.abs(x),Math.abs(z))<10)continue
+  tree(b,x,z,1+.14*sin(k),'forest',.5);block(x,z,1.24)
+ }
+ for(let n=0;n<200;n++){
+  const x=x0+rnd()*64,z=z0+rnd()*64,y=ground(x,z),r=rnd(),id=biome(x,z).id
+  if(Math.hypot(x,z)<119||id==='city'||(z>85&&z<1360&&Math.abs(x-road(z))<10)||POI.some(q=>Math.hypot(q.x-x,q.z-z)<10))continue
+  const bank=Math.abs(z-river(x))-width(x)
+  if(water(x,z)){
+   if(bank> -7&&r<.32)b.add(log,0x6d9c54,x,-.36,z,.55,.05)
+   continue
+  }
+  if(bank<8||id==='marsh'){
+   b.add(log,0x84a547,x,y+.62,z,.063,1.3);b.add(log,wood,x,y+1.32,z,.091,.27)
+  }else if(id==='canyon'){
+   if(r<.12){b.add(log,0x669552,x,y+1,z,.31,2.4);b.add(cube,0x669552,x+.37,y+1,z,.7,.33,.3);b.add(log,green,x+.7,y+1.3,z,.18,.9)}
+   else if(r>.95){b.add(rock,0xb95f42,x,y+1,z,2,4);block(x,z,1.7)}
+  }else if(id==='coast'||id==='mountains'||r<.054){
+   const s=id==='mountains'&&r>.85?2+r*2:.12+r*.36
+   b.add(rock,id==='coast'?0xf9ebd0:stone,x,y,z,s,s*.86)
+   if(s>1)block(x,z,s*.8)
+  }else if(r>(id==='meadow'?.98:id==='pine'?.48:.73)&&Math.abs(x-180)>3&&Math.abs(z-360)>3&&Math.abs(z-1100)>3){
+   tree(b,x,z,.68+rnd()*.64,id,rnd());block(x,z,.38)
+  }else if(id!=='snow'){
+   b.add(grassBlade,green,x,y+.23,z,.24,.66)
+   if(r<.4)b.add(blossom,id==='forest'?0xc5643b:r<.22?0xffdc52:0xffede4,x,y+.52,z,.16,.11)
+  }
+ }
+ b.flush(g);return {g,cols}
+}
+const grassBlade=cone.clone(), blossom=rock.clone()
+export class Frontier {
+ groundPlants:T.InstancedMesh[]=[]
+ group=new T.Group()
+ city:City
+ tiles=new Map<number,ReturnType<typeof chunk>>()
+ colliders:Collider[]=[]
+ pin=new T.Group()
+ snow:T.Points
+ water:T.Mesh
+ last=''
+ constructor(mats:MaterialLibrary){
+  this.city=new City(mats);this.group.add(this.city.group,this.pin)
+  const b=new Batch()
+  const board=(x:number,z:number,text:string)=>{sign(this.group,x,z,text);b.add(cube,wood,x,ground(x,z)+1,z,.17,2,.17)}
+  for(let z=98;z<1350;z+=4){
+   const x=road(z+2),a=Math.atan2(road(z+4)-road(z),4)
+   b.add(cube,z<400?0xc69a60:z<1020?0xa69a89:0x646368,x,.022,z+2,8,.04,4.45,a)
+   if(z>1020)b.add(cube,0xfff6da,x,.055,z+2,.18,.02,2,a)
+   if((z-98)%100===0){board(x+6,z,'Bellwater  ·  '+(1500-z)+' m');b.add(cube,0xb29e80,x-6,.012,z,5,.03,13)}
+   if((z-98)%12===0&&Math.abs(z-720)>36){
+    b.add(cube,wood,x+6,.61,z,.22,1.3,.22)
+    b.add(cube,wood,x+6,.84,z,5,.14,.12)
+   }
+  }
+  for(const m of BRIDGES){
+   const l=width(m.x)*2+18
+   if(m.x===-192){
+    for(let j=-l/2;j<=l/2;j+=1.5)for(let k=-3;k<=3;k+=2)b.add(rock,stone,m.x+k,-.34,m.z+j,1.23,.48,1.1)
+    board(m.x+6,m.z-l/2-3,m.name);continue
+   }
+   b.add(cube,m.x===0?stone:wood,m.x,.01,m.z,m.x===0?10:8,.12,l)
+   for(const s of [-1,1])for(let j=0;j<l;j+=4)b.add(cube,wood,m.x+s*(m.x===0?5:4),.52,m.z-l/2+j,.29,1.1,.29)
+   board(m.x+6,m.z-l/2-3,m.name)
+  }
+  for(let x=-768;x<768;x+=1.6){
+   if(BRIDGES.some(p=>Math.abs(p.x-x)<7))continue
+   for(const side of [-1,1]){
+    const z=river(x)+side*(width(x)-2.5-sin(x*.8))
+    b.add(log,0xc4ebe3,x,-.414,z,1.15,.046,.39)
+    if(sin(x*1.2)>.86)b.add(rock,0x998e7c,x,-.28,z+side,1,.8,.8)
+   }
+  }
+  for(const p of POI){
+   if(p.kind==='Fishing'){board(p.x,p.z,p.name);continue}
+   if(p.kind==='Landmark'){landmark(b,p.x,p.z,biome(p.x,p.z).id);board(p.x-4,p.z-4,p.name)}
+   else for(let i=0;i<6;i++)b.add(rock,i%2?green:0xd69a57,p.x+sin(i),ground(p.x,p.z)+.3,p.z+cos(i),.54,.49)
+  }
+  for(const p of [RANCH_STOP,CITY_STOP])board(p.x,p.z,'Bellwater Express')
+  b.flush(this.group)
+  this.water=new T.Mesh(new T.PlaneGeometry(2100,3000),new T.MeshStandardMaterial({color:0x51afc4,roughness:.28}))
+  this.water.rotation.x=-Math.PI/2;this.water.position.set(0,-.43,800);this.group.add(this.water)
+  const snow=new T.BufferGeometry();snow.setAttribute('position',new T.Float32BufferAttribute(Array.from({length:1200},()=>Math.random()*44-22),3))
+  this.snow=new T.Points(snow,new T.PointsMaterial({size:.132,color:0xffffff}));this.group.add(this.snow)
+  const tip=new T.Mesh(cone,new T.MeshBasicMaterial({color:0xffbe28}));tip.scale.set(.52,1,.52);tip.rotation.z=Math.PI;this.pin.add(tip)
+ }
+ update(dt:number,x:number,z:number,night:number,state:Travel){
+  const i=Math.floor(x/64),j=Math.floor(z/64),n=Math.ceil(state.range/64)
+  const key=[i,j,n].join(':')
+  if(key!==this.last){
+   this.last=key;this.colliders.length=0
+   const keep=new Set<number>()
+   for(let a=i-n;a<=i+n;a++)for(let d=j-n;d<=j+n;d++){
+    const k=a*1000+d;keep.add(k)
+    let tile=this.tiles.get(k)
+    if(!tile){tile=chunk(a,d);this.group.add(tile.g);this.tiles.set(k,tile)}
+    const far=Math.hypot(a-i,d-j)>2.5
+    for(const mesh of tile.g.children)if(mesh instanceof T.InstancedMesh && (mesh.geometry===rock||mesh.geometry===distantCrown)){
+     mesh.geometry=far?distantCrown:rock
+    }
+    if(Math.abs(a-i)<=1&&Math.abs(d-j)<=1)this.colliders.push(...tile.cols)
+   }
+   for(const [k,t] of this.tiles)if(!keep.has(k)){
+    this.group.remove(t.g);t.g.traverse(o=>{if(o instanceof T.InstancedMesh)o.dispose();else if(o instanceof T.Mesh)o.geometry.dispose()});this.tiles.delete(k)
+   }
+   this.groundPlants=[]
+   for(const tile of this.tiles.values())for(const mesh of tile.g.children)
+    if(mesh instanceof T.InstancedMesh && mesh.userData.groundPlant)this.groundPlants.push(mesh)
+   if(Math.abs(z-1500)<260)this.colliders.push(...this.city.colliders)
+  }
+  this.city.update(dt,x,z,night,state.life)
+  this.snow.visible=biome(x,z).id==='snow'
+  if(this.snow.visible){this.snow.position.set(x,ground(x,z),z);const pos=this.snow.geometry.attributes.position;for(let i=0;i<pos.count;i++){const y=pos.getY(i)-dt*2;pos.setY(i,y< -4?22:y)}pos.needsUpdate=true}
+  this.water.position.y=-.43+.045*sin(performance.now()*.0018)
+  const p=state.waypoint;this.pin.visible=!!p
+  if(p)this.pin.position.set(p.x,ground(p.x,p.z)+2.5+.3*sin(performance.now()*.004),p.z)
+ }
+}

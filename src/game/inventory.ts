@@ -216,6 +216,7 @@ export class InventorySystem extends SlotContainer {
     this.setSlot(3, { itemId: 'seed_wheat', count: 10 });
     this.setSlot(4, { itemId: 'axe', count: 1 });
     this.setSlot(5, { itemId: 'pickaxe', count: 1 });
+    this.setSlot(6, { itemId: 'shovel', count: 1 });
     this.selectedSlot = 0;
     this.selectedSeedId = 'wheat';
   }

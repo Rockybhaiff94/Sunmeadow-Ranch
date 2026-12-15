@@ -1,9 +1,16 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CONFIG, type Collider, type ItemKind } from './config';
 import type { MaterialLibrary } from './materials';
 import { buildItemMesh } from './items';
 import { dampAngle, dampScalar, moveWithSliding } from './physics';
 import { getTerrainHeight } from './terrain';
+
+// Keep the original dimensions and sharp tiny details, softening only the farmer.
+function farmerBox(width: number, height: number, depth: number): THREE.BoxGeometry {
+  const radius = Math.min(0.024, Math.min(width, height, depth) * 0.14);
+  return new RoundedBoxGeometry(width, height, depth, 1, radius);
+}
 
 /**
  * Articulated Storybook Farmer Character (Stage 7 Detail Pass + Stage 2 Joint Hierarchy).
@@ -42,6 +49,8 @@ export class PlayerController {
   private readonly rightElbowPivot = new THREE.Group();
   private readonly carryAnchor = new THREE.Group();
   private readonly rightHandAnchor = new THREE.Group();
+  private readonly leftLanternAnchor = new THREE.Group();
+  private readonly lanternGroup = new THREE.Group();
   private readonly shadowDisc: THREE.Mesh;
 
   private readonly mats: MaterialLibrary;
@@ -49,6 +58,8 @@ export class PlayerController {
   private heldMesh: THREE.Group | null = null;
   private heldKind: ItemKind | null = null;
   private heldIsSingleHandTool = false;
+  private isFirstPersonHidden = false;
+  private lanternOn = false;
 
   // Animation state & smooth blend weights
   private stridePhase = 0;
@@ -61,7 +72,7 @@ export class PlayerController {
 
   // Smooth ~0.48s tool-use action animation (layered onto arm & torso pivots)
   private toolAnimTimer = -1;
-  private toolAnimStyle: 'swing' | 'pour' | 'scatter' | 'slash' = 'swing';
+  private toolAnimStyle: 'swing' | 'pour' | 'scatter' | 'slash' | 'dig' | 'chainsaw' = 'swing';
 
   // Smoothed joint angles for soft ~0.2s return-to-idle easing
   private curLeftHipX = 0;
@@ -112,40 +123,40 @@ export class PlayerController {
     this.hipsPivot.position.set(0, 0.72, 0);
     this.root.add(this.hipsPivot);
 
-    const pelvis = new THREE.Mesh(geo.box(0.62, 0.23, 0.38), mats.denim);
+    const pelvis = new THREE.Mesh(farmerBox(0.62, 0.23, 0.38), mats.denim);
     pelvis.castShadow = true;
     pelvis.receiveShadow = true;
     mats.attachOutline(pelvis, 0x4b6a8a, 0.016);
     this.hipsPivot.add(pelvis);
 
     // Warm leather belt + brass buckle
-    const belt = new THREE.Mesh(geo.box(0.65, 0.075, 0.41), beltMat);
+    const belt = new THREE.Mesh(farmerBox(0.65, 0.075, 0.41), beltMat);
     belt.position.y = 0.08;
     this.hipsPivot.add(belt);
-    const buckle = new THREE.Mesh(geo.box(0.11, 0.095, 0.06), buckleMat);
+    const buckle = new THREE.Mesh(farmerBox(0.11, 0.095, 0.06), buckleMat);
     buckle.position.set(0, 0.08, 0.21);
     this.hipsPivot.add(buckle);
 
     // Bouncing leather farmer satchel on right hip
     this.satchelPivot.position.set(0.35, 0.03, 0.02);
-    const satchelBody = new THREE.Mesh(geo.box(0.14, 0.24, 0.24), beltMat);
+    const satchelBody = new THREE.Mesh(farmerBox(0.14, 0.24, 0.24), beltMat);
     satchelBody.position.set(0.04, -0.09, 0);
     satchelBody.castShadow = true;
     mats.attachOutline(satchelBody, 0x5e3b22, 0.014);
     this.satchelPivot.add(satchelBody);
-    const satchelFlap = new THREE.Mesh(geo.box(0.155, 0.1, 0.255), mats.woodMedium);
+    const satchelFlap = new THREE.Mesh(farmerBox(0.155, 0.1, 0.255), mats.woodMedium);
     satchelFlap.position.set(0.04, -0.02, 0);
     this.satchelPivot.add(satchelFlap);
-    const satchelClasp = new THREE.Mesh(geo.box(0.04, 0.05, 0.05), buckleMat);
+    const satchelClasp = new THREE.Mesh(farmerBox(0.04, 0.05, 0.05), buckleMat);
     satchelClasp.position.set(0.115, -0.07, 0);
     this.satchelPivot.add(satchelClasp);
     this.hipsPivot.add(this.satchelPivot);
 
     // 2. LEGS (Hip -> Upper Leg -> Knee -> Lower Leg + Laced Boot)
-    const upperLegGeo = geo.box(0.22, 0.34, 0.23);
-    const lowerLegGeo = geo.box(0.19, 0.22, 0.2);
-    const bootGeo = geo.box(0.22, 0.17, 0.33);
-    const bootSoleGeo = geo.box(0.24, 0.045, 0.35);
+    const upperLegGeo = farmerBox(0.22, 0.34, 0.23);
+    const lowerLegGeo = farmerBox(0.19, 0.22, 0.2);
+    const bootGeo = farmerBox(0.22, 0.17, 0.33);
+    const bootSoleGeo = farmerBox(0.24, 0.045, 0.35);
     const buildArticulatedLeg = (
       xOff: number,
       hipPivot: THREE.Group,
@@ -159,7 +170,7 @@ export class PlayerController {
       hipPivot.add(upperLeg);
 
       if (withPatch) {
-        const kneePatch = new THREE.Mesh(geo.box(0.14, 0.13, 0.04), patchMat);
+        const kneePatch = new THREE.Mesh(farmerBox(0.14, 0.13, 0.04), patchMat);
         kneePatch.position.set(0, -0.27, 0.115);
         hipPivot.add(kneePatch);
       }
@@ -180,7 +191,7 @@ export class PlayerController {
       kneePivot.add(sole);
 
       // Laces highlight
-      const lace = new THREE.Mesh(geo.box(0.08, 0.08, 0.04), mats.strawHat);
+      const lace = new THREE.Mesh(farmerBox(0.08, 0.08, 0.04), mats.strawHat);
       lace.position.set(0, -0.22, 0.2);
       kneePivot.add(lace);
 
@@ -194,7 +205,7 @@ export class PlayerController {
     this.torsoPivot.position.set(0, 0.1, 0);
     this.hipsPivot.add(this.torsoPivot);
 
-    const shirt = new THREE.Mesh(geo.box(0.64, 0.56, 0.36), mats.barnRed);
+    const shirt = new THREE.Mesh(farmerBox(0.64, 0.56, 0.36), mats.barnRed);
     shirt.position.y = 0.28;
     shirt.castShadow = true;
     shirt.receiveShadow = true;
@@ -202,30 +213,30 @@ export class PlayerController {
     this.torsoPivot.add(shirt);
 
     // Subtle plaid shirt stripe + warm cream collar
-    const stripeH = new THREE.Mesh(geo.box(0.66, 0.055, 0.38), shirtCheckMat);
+    const stripeH = new THREE.Mesh(farmerBox(0.66, 0.055, 0.38), shirtCheckMat);
     stripeH.position.y = 0.38;
     this.torsoPivot.add(stripeH);
-    const collar = new THREE.Mesh(geo.box(0.32, 0.07, 0.32), mats.awningWhite);
+    const collar = new THREE.Mesh(farmerBox(0.32, 0.07, 0.32), mats.awningWhite);
     collar.position.set(0, 0.55, 0.02);
     this.torsoPivot.add(collar);
 
-    const bib = new THREE.Mesh(geo.box(0.38, 0.35, 0.06), mats.denim);
+    const bib = new THREE.Mesh(farmerBox(0.38, 0.35, 0.06), mats.denim);
     bib.position.set(0, 0.24, 0.19);
     this.torsoPivot.add(bib);
 
     // Front pocket on overalls bib
-    const pocket = new THREE.Mesh(geo.box(0.18, 0.13, 0.04), patchMat);
+    const pocket = new THREE.Mesh(farmerBox(0.18, 0.13, 0.04), patchMat);
     pocket.position.set(0, 0.2, 0.215);
     this.torsoPivot.add(pocket);
 
-    const strapGeo = geo.box(0.08, 0.25, 0.39);
+    const strapGeo = farmerBox(0.08, 0.25, 0.39);
     for (const sx of [-0.14, 0.14]) {
       const strap = new THREE.Mesh(strapGeo, mats.denim);
       strap.position.set(sx, 0.45, 0);
       this.torsoPivot.add(strap);
     }
 
-    const btnGeo = geo.box(0.055, 0.055, 0.04);
+    const btnGeo = farmerBox(0.055, 0.055, 0.04);
     for (const bx of [-0.13, 0.13]) {
       const btn = new THREE.Mesh(btnGeo, buckleMat);
       btn.position.set(bx, 0.36, 0.22);
@@ -233,10 +244,10 @@ export class PlayerController {
     }
 
     // 4. ARMS (Shoulder -> Rolled-Sleeve Upper Arm -> Elbow -> Forearm + Work Glove)
-    const upperArmGeo = geo.box(0.19, 0.27, 0.2);
-    const cuffGeo = geo.box(0.205, 0.06, 0.215);
-    const forearmGeo = geo.box(0.15, 0.19, 0.16);
-    const handGeo = geo.box(0.16, 0.14, 0.16);
+    const upperArmGeo = farmerBox(0.19, 0.27, 0.2);
+    const cuffGeo = farmerBox(0.205, 0.06, 0.215);
+    const forearmGeo = farmerBox(0.15, 0.19, 0.16);
+    const handGeo = farmerBox(0.16, 0.14, 0.16);
     const buildArticulatedArm = (
       xOff: number,
       shoulderPivot: THREE.Group,
@@ -275,6 +286,21 @@ export class PlayerController {
     // Right-hand grip anchor attached directly to the right forearm/hand for tools
     this.rightHandAnchor.position.set(0, -0.22, 0.08);
     this.rightElbowPivot.add(this.rightHandAnchor);
+
+    // Left-hand lantern anchor (toggleable with L key at night)
+    this.leftLanternAnchor.position.set(0, -0.24, 0.08);
+    this.leftElbowPivot.add(this.leftLanternAnchor);
+    const lCage = new THREE.Mesh(geo.cylinder(0.085, 0.08, 0.22, 6), mats.metalDark);
+    lCage.position.y = -0.1;
+    const lGlass = new THREE.Mesh(geo.cylinder(0.068, 0.064, 0.16, 6), mats.lanternGlow);
+    lGlass.position.y = -0.1;
+    const lCap = new THREE.Mesh(geo.cone(0.105, 0.07, 6), mats.metalDark);
+    lCap.position.y = 0.04;
+    const lHandle = new THREE.Mesh(geo.torus(0.06, 0.012, 5, 8, Math.PI), mats.metalSteel);
+    lHandle.position.y = 0.06;
+    this.lanternGroup.add(lCage, lGlass, lCap, lHandle);
+    this.lanternGroup.visible = false;
+    this.leftLanternAnchor.add(this.lanternGroup);
 
     // 5. HEAD PIVOT (Storybook expressive head + rosy cheeks + hair + straw hat + fluttering ribbons)
     this.headPivot.position.set(0, 0.58, 0);
@@ -326,15 +352,15 @@ export class PlayerController {
     }
 
     // Layered storybook chestnut hair tufts under the hat
-    const hairBack = new THREE.Mesh(geo.box(0.46, 0.22, 0.24), hairMat);
+    const hairBack = new THREE.Mesh(farmerBox(0.46, 0.22, 0.24), hairMat);
     hairBack.position.set(0, 0.26, -0.14);
     this.headPivot.add(hairBack);
     for (const hx of [-0.21, 0.21]) {
-      const sideLock = new THREE.Mesh(geo.box(0.09, 0.18, 0.16), hairMat);
+      const sideLock = new THREE.Mesh(farmerBox(0.09, 0.18, 0.16), hairMat);
       sideLock.position.set(hx, 0.26, 0.03);
       this.headPivot.add(sideLock);
     }
-    const bangs = new THREE.Mesh(geo.box(0.32, 0.075, 0.11), hairMat);
+    const bangs = new THREE.Mesh(farmerBox(0.32, 0.075, 0.11), hairMat);
     bangs.position.set(-0.04, 0.38, 0.19);
     bangs.rotation.z = 0.09;
     this.headPivot.add(bangs);
@@ -402,6 +428,34 @@ export class PlayerController {
     this.root.rotation.y = this.yaw;
   }
 
+  public setFirstPersonHidden(hidden: boolean): void {
+    if (this.isFirstPersonHidden === hidden) return;
+    this.isFirstPersonHidden = hidden;
+    this.headPivot.visible = !hidden;
+    this.torsoPivot.visible = !hidden;
+  }
+
+  public setLanternOn(on: boolean): void {
+    this.lanternOn = on;
+    this.lanternGroup.visible = on;
+  }
+
+  public getLanternWorldPosition(out: THREE.Vector3): THREE.Vector3 {
+    out.set(
+      this.x + Math.sin(this.yaw) * 0.45 - Math.cos(this.yaw) * 0.35,
+      this.root.position.y + 1.25,
+      this.z + Math.cos(this.yaw) * 0.45 + Math.sin(this.yaw) * 0.35
+    );
+    return out;
+  }
+
+  public getToolAnimState(): { progress: number; style: 'swing' | 'pour' | 'scatter' | 'slash' | 'dig' | 'chainsaw' } {
+    return {
+      progress: this.toolAnimTimer >= 0 ? Math.min(1, this.toolAnimTimer / CONFIG.player.toolUseDuration) : -1,
+      style: this.toolAnimStyle,
+    };
+  }
+
   public setHeldItem(kind: ItemKind | null): void {
     if (this.heldKind === kind) return;
     if (this.heldMesh) {
@@ -409,7 +463,16 @@ export class PlayerController {
       this.heldMesh = null;
     }
     this.heldKind = kind;
-    const isTool = kind === 'hoe' || kind === 'watering_can' || kind === 'sickle';
+    const isTool =
+      kind === 'hoe' ||
+      kind === 'watering_can' ||
+      kind === 'sickle' ||
+      kind === 'axe' ||
+      kind === 'steel_axe' ||
+      kind === 'chainsaw' ||
+      kind === 'pickaxe' ||
+      kind === 'shovel' ||
+      kind === 'shears';
     this.heldIsSingleHandTool = isTool;
 
     if (kind) {
@@ -417,11 +480,17 @@ export class PlayerController {
       if (!mesh) {
         mesh = buildItemMesh(kind, this.mats);
         if (isTool) {
-          mesh.scale.setScalar(kind === 'watering_can' ? 0.85 : 0.92);
-          if (kind === 'hoe') {
+          mesh.scale.setScalar(kind === 'watering_can' ? 0.85 : kind === 'chainsaw' ? 0.95 : 0.92);
+          if (kind === 'hoe' || kind === 'axe' || kind === 'steel_axe' || kind === 'pickaxe') {
             mesh.rotation.set(Math.PI * 0.44, 0, 0);
             mesh.position.set(0, -0.05, 0.08);
-          } else if (kind === 'sickle') {
+          } else if (kind === 'shovel') {
+            mesh.rotation.set(Math.PI * 0.48, 0, 0);
+            mesh.position.set(0, -0.04, 0.1);
+          } else if (kind === 'chainsaw') {
+            mesh.rotation.set(0.1, 0, 0);
+            mesh.position.set(0.02, -0.12, 0.14);
+          } else if (kind === 'sickle' || kind === 'shears') {
             mesh.rotation.set(Math.PI * 0.36, 0.25, 0);
             mesh.position.set(0, -0.04, 0.08);
           } else {
@@ -440,7 +509,7 @@ export class PlayerController {
     }
   }
 
-  public triggerToolUse(style: 'swing' | 'pour' | 'scatter' | 'slash'): void {
+  public triggerToolUse(style: 'swing' | 'pour' | 'scatter' | 'slash' | 'dig' | 'chainsaw'): void {
     this.toolAnimStyle = style;
     this.toolAnimTimer = 0;
   }
@@ -581,7 +650,9 @@ export class PlayerController {
 
     // Arms swing opposite to legs when free, bend elbows more when running
     const armSwingAmp = 0.54 + this.runWeight * 0.42;
-    const freeLeftArmX = -sinP * armSwingAmp * this.moveWeight;
+    const freeLeftArmX = this.lanternOn
+      ? -0.78 + sinP * 0.08 * this.moveWeight
+      : -sinP * armSwingAmp * this.moveWeight;
     const freeRightArmX = this.heldIsSingleHandTool
       ? -0.34 + sinP * 0.16 * this.moveWeight
       : sinP * armSwingAmp * this.moveWeight;
@@ -599,11 +670,11 @@ export class PlayerController {
     let targetLeftArmZ = 0.06 * (1 - this.carryWeight) + 0.24 * this.carryWeight;
     let targetRightArmZ = -0.06 * (1 - this.carryWeight) - 0.24 * this.carryWeight;
     let targetLeftElbowX =
-      freeElbowX * (1 - this.carryWeight) + carryElbowX * this.carryWeight;
+      (this.lanternOn ? -0.45 : freeElbowX) * (1 - this.carryWeight) + carryElbowX * this.carryWeight;
     let targetRightElbowX =
       toolElbowRestX * (1 - this.carryWeight) + carryElbowX * this.carryWeight;
 
-    // Smooth ~0.48s tool use animation (swing, pour, scatter, slash)
+    // Smooth ~0.48s tool use animation (swing, pour, scatter, slash, dig, chainsaw)
     let toolTorsoPitchAdd = 0;
     let toolTorsoTwistAdd = 0;
     if (this.toolAnimTimer >= 0) {
@@ -619,6 +690,21 @@ export class PlayerController {
           targetRightElbowX = -0.35 - envelope * 0.25;
           toolTorsoPitchAdd = envelope * 0.28;
           toolTorsoTwistAdd = (u < 0.35 ? -0.22 : 0.26) * envelope;
+        } else if (this.toolAnimStyle === 'dig') {
+          // Thrust shovel down into soil, then scoop upward to the side
+          const thrust = u < 0.45 ? Math.sin((u / 0.45) * Math.PI * 0.5) : 1 - (u - 0.45) / 0.55;
+          targetRightArmX = -0.55 - thrust * 0.95;
+          targetLeftArmX = -0.65 - thrust * 0.65;
+          targetRightElbowX = -0.2 - thrust * 0.45;
+          toolTorsoPitchAdd = thrust * 0.38;
+          toolTorsoTwistAdd = u > 0.45 ? (u - 0.45) * 0.7 : -0.12;
+        } else if (this.toolAnimStyle === 'chainsaw') {
+          const buzz = Math.sin(u * Math.PI * 10) * 0.08;
+          targetRightArmX = -1.05 + buzz;
+          targetLeftArmX = -0.98 - buzz;
+          targetRightElbowX = -0.4;
+          targetLeftElbowX = -0.4;
+          toolTorsoPitchAdd = 0.22 * envelope;
         } else if (this.toolAnimStyle === 'pour') {
           targetRightArmX = -1.15 * envelope + targetRightArmX * (1 - envelope);
           targetRightElbowX = -0.15;

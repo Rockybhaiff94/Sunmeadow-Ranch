@@ -1,3 +1,4 @@
+const regionPitch:Record<string,number>={city:196,coast:117,marsh:284,river:630,forest:820,pine:248,meadow:1640,canyon:392,mountains:465,snow:523}
 import type { AudioSettings } from './settings';
 
 /**
@@ -7,6 +8,9 @@ import type { AudioSettings } from './settings';
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  public region='ranch'
+  private windFilter?:BiquadFilterNode
+  private callTimer=0
   private masterGain: GainNode | null = null;
   private effectsGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
@@ -15,6 +19,9 @@ export class AudioEngine {
 
   private windGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
+  private beeOsc: OscillatorNode | null = null;
+  private beeGain: GainNode | null = null;
+  private cricketTimer = 0.8;
   private ambientStarted = false;
 
   // Stage 4: Continuous vehicle engine oscillator rig
@@ -97,7 +104,7 @@ export class AudioEngine {
     const windSrc = ctx.createBufferSource();
     windSrc.buffer = noise;
     windSrc.loop = true;
-    const windFilter = ctx.createBiquadFilter();
+    const windFilter = this.windFilter = ctx.createBiquadFilter();
     windFilter.type = 'bandpass';
     windFilter.frequency.value = 340;
     windFilter.Q.value = 0.85;
@@ -122,6 +129,21 @@ export class AudioEngine {
     rainFilter.connect(this.rainGain);
     this.rainGain.connect(this.ambientGain);
     rainSrc.start();
+
+    // Soft spatial bee hum (modulated gently by player distance to beehive & flowers)
+    this.beeOsc = ctx.createOscillator();
+    this.beeOsc.type = 'sawtooth';
+    this.beeOsc.frequency.value = 152;
+    const beeFilter = ctx.createBiquadFilter();
+    beeFilter.type = 'bandpass';
+    beeFilter.frequency.value = 260;
+    beeFilter.Q.value = 2.4;
+    this.beeGain = ctx.createGain();
+    this.beeGain.gain.value = 0;
+    this.beeOsc.connect(beeFilter);
+    beeFilter.connect(this.beeGain);
+    this.beeGain.connect(this.ambientGain);
+    this.beeOsc.start();
   }
 
   public applySettings(audio: AudioSettings): void {
@@ -162,40 +184,93 @@ export class AudioEngine {
     return this.muted;
   }
 
-  /** Smoothly drives ambient breeze, rain loop & gentle pastoral acoustic music during gameplay. */
-  public updateAmbience(isPlaying: boolean, rainBlend: number, dt = 0.016): void {
+  /** Smoothly drives ambient breeze, rain, spatial bee buzz, night crickets & pastoral music. */
+  public updateAmbience(
+    isPlaying: boolean,
+    rainBlend: number,
+    dt = 0.016,
+    isNight = false,
+    nearestBeeDist = 999
+  ): void {
     if (!this.ctx || !this.masterGain) return;
     if (isPlaying && !this.ambientStarted && !this.muted) {
       this.ensureAmbientLoop();
     }
+    const now = this.ctx.currentTime;
     if (this.windGain && this.rainGain) {
-      const now = this.ctx.currentTime;
-      const targetWind = isPlaying && !this.muted ? 0.025 : 0;
+      const targetWind = isPlaying && !this.muted ? (isNight ? 0.018 : 0.025) : 0;
       const targetRain = isPlaying && !this.muted ? 0.075 * Math.max(0, Math.min(1, rainBlend)) : 0;
       this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
       this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
     }
 
-    // Gentle storybook acoustic harp/guitar lullaby notes when music volume > 0
+    // Spatial bee buzz: louder near beehive/flowers, completely silent far away, in rain, or at night
+    if (this.beeGain && this.beeOsc) {
+      const maxHear = 11.5;
+      const proximity =
+        isPlaying && !this.muted && !isNight && rainBlend < 0.25 && nearestBeeDist < maxHear
+          ? Math.pow(1 - nearestBeeDist / maxHear, 1.6)
+          : 0;
+      this.beeGain.gain.setTargetAtTime(proximity * 0.042, now, 0.14);
+      this.beeOsc.frequency.setTargetAtTime(148 + Math.sin(now * 6.5) * 8, now, 0.08);
+    }
+
+    const pitch=regionPitch[this.region]??340
+    this.windFilter?.frequency.setTargetAtTime(pitch,now,.55)
+    if(isPlaying&&!this.muted&&this.ambientGain&&this.region!=='ranch'&&(this.callTimer-=dt)<=0){
+      const wet=this.region==='river'||this.region==='marsh'
+      this.callTimer=wet?.25+Math.random()*.65:2+Math.random()*4
+      const osc=this.ctx.createOscillator(),env=this.ctx.createGain()
+      osc.frequency.value=pitch*(.85+Math.random()*.3)
+      osc.frequency.exponentialRampToValueAtTime(pitch*(wet?1.64:.86),now+.18)
+      env.gain.setValueAtTime(.0001,now);env.gain.linearRampToValueAtTime(.012,now+.055)
+      env.gain.exponentialRampToValueAtTime(.0001,now+.32)
+      osc.connect(env);env.connect(this.ambientGain);osc.start();osc.stop(now+.34)
+    }
+    // Gentle night crickets on clear nights
+    if (isPlaying && !this.muted && isNight && rainBlend < 0.3 && this.ambientGain) {
+      this.cricketTimer -= dt;
+      if (this.cricketTimer <= 0) {
+        this.cricketTimer = 1.6 + Math.random() * 2.4;
+        for (let c = 0; c < 3; c++) {
+          const t = now + c * 0.068;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(4150 + (c % 2) * 120, t);
+          g.gain.setValueAtTime(0.0004, t);
+          g.gain.linearRampToValueAtTime(0.016, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0004, t + 0.048);
+          osc.connect(g);
+          g.connect(this.ambientGain);
+          osc.start(t);
+          osc.stop(t + 0.055);
+        }
+      }
+    }
+
+    // Gentle storybook acoustic harp/guitar lullaby notes (softer & slower at night)
     if (isPlaying && !this.muted && this.musicVolume > 0.01 && this.musicGain) {
       this.musicAccum += dt;
-      if (this.musicAccum >= 1.35) {
+      const interval = isNight ? 2.15 : 1.35;
+      if (this.musicAccum >= interval) {
         this.musicAccum = 0;
-        const melody = [261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 392.0, 523.25, 440.0, 392.0, 329.63];
-        const freq = melody[this.musicNoteIdx % melody.length];
+        const melody = isNight
+          ? [220.0, 261.63, 329.63, 293.66, 246.94, 293.66, 329.63, 261.63]
+          : [261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 392.0, 523.25, 440.0, 392.0, 329.63];
+        const freq = melody[this.musicNoteIdx % melody.length]*(pitch<300?.75:pitch>800?1.5:1);
         this.musicNoteIdx = (this.musicNoteIdx + 1) % melody.length;
-        const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = 'triangle';
+        osc.type = isNight ? 'sine' : 'triangle';
         osc.frequency.setValueAtTime(freq, now);
         gain.gain.setValueAtTime(0.0005, now);
-        gain.gain.linearRampToValueAtTime(0.028, now + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.0005, now + 1.15);
+        gain.gain.linearRampToValueAtTime(isNight ? 0.016 : 0.028, now + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0005, now + (isNight ? 1.7 : 1.15));
         osc.connect(gain);
         gain.connect(this.musicGain);
         osc.start(now);
-        osc.stop(now + 1.2);
+        osc.stop(now + (isNight ? 1.8 : 1.2));
       }
     }
   }
@@ -733,7 +808,7 @@ export class AudioEngine {
 
   /** Synthesized 3D positional animal calls with random pitch variation. */
   public playAnimalSound(
-    species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog',
+    species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog' | 'goat' | 'duck',
     listenerX: number,
     listenerZ: number,
     srcX: number,
@@ -746,7 +821,7 @@ export class AudioEngine {
     const pitch = 0.88 + Math.random() * 0.24;
     const vol = spatial.distAtten;
 
-    if (species === 'chicken') {
+    if (species === 'chicken'||species==='duck') {
       // Quick cheerful 2-3 note cluck-cluck
       const notes = [0, 0.095, 0.19];
       notes.forEach((off, idx) => {
@@ -754,7 +829,7 @@ export class AudioEngine {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'triangle';
-        const base = (idx === 1 ? 660 : 540) * pitch;
+        const base = (idx === 1 ? 660 : 540) * pitch * (species==='duck'?.58:1);
         osc.frequency.setValueAtTime(base, t);
         osc.frequency.exponentialRampToValueAtTime(base * 1.32, t + 0.035);
         osc.frequency.exponentialRampToValueAtTime(base * 0.78, t + 0.07);
@@ -766,7 +841,7 @@ export class AudioEngine {
         osc.start(t);
         osc.stop(t + 0.08);
       });
-    } else if (species === 'sheep') {
+    } else if (species === 'sheep'||species==='goat') {
       // Soft bleating "baaaa" with vibrato
       const osc = ctx.createOscillator();
       const lfo = ctx.createOscillator();
@@ -1142,5 +1217,151 @@ export class AudioEngine {
     gain.connect(out);
     src.start(now);
     src.stop(now + 0.18);
+  }
+
+  // --- Stage 8: Digging, Forestry, Chainsaw & Land Purchase SFX ---
+
+  /** Earthy shovel bite & gravel crunch when digging ground or tree stumps. */
+  public playShovelDig(): void {
+    const out = this.getOutput();
+    if (!out || !this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.ensureNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.linearRampToValueAtTime(340, now + 0.18);
+    filter.Q.value = 1.1;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    src.start(now);
+    src.stop(now + 0.22);
+
+    const osc = ctx.createOscillator();
+    const og = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.12);
+    og.gain.setValueAtTime(0.16, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(og);
+    og.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  /** Soft soil pat when filling a dug hole back in. */
+  public playSoilFill(): void {
+    const out = this.getOutput();
+    if (!out || !this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.ensureNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 460;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    src.start(now);
+    src.stop(now + 0.18);
+  }
+
+  /** Creaking timber snap + leafy ground thump when a tree falls. */
+  public playTreeFallCrash(): void {
+    const out = this.getOutput();
+    if (!out || !this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // Creak & crack
+    const creak = ctx.createOscillator();
+    const cg = ctx.createGain();
+    creak.type = 'sawtooth';
+    creak.frequency.setValueAtTime(140, now);
+    creak.frequency.exponentialRampToValueAtTime(72, now + 0.35);
+    cg.gain.setValueAtTime(0.08, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    creak.connect(cg);
+    cg.connect(out);
+    creak.start(now);
+    creak.stop(now + 0.4);
+
+    // Delayed heavy crash + leaf brush
+    const crashT = now + 0.72;
+    const src = ctx.createBufferSource();
+    src.buffer = this.ensureNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(850, crashT);
+    filter.frequency.exponentialRampToValueAtTime(160, crashT + 0.48);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, crashT);
+    gain.gain.linearRampToValueAtTime(0.24, crashT + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, crashT + 0.52);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    src.start(crashT);
+    src.stop(crashT + 0.55);
+  }
+
+  /** Snappy two-stroke petrol chainsaw motor rattle. */
+  public playChainsawBuzz(): void {
+    const out = this.getOutput();
+    if (!out || !this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.linearRampToValueAtTime(168, now + 0.1);
+    osc.frequency.linearRampToValueAtTime(112, now + 0.26);
+    filter.type = 'bandpass';
+    filter.frequency.value = 620;
+    filter.Q.value = 1.6;
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  /** Warm celebratory brass/harp chord fanfare when buying a new land plot. */
+  public playLandBuyFanfare(): void {
+    const out = this.getOutput();
+    if (!out || !this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.08;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.52);
+    });
   }
 }

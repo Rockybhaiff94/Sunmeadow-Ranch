@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Gamepad2,
   Globe,
   RotateCcw,
@@ -14,14 +15,19 @@ import {
   KEYBIND_LIST,
   findKeybindConflicts,
   formatKeyCode,
+  type AmbientLifeLevel,
+  type CameraViewMode,
   type GameSettings,
   type KeybindAction,
   type LanguageCode,
+  type ModelQuality,
+  type NightDarknessLevel,
   type QualityPreset,
   type ShadowQuality,
 } from '../game/settings';
 
 interface SettingsModalProps {
+  atlas?:React.ReactNode;
   settings: GameSettings;
   onUpdate: (next: GameSettings) => void;
   onApplyPreset: (preset: QualityPreset) => void;
@@ -29,7 +35,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = 'controls' | 'graphics' | 'audio' | 'gameplay';
+type SettingsTab = 'camera' | 'controls' | 'graphics' | 'audio' | 'gameplay';
 
 const LANGUAGES: { code: LanguageCode; label: string }[] = [
   { code: 'en', label: 'English' },
@@ -105,6 +111,7 @@ const SliderRow: React.FC<{
 );
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
+  atlas,
   settings,
   onUpdate,
   onApplyPreset,
@@ -184,6 +191,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
+  const setCamera = <K extends keyof GameSettings['camera']>(
+    key: K,
+    val: GameSettings['camera'][K]
+  ) => {
+    onUpdate({
+      ...settings,
+      camera: { ...settings.camera, [key]: val },
+    });
+  };
+
   const setGameplay = <K extends keyof GameSettings['gameplay']>(
     key: K,
     val: GameSettings['gameplay'][K]
@@ -195,6 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const tabs: { id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'camera', label: 'Camera', icon: Camera },
     { id: 'controls', label: 'Controls', icon: Gamepad2 },
     { id: 'graphics', label: 'Graphics', icon: Sparkles },
     { id: 'audio', label: 'Audio', icon: Volume2 },
@@ -267,6 +285,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+          {tab === 'camera' && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <SliderRow
+                  label="Orbit Rotation Speed"
+                  valueText={`${settings.camera.rotationSpeed.toFixed(2)}×`}
+                  min={0.4}
+                  max={2.2}
+                  step={0.05}
+                  value={settings.camera.rotationSpeed}
+                  testId="slider-camera-rotation"
+                  onChange={(v) => setCamera('rotationSpeed', v)}
+                />
+                <SliderRow
+                  label="Zoom Speed"
+                  valueText={`${settings.camera.zoomSpeed.toFixed(2)}×`}
+                  min={0.4}
+                  max={2.2}
+                  step={0.05}
+                  value={settings.camera.zoomSpeed}
+                  testId="slider-camera-zoom"
+                  onChange={(v) => setCamera('zoomSpeed', v)}
+                />
+              </div>
+
+              <SliderRow
+                label="Field of View (Third / First Person)"
+                valueText={`${Math.round(settings.camera.fov)}°`}
+                min={50}
+                max={90}
+                step={1}
+                value={settings.camera.fov}
+                testId="slider-camera-fov"
+                onChange={(v) => setCamera('fov', v)}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <ToggleRow
+                  label="Invert Vertical Look (Y)"
+                  description="Flip vertical tilt/pitch when dragging or looking."
+                  checked={settings.camera.invertY}
+                  testId="toggle-camera-invert-y"
+                  onChange={(v) => setCamera('invertY', v)}
+                />
+                <ToggleRow
+                  label="First-Person Walking Bob"
+                  description="Gentle head and tool sway while walking in First-Person."
+                  checked={settings.camera.headBob}
+                  testId="toggle-camera-headbob"
+                  onChange={(v) => setCamera('headBob', v)}
+                />
+                <ToggleRow
+                  label="First-Person Pointer Lock"
+                  description="Click canvas to lock mouse look in First-Person (Esc releases)."
+                  checked={settings.camera.pointerLockFirstPerson}
+                  testId="toggle-camera-fp-lock"
+                  onChange={(v) => setCamera('pointerLockFirstPerson', v)}
+                />
+              </div>
+            </div>
+          )}
+
           {tab === 'controls' && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -373,7 +453,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {KEYBIND_LIST.map((kb) => {
+                  {KEYBIND_LIST.filter(k=>!k.action.startsWith('cameraCycle')).map((kb) => {
                     const code = settings.controls.keybinds[kb.action];
                     const isListening = rebindingAction === kb.action;
                     const hasConflict = Boolean(conflicts[kb.action]?.length);
@@ -411,6 +491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'graphics' && (
             <>
+              {atlas}
               {/* Quality Preset Selector */}
               <div className="p-3.5 rounded-2xl bg-[#f3e6cb] border border-[#c8a577]">
                 <div className="flex items-center justify-between mb-2">
@@ -478,10 +559,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 <ToggleRow
                   label="Ambient Particles & Wildlife"
-                  description="Butterflies, bees, falling petals, fireflies, and rain."
+                  description="Master switch for bees, meadow butterflies, pond fireflies & blossom petals."
                   checked={settings.graphics.particles}
                   onChange={(v) => setGraphic('particles', v)}
                 />
+              </div>
+
+              {/* Stage 8: Ambient Life, Night Darkness & Model Quality */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-2xl bg-[#f3e6cb] border border-[#c8a577]">
+                  <div className="text-xs font-extrabold text-[#452d1b] mb-2">Ambient Life</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['off', 'low', 'normal'] as AmbientLifeLevel[]).map((lvl) => {
+                      const active = settings.graphics.ambientLife === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          data-testid={`ambient-life-${lvl}`}
+                          onClick={() => setGraphic('ambientLife', lvl)}
+                          className={`py-1.5 rounded-lg border text-[11px] font-extrabold capitalize cursor-pointer ${
+                            active
+                              ? 'bg-[#c96636] border-[#7a3717] text-[#fffaf0]'
+                              : 'bg-[#fbf5e6] border-[#c8a577] text-[#593c23] hover:bg-[#ede0c2]'
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-[#f3e6cb] border border-[#c8a577]">
+                  <div className="text-xs font-extrabold text-[#452d1b] mb-2">Night Darkness</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['soft', 'normal', 'dark'] as NightDarknessLevel[]).map((lvl) => {
+                      const active = settings.graphics.nightDarkness === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          data-testid={`night-darkness-${lvl}`}
+                          onClick={() => setGraphic('nightDarkness', lvl)}
+                          className={`py-1.5 rounded-lg border text-[11px] font-extrabold capitalize cursor-pointer ${
+                            active
+                              ? 'bg-[#3b4e82] border-[#1f2b4d] text-[#eef4ff]'
+                              : 'bg-[#fbf5e6] border-[#c8a577] text-[#593c23] hover:bg-[#ede0c2]'
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-2xl bg-[#f3e6cb] border border-[#c8a577]">
+                  <div className="text-xs font-extrabold text-[#452d1b] mb-2">Model Quality</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['low', 'medium', 'high'] as ModelQuality[]).map((mq) => {
+                      const active = settings.graphics.modelQuality === mq;
+                      return (
+                        <button
+                          key={mq}
+                          type="button"
+                          data-testid={`model-quality-${mq}`}
+                          onClick={() => setGraphic('modelQuality', mq)}
+                          className={`py-1.5 rounded-lg border text-[11px] font-extrabold capitalize cursor-pointer ${
+                            active
+                              ? 'bg-[#63a355] border-[#3b6b31] text-[#fffdf5]'
+                              : 'bg-[#fbf5e6] border-[#c8a577] text-[#593c23] hover:bg-[#ede0c2]'
+                          }`}
+                        >
+                          {mq}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Shadow Quality */}

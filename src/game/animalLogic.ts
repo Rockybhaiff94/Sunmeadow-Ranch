@@ -1,6 +1,6 @@
 import type { ItemId } from './config';
 
-export type AnimalId = 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog';
+export type AnimalId = 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog' | 'duck' | 'goat';
 export type AnimalAgeStage = 'baby' | 'young' | 'adult';
 export type AnimalAIState =
   | 'idle'
@@ -145,7 +145,7 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 4,
     shelterType: 'chicken_coop',
     capacityCost: 1,
-    variants: 2, // white & brown
+    variants: 6, // hens then roosters
     isQuadruped: false,
     hasSaddlePoint: false,
   },
@@ -171,14 +171,14 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 5,
     shelterType: 'barn',
     capacityCost: 1,
-    variants: 2, // cream & warm ivory
+    variants: 4, // cream and warm ivory ewes, then rams
     isQuadruped: true,
     hasSaddlePoint: false,
   },
   pig: {
     id: 'pig',
     name: 'Pig',
-    description: 'Playful pink pig that roots in mud and unearths valuable truffles in pastures.',
+    description: 'Playful pig that roots in mud and unearths valuable truffles in pastures.',
     walkSpeed: 1.9,
     runSpeed: 3.7,
     size: { width: 0.85, height: 0.85, depth: 1.22 },
@@ -197,7 +197,7 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 6,
     shelterType: 'pig_pen',
     capacityCost: 1,
-    variants: 2,
+    variants: 6,
     isQuadruped: true,
     hasSaddlePoint: false,
   },
@@ -223,7 +223,7 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 7,
     shelterType: 'barn',
     capacityCost: 1,
-    variants: 2, // black/white & brown/white
+    variants: 4, // dairy 0-1 and bull 2-3, black then brown
     isQuadruped: true,
     hasSaddlePoint: false,
   },
@@ -249,9 +249,61 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 8,
     shelterType: 'stable',
     capacityCost: 1,
-    variants: 3, // brown, white, black
+    variants: 6, // original chestnut, grey and black slots followed by buckskin, bay and roan
     isQuadruped: true,
     hasSaddlePoint: true,
+  },
+  duck: {
+    id: 'duck',
+    name: 'Duck',
+    description: 'Web-footed coop birds. Female ducks lay eggs.',
+    walkSpeed: 1.65,
+    runSpeed: 3.3,
+    size: { width: 0.55, height: 0.72, depth: 0.62 },
+    collisionRadius: 0.42,
+    maxHealth: 100,
+    hungerRate: 4.5,
+    thirstRate: 5.2,
+    favouriteFood: ['chicken_feed', 'grain'],
+    acceptedFoods: ['chicken_feed', 'grain', 'crop_wheat', 'crop_corn', 'veg_scraps'],
+    productItem: 'egg',
+    productTimeMinutes: 360, // 6 game hours
+    growthDays: { babyToYoung: 2, youngToAdult: 4 },
+    lifespanDays: 60,
+    buyPrice: 120,
+    sellPrice: 75,
+    unlockLevel: 4,
+    shelterType: 'chicken_coop',
+    capacityCost: 1,
+    variants: 6, // ducks then drakes
+    isQuadruped: false,
+    hasSaddlePoint: false,
+  },
+  goat: {
+    id: 'goat',
+    name: 'Goat',
+    description: 'Barn grazers. Milk adult does with a bucket.',
+    walkSpeed: 1.6,
+    runSpeed: 3.4,
+    size: { width: 0.86, height: 1.47, depth: 1.54 },
+    collisionRadius: 0.65,
+    maxHealth: 100,
+    hungerRate: 4.6,
+    thirstRate: 5.0,
+    favouriteFood: ['hay', 'crop_corn'],
+    acceptedFoods: ['hay', 'crop_wheat', 'crop_corn', 'grain', 'crop_carrot'],
+    productItem: 'milk',
+    productTimeMinutes: 420,
+    growthDays: { babyToYoung: 4, youngToAdult: 8 },
+    lifespanDays: 120,
+    buyPrice: 440,
+    sellPrice: 290,
+    unlockLevel: 5,
+    shelterType: 'barn',
+    capacityCost: 1,
+    variants: 6, // does then bucks
+    isQuadruped: true,
+    hasSaddlePoint: false,
   },
   dog: {
     id: 'dog',
@@ -275,13 +327,13 @@ export const ANIMALS: Record<AnimalId, AnimalSpec> = {
     unlockLevel: 2,
     shelterType: 'none',
     capacityCost: 0,
-    variants: 2, // golden collie & tricolor
+    variants: 4, // collie coats
     isQuadruped: true,
     hasSaddlePoint: false,
   },
 };
 
-export const ANIMAL_IDS: readonly AnimalId[] = ['chicken', 'sheep', 'pig', 'cow', 'horse', 'dog'];
+export const ANIMAL_IDS: readonly AnimalId[] = ['chicken', 'sheep', 'pig', 'cow', 'horse', 'dog', 'duck', 'goat'];
 
 export const ANIMAL_STRUCTURES: Record<StructureTypeId, StructureSpec> = {
   chicken_coop: {
@@ -301,7 +353,7 @@ export const ANIMAL_STRUCTURES: Record<StructureTypeId, StructureSpec> = {
     id: 'barn',
     name: 'Red Barn',
     category: 'shelter',
-    description: 'Classic red barn with hayloft and wide double doors. Houses up to 12 cows, sheep, or pigs.',
+    description: 'Classic red barn with hayloft and wide double doors. Houses cows, goats and sheep.',
     price: 1100,
     unlockLevel: 5,
     capacity: 12,
@@ -429,12 +481,14 @@ export const ANIMAL_STRUCTURES: Record<StructureTypeId, StructureSpec> = {
 export const STRUCTURE_IDS: readonly StructureTypeId[] = Object.keys(ANIMAL_STRUCTURES) as StructureTypeId[];
 
 const DEFAULT_NAMES: Record<AnimalId, readonly string[]> = {
-  chicken: ['Clucky', 'Sunny', 'Pippin', 'Nugget', 'Penny', 'Ginger', 'Poppy', 'Daisy'],
+  chicken: ['Lily', 'Ginger', 'Jet', 'Frost', 'Copper', 'Onyx'],
   sheep: ['Woolly', 'Cloud', 'Fluffy', 'Mochi', 'Cotton', 'Clover', 'Bramble', 'Snowball'],
   cow: ['Hilda', 'Bessie', 'Buttercup', 'Maple', 'Moochi', 'Rosie', 'Hazel', 'Clara'],
-  pig: ['Truffles', 'Barnaby', 'Rosy', 'Oinkers', 'Waddles', 'Hamlet', 'Biscuit', 'Peaches'],
-  horse: ['Starlight', 'Chestnut', 'Cinnamon', 'Willow', 'Thunder', 'Copper', 'Duke', 'Aurora'],
-  dog: ['Scout', 'Buddy', 'Rusty', 'Pepper', 'Biscuit', 'Milo', 'Clover', 'Ranger'],
+  goat: ['Poppy', 'Cocoa', 'Fern', 'Cedar', 'Bruno', 'Flint'],
+  duck: ['Pearl', 'Hazel', 'Olive', 'Cloud', 'Reed', 'Basil'],
+  pig: ['Peaches', 'Rosie', 'Pepper', 'Toffee', 'Pip', 'Nutmeg'],
+  horse: ['Maple', 'Pearl', 'Eclipse', 'Honey', 'Rowan', 'Bramble'],
+  dog: ['Sunny', 'Scout', 'Rusty', 'Mist'],
 };
 
 export function pickDefaultAnimalName(animalId: AnimalId, index: number): string {
@@ -590,12 +644,15 @@ export function stepAnimalNeeds(
  * Pure breeding eligibility check for two same-species adults in the same home area.
  */
 export function checkBreedingEligibility(
-  a: { species: AnimalId; ageStage: AnimalAgeStage; stats: AnimalStats; x: number; z: number; breedingCooldownDays: number },
-  b: { species: AnimalId; ageStage: AnimalAgeStage; stats: AnimalStats; x: number; z: number; breedingCooldownDays: number },
+  a: { species: AnimalId; variant?: number; ageStage: AnimalAgeStage; stats: AnimalStats; x: number; z: number; breedingCooldownDays: number },
+  b: { species: AnimalId; variant?: number; ageStage: AnimalAgeStage; stats: AnimalStats; x: number; z: number; breedingCooldownDays: number },
   currentPenCount: number,
   penCapacity: number
 ): boolean {
   if (a.species !== b.species) return false;
+  if (['chicken','duck','goat'].includes(a.species) && ((a.variant??0)>=3)===((b.variant??0)>=3)) return false;
+  if (a.species==='sheep' && a.variant!==undefined && b.variant!==undefined && (a.variant>=2)===(b.variant>=2)) return false;
+  if (a.species==='cow' && ((a.variant??0)>=2)===((b.variant??0)>=2)) return false;
   if (a.species === 'dog') return false;
   if (a.ageStage !== 'adult' || b.ageStage !== 'adult') return false;
   if (a.breedingCooldownDays > 0 || b.breedingCooldownDays > 0) return false;

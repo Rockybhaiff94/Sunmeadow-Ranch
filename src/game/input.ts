@@ -32,20 +32,26 @@ export interface InputFrameEvents {
   toggleConsole: boolean;
   toggleInventory: boolean;
   toggleRanchBook: boolean;
+  toggleLandMap: boolean;
+  toggleModelViewer: boolean;
+  cycleCameraForward: boolean;
+  cycleCameraBack: boolean;
   rightClickCancel: boolean;
   dismissTutorial: boolean;
   closeActiveUi: boolean;
   slotSelect: number | null;
   slotWheelDelta: number;
   wheelDelta: number;
+  orbitDx: number;
+  orbitDy: number;
 }
 
 /**
- * Central InputManager for Sunmeadow Ranch (Stage 7: Settings-Driven Controls & Free Cursor).
- * - Cursor is completely FREE by default (pointer lock is OFF unless toggled on in Settings).
- * - Mouse drag joystick is OFF by default (enable in Settings -> Controls if desired).
- * - WASD + Arrow keys are always active and smoothly ramped, with all 16 actions rebindable.
- * - Click-and-hold walk on ground is ON by default (toggleable in Settings).
+ * Central InputManager for Sunmeadow Ranch (Stage 8: 3 Camera Views, Orbiting, Touch & Keybinds).
+ * - Cursor is FREE by default; optional Pointer Lock in First-person or Controls settings.
+ * - Z / C, Middle-mouse drag, Alt + drag, and 2-finger touch drag rotate the camera smoothly.
+ * - M opens Land Map, N toggles Mute, F4/F5 cycle camera views, F6 opens Model Viewer.
+ * - X drops held item during normal play, or cycles Grid Snap during Build placement.
  */
 export class InputManager {
   public readonly keysDown = new Set<string>();
@@ -58,11 +64,15 @@ export class InputManager {
   public leftMouseHeld = false;
   public leftMouseHeldOnWorld = false;
   public leftMouseHoldDuration = 0;
+  public readonly isTouchDevice: boolean;
 
   private controls: ControlSettings = {
     ...DEFAULT_SETTINGS.controls,
     keybinds: { ...DEFAULT_SETTINGS.controls.keybinds },
   };
+  private pointerLockFirstPerson = false;
+  private isFirstPersonQuery: () => boolean = () => false;
+
   private canvas: HTMLCanvasElement | null = null;
   private isPlayingQuery: () => boolean;
   private isConsoleOpenQuery: () => boolean;
@@ -76,6 +86,15 @@ export class InputManager {
   private fLongTriggered = false;
   private lastDragClientX = 0;
   private lastDragClientY = 0;
+
+  // Camera orbiting drag state (MMB, Alt+LMB, RMB in first-person, or 2-finger touch)
+  private orbitDragActive = false;
+  private orbitDragButton = -1;
+  private lastOrbitX = 0;
+  private lastOrbitY = 0;
+  private touchOrbitActive = false;
+  private lastTouchMidX = 0;
+  private lastTouchMidY = 0;
 
   private pending: InputFrameEvents = {
     leftClick: false,
@@ -96,12 +115,18 @@ export class InputManager {
     toggleConsole: false,
     toggleInventory: false,
     toggleRanchBook: false,
+    toggleLandMap: false,
+    toggleModelViewer: false,
+    cycleCameraForward: false,
+    cycleCameraBack: false,
     rightClickCancel: false,
     dismissTutorial: false,
     closeActiveUi: false,
     slotSelect: null,
     slotWheelDelta: 0,
     wheelDelta: 0,
+    orbitDx: 0,
+    orbitDy: 0,
   };
 
   constructor(
@@ -110,7 +135,8 @@ export class InputManager {
     isModalOpenQuery: () => boolean,
     onPointerLockExitWhilePlaying?: () => void,
     isPlacementModeQuery: () => boolean = () => false,
-    isBuildMenuOpenQuery: () => boolean = () => false
+    isBuildMenuOpenQuery: () => boolean = () => false,
+    isFirstPersonQuery: () => boolean = () => false
   ) {
     this.isPlayingQuery = isPlayingQuery;
     this.isConsoleOpenQuery = isConsoleOpenQuery;
@@ -118,14 +144,21 @@ export class InputManager {
     this.onPointerLockExitWhilePlaying = onPointerLockExitWhilePlaying;
     this.isPlacementModeQuery = isPlacementModeQuery;
     this.isBuildMenuOpenQuery = isBuildMenuOpenQuery;
+    this.isFirstPersonQuery = isFirstPersonQuery;
+    this.isTouchDevice =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || (navigator?.maxTouchPoints ?? 0) > 0);
   }
 
-  public applySettings(next: ControlSettings): void {
+  public applySettings(next: ControlSettings, pointerLockFirstPerson = false): void {
     this.controls = {
       ...next,
       keybinds: { ...next.keybinds },
     };
-    if (!this.controls.pointerLock && this.pointerLocked) {
+    this.pointerLockFirstPerson = pointerLockFirstPerson;
+    const allowLock =
+      this.controls.pointerLock || (this.pointerLockFirstPerson && this.isFirstPersonQuery());
+    if (!allowLock && this.pointerLocked) {
       this.exitPointerLock();
     }
     if (!this.controls.mouseDragJoystick) {
@@ -151,6 +184,10 @@ export class InputManager {
     window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('blur', this.onWindowBlur);
+    canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', this.onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', this.onTouchEnd);
+    canvas.addEventListener('touchcancel', this.onTouchEnd);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
   }
@@ -164,15 +201,23 @@ export class InputManager {
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('blur', this.onWindowBlur);
+    if (this.canvas) {
+      this.canvas.removeEventListener('touchstart', this.onTouchStart);
+      this.canvas.removeEventListener('touchmove', this.onTouchMove);
+      this.canvas.removeEventListener('touchend', this.onTouchEnd);
+      this.canvas.removeEventListener('touchcancel', this.onTouchEnd);
+    }
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.clearHeldState();
     this.canvas = null;
   }
 
-  /** Only locks the pointer if the player explicitly enabled Pointer Lock in Settings. */
+  /** Locks the pointer only when enabled in Settings or in First-person Pointer Lock mode. */
   public requestPointerLock(): void {
-    if (!this.controls.pointerLock || !this.canvas) return;
+    const allowLock =
+      this.controls.pointerLock || (this.pointerLockFirstPerson && this.isFirstPersonQuery());
+    if (!allowLock || !this.canvas) return;
     try {
       if (document.pointerLockElement !== this.canvas && typeof this.canvas.requestPointerLock === 'function') {
         this.canvas.requestPointerLock();
@@ -196,7 +241,13 @@ export class InputManager {
     const locked = Boolean(this.canvas && document.pointerLockElement === this.canvas);
     const wasLocked = this.pointerLocked;
     this.pointerLocked = locked;
-    if (wasLocked && !locked && this.controls.pointerLock && this.isGameplayActive()) {
+    if (
+      wasLocked &&
+      !locked &&
+      this.controls.pointerLock &&
+      !this.isFirstPersonQuery() &&
+      this.isGameplayActive()
+    ) {
       this.onPointerLockExitWhilePlaying?.();
     }
   };
@@ -218,6 +269,9 @@ export class InputManager {
     this.leftMouseHeld = false;
     this.leftMouseHeldOnWorld = false;
     this.leftMouseHoldDuration = 0;
+    this.orbitDragActive = false;
+    this.orbitDragButton = -1;
+    this.touchOrbitActive = false;
   }
 
   public update(dt: number): void {
@@ -259,6 +313,14 @@ export class InputManager {
     } else {
       this.holdFProgress = 0;
     }
+  }
+
+  public getCameraKeyOrbitDir(): number {
+    if (!this.isGameplayActive()) return 0;
+    const kb = this.controls.keybinds;
+    const left = this.keysDown.has(kb.cameraRotLeft) ? -1 : 0;
+    const right = this.keysDown.has(kb.cameraRotRight) ? 1 : 0;
+    return left + right;
   }
 
   public getMovementIntent(): MoveIntent {
@@ -308,6 +370,12 @@ export class InputManager {
     );
   }
 
+  public isAltHeld() { return this.keysDown.has('AltLeft') || this.keysDown.has('AltRight'); }
+
+  public isControlHeld(): boolean {
+    return this.keysDown.has('ControlLeft') || this.keysDown.has('ControlRight');
+  }
+
   public isAltOrCtrlHeld(): boolean {
     return (
       this.keysDown.has('AltLeft') ||
@@ -345,12 +413,18 @@ export class InputManager {
     this.pending.toggleConsole = false;
     this.pending.toggleInventory = false;
     this.pending.toggleRanchBook = false;
+    this.pending.toggleLandMap = false;
+    this.pending.toggleModelViewer = false;
+    this.pending.cycleCameraForward = false;
+    this.pending.cycleCameraBack = false;
     this.pending.rightClickCancel = false;
     this.pending.dismissTutorial = false;
     this.pending.closeActiveUi = false;
     this.pending.slotSelect = null;
     this.pending.slotWheelDelta = 0;
     this.pending.wheelDelta = 0;
+    this.pending.orbitDx = 0;
+    this.pending.orbitDy = 0;
     return snapshot;
   }
 
@@ -387,6 +461,13 @@ export class InputManager {
       return;
     }
 
+    // F6 opens/closes the Model Viewer studio
+    if (code === kb.modelViewer && !e.repeat && this.isPlayingQuery()) {
+      e.preventDefault();
+      this.pending.toggleModelViewer = true;
+      return;
+    }
+
     if (this.isConsoleOpenQuery()) {
       if (code === 'Escape' && !e.repeat) {
         e.preventDefault();
@@ -411,6 +492,13 @@ export class InputManager {
       return;
     }
 
+    // Land Map toggle (M)
+    if (code === kb.landMap && !e.repeat && this.isPlayingQuery()) {
+      e.preventDefault();
+      this.pending.toggleLandMap = true;
+      return;
+    }
+
     // Inventory toggle (rebindable + Tab fallback)
     if ((code === kb.inventory || code === 'Tab') && !e.repeat && this.isPlayingQuery()) {
       e.preventDefault();
@@ -425,8 +513,12 @@ export class InputManager {
       return;
     }
 
-    // Escape closes active UI modal, build menu, or placement tool first; otherwise pauses/resumes
+    // Escape frees pointer lock in first-person first; otherwise closes UI or pauses
     if (code === 'Escape' && !e.repeat) {
+      if (this.pointerLocked) {
+        this.exitPointerLock();
+        return;
+      }
       if (this.isModalOpenQuery() || this.isBuildMenuOpenQuery() || this.isPlacementModeQuery()) {
         e.preventDefault();
         this.pending.closeActiveUi = true;
@@ -450,7 +542,7 @@ export class InputManager {
       return;
     }
 
-    if (code === 'KeyM' && !e.repeat) {
+    if (code === 'KeyN' && !e.repeat) {
       this.pending.toggleMute = true;
       return;
     }
@@ -461,6 +553,8 @@ export class InputManager {
     }
 
     if (!this.isPlayingQuery()) return;
+
+    if(code==='KeyV'&&!e.repeat){this.pending.cycleCameraForward=true;return}
 
     if (
       code === 'ArrowUp' ||
@@ -477,14 +571,14 @@ export class InputManager {
     if (code === kb.interact && !e.repeat) {
       this.pending.interactE = true;
     }
-    if (code === kb.drop && !e.repeat) {
+    // Context-aware X: grid snap in placement mode, otherwise Drop Held Item
+    if (code === 'KeyX' && !e.repeat && this.isPlacementModeQuery()) {
+      this.pending.cycleGridSnap = true;
+    } else if (code === kb.drop && !e.repeat) {
       this.pending.quickRightDrop = true;
     }
     if (code === kb.horn && !e.repeat) {
       this.pending.hornQ = true;
-    }
-    if (code === 'KeyX' && !e.repeat) {
-      this.pending.cycleGridSnap = true;
     }
     if (code === kb.attach && !e.repeat) {
       this.pending.attachG = true;
@@ -522,7 +616,7 @@ export class InputManager {
   };
 
   private isTargetUiElement(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
+    if (!(target instanceof Element)) return false;
     return Boolean(target.closest('button, a, input, select, textarea, [data-ui-interactive="true"]'));
   }
 
@@ -538,8 +632,20 @@ export class InputManager {
       }
     }
 
+    // Middle mouse button OR Alt + Left-click -> orbit camera
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      e.preventDefault();
+      this.orbitDragActive = true;
+      this.orbitDragButton = e.button;
+      this.lastOrbitX = e.clientX;
+      this.lastOrbitY = e.clientY;
+      return;
+    }
+
     if (e.button === 0) {
-      if (this.controls.pointerLock && !this.pointerLocked) {
+      const wantLock =
+        this.controls.pointerLock || (this.pointerLockFirstPerson && this.isFirstPersonQuery());
+      if (wantLock && !this.pointerLocked) {
         this.requestPointerLock();
       }
       this.pending.leftClick = true;
@@ -558,6 +664,12 @@ export class InputManager {
         this.stick.totalTravelPx = 0;
         this.lastDragClientX = e.clientX;
         this.lastDragClientY = e.clientY;
+      } else {
+        // Right-drag smoothly orbits/looks when mouseDragJoystick is OFF (great for 3rd & 1st person)
+        this.orbitDragActive = true;
+        this.orbitDragButton = 2;
+        this.lastOrbitX = e.clientX;
+        this.lastOrbitY = e.clientY;
       }
     }
   };
@@ -571,7 +683,27 @@ export class InputManager {
       }
     }
 
-    if (this.controls.mouseDragJoystick && this.stick.active && this.isGameplayActive()) {
+    if (!this.isGameplayActive()) return;
+
+    // First-person pointer-lock look
+    if (this.pointerLocked && this.isFirstPersonQuery()) {
+      this.pending.orbitDx += e.movementX;
+      this.pending.orbitDy += e.movementY;
+      return;
+    }
+
+    // Active camera orbit drag (MMB, Alt+LMB, or RMB look)
+    if (this.orbitDragActive) {
+      const dx = e.clientX - this.lastOrbitX;
+      const dy = e.clientY - this.lastOrbitY;
+      this.lastOrbitX = e.clientX;
+      this.lastOrbitY = e.clientY;
+      this.pending.orbitDx += dx;
+      this.pending.orbitDy += dy;
+      return;
+    }
+
+    if (this.controls.mouseDragJoystick && this.stick.active) {
       const dx = this.pointerLocked ? e.movementX : e.clientX - this.lastDragClientX;
       const dy = this.pointerLocked ? e.movementY : e.clientY - this.lastDragClientY;
       this.lastDragClientX = e.clientX;
@@ -581,6 +713,10 @@ export class InputManager {
   };
 
   private onMouseUp = (e: MouseEvent): void => {
+    if (this.orbitDragActive && e.button === this.orbitDragButton) {
+      this.orbitDragActive = false;
+      this.orbitDragButton = -1;
+    }
     if (e.button === 0) {
       this.leftMouseHeld = false;
       this.leftMouseHeldOnWorld = false;
@@ -592,11 +728,40 @@ export class InputManager {
     }
   };
 
+  private onTouchStart = (e: TouchEvent): void => {
+    if (!this.isGameplayActive()) return;
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      this.touchOrbitActive = true;
+      this.lastTouchMidX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+      this.lastTouchMidY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+    }
+  };
+
+  private onTouchMove = (e: TouchEvent): void => {
+    if (!this.isGameplayActive()) return;
+    if (this.touchOrbitActive && e.touches.length === 2) {
+      e.preventDefault();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+      this.pending.orbitDx += (mx - this.lastTouchMidX) * 1.25;
+      this.pending.orbitDy += (my - this.lastTouchMidY) * 1.1;
+      this.lastTouchMidX = mx;
+      this.lastTouchMidY = my;
+    }
+  };
+
+  private onTouchEnd = (e: TouchEvent): void => {
+    if (e.touches.length < 2) {
+      this.touchOrbitActive = false;
+    }
+  };
+
   private onWheel = (e: WheelEvent): void => {
     if (!this.isGameplayActive()) return;
     if (this.isTargetUiElement(e.target)) return;
     e.preventDefault();
-    const rawDir = Math.sign(e.deltaY);
+    const rawDir = Math.sign(e.deltaY || (e.altKey ? e.deltaX : 0));
     if (rawDir !== 0) {
       if (e.ctrlKey) {
         this.pending.slotWheelDelta += rawDir;

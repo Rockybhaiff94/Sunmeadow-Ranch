@@ -126,6 +126,40 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     description: 'Mix Gravel and Cement into 2 Asphalt Mix.',
   },
+  {
+    id: 'craft_steel_axe',
+    station: 'sawmill',
+    outputItem: 'steel_axe',
+    outputCount: 1,
+    inputs: [
+      { itemId: 'iron_bar', count: 2 },
+      { itemId: 'wood_plank', count: 2 },
+    ],
+    description: 'Forge a heavy Steel Axe that fells ranch trees twice as fast.',
+  },
+  {
+    id: 'craft_chainsaw',
+    station: 'sawmill',
+    outputItem: 'chainsaw',
+    outputCount: 1,
+    inputs: [
+      { itemId: 'iron_bar', count: 4 },
+      { itemId: 'nails', count: 3 },
+      { itemId: 'rope', count: 2 },
+    ],
+    description: 'Assemble a high-speed Forestry Chainsaw for clearing timber.',
+  },
+  {
+    id: 'craft_tree_sapling',
+    station: 'sawmill',
+    outputItem: 'tree_sapling',
+    outputCount: 2,
+    inputs: [
+      { itemId: 'branch', count: 2 },
+      { itemId: 'soil', count: 1 },
+    ],
+    description: 'Root fresh cuttings in rich soil to grow 2 Tree Saplings.',
+  },
 ];
 
 export const BUILDING_SUPPLY_STOCK: readonly ItemId[] = [

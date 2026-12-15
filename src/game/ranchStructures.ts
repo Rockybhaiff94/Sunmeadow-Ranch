@@ -96,6 +96,14 @@ export function buildStructureModel(
     // Entrance ramp & pop-hole door
     const ramp = addPart(root, geo.box(0.68, 0.08, 1.5), mats.woodMedium, 0, 0.44, 1.1, false, true);
     ramp.rotation.x = 0.56;
+    for (let step = -2; step <= 2; step++) {
+      addPart(ramp, geo.box(0.64,0.055,0.07), mats.woodLight,0,0.085,step*0.26);
+    }
+    for (const side of [-1,1]) {
+      addPart(root,geo.box(0.52,0.55,0.09),mats.barnTrim,side*0.91,1.78,0.68);
+      addPart(root,geo.box(0.39,0.41,0.1),mats.windowGlow,side*0.91,1.78,0.69);
+      addPart(root,geo.box(0.046,0.42,0.11),mats.woodDark,side*0.91,1.78,0.7);
+    }
     addPart(root, geo.box(0.62, 0.74, 0.1), mats.tireRubber, 0, 1.15, 0.68, false, false);
     // Fenced mini chicken run in front
     const postGeo = geo.box(0.12, 0.9, 0.12);
@@ -152,6 +160,17 @@ export function buildStructureModel(
     addPart(root, geo.box(3.0, 2.9, 0.18), mats.tireRubber, 0, 1.95, 3.57, false, false);
     // Open sliding door panels flanking the entrance
     for (const side of [-2.3, 2.3]) {
+      for (const angle of [-0.45,0.45]) {
+        addPart(root,geo.box(0.11,2.93,0.09),mats.barnTrim,side,1.97,3.73).rotation.z = angle;
+      }
+      addPart(root,geo.box(0.22,4.27,0.19),mats.barnTrim,Math.sign(side)*4.18,2.56,3.5);
+      for (const z of [-2.15,0,2.15]) {
+        const x = Math.sign(side)*4.31;
+        addPart(root,geo.box(0.13,1.24,1.48),mats.barnTrim,x,2.74,z);
+        addPart(root,geo.box(0.15,1,1.24),mats.windowGlow,x,2.74,z);
+        addPart(root,geo.box(0.17,1,0.08),mats.barnTrim,x,2.74,z);
+        addPart(root,geo.box(0.17,0.08,1.25),mats.barnTrim,x,2.74,z);
+      }
       addPart(root, geo.box(1.5, 2.9, 0.14), mats.barnRed, side, 1.95, 3.62, false, true);
       addPart(root, geo.box(1.5, 0.12, 0.16), mats.barnTrim, side, 3.35, 3.63, false, false);
       addPart(root, geo.box(1.5, 0.12, 0.16), mats.barnTrim, side, 0.6, 3.63, false, false);

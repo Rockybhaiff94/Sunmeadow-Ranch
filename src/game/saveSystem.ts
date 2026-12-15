@@ -1,15 +1,17 @@
 import type { CropId, ItemStack } from './config';
 import type { SerializedPlotData } from './farmField';
-import type { LandZoneId } from './landManager';
+import type { LandZoneId, SerializedLandPlots } from './landManager';
 import type { SerializedVehicleData } from './vehicles';
 import type { SerializedAnimalData } from './animals';
 import type { SerializedStructureData } from './ranchStructures';
 import type { SerializedBuiltSite } from './construction';
+import type { SerializedDigTerrain } from './digTerrain';
+import type { SerializedForestry } from './forestry';
 
 export const SAVE_STORAGE_KEY = 'sunmeadow_ranch_save_v3';
 
 export interface RanchSaveData {
-  version: 3 | 4 | 5 | 6 | 7;
+  version: 3 | 4 | 5 | 6 | 7 | 8;
   savedAt: number;
   coins: number;
   level: number;
@@ -25,6 +27,8 @@ export interface RanchSaveData {
   chestSlots: (ItemStack | null)[];
   shippingSlots: (ItemStack | null)[];
   plots: SerializedPlotData[];
+  farmJobs?: import('./farmHands').FarmJob[];
+  trails?: number[][];
   unlockedZones: LandZoneId[];
   unlockedCatalogIds: string[];
   tutorialStep: number;
@@ -41,6 +45,13 @@ export interface RanchSaveData {
   instantBuild?: boolean;
   allBuildUnlocked?: boolean;
   gateOpen?: boolean;
+  // Stage 8 persistence
+  landPlots?: SerializedLandPlots;
+  digTerrain?: SerializedDigTerrain;
+  forestry?: SerializedForestry;
+  lanternOn?: boolean;
+  travel?: import("./regions").Travel;
+  chainsawFuel?: number;
 }
 
 export function serializeSaveData(data: RanchSaveData): string {
@@ -56,14 +67,15 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
         parsed.version !== 4 &&
         parsed.version !== 5 &&
         parsed.version !== 6 &&
-        parsed.version !== 7)
+        parsed.version !== 7 &&
+        parsed.version !== 8)
     )
       return null;
     if (typeof parsed.coins !== 'number' || !Number.isFinite(parsed.coins)) return null;
     if (typeof parsed.totalMinutes !== 'number' || !Number.isFinite(parsed.totalMinutes)) return null;
     if (!Array.isArray(parsed.inventorySlots) || !Array.isArray(parsed.plots)) return null;
     return {
-      version: 7,
+      version: 8,
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
       coins: Math.max(0, Math.round(parsed.coins)),
       level: typeof parsed.level === 'number' ? Math.max(1, Math.floor(parsed.level)) : 1,
@@ -79,6 +91,8 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       chestSlots: Array.isArray(parsed.chestSlots) ? parsed.chestSlots : [],
       shippingSlots: Array.isArray(parsed.shippingSlots) ? parsed.shippingSlots : [],
       plots: parsed.plots,
+      farmJobs: Array.isArray(parsed.farmJobs) ? parsed.farmJobs : [],
+      trails: Array.isArray(parsed.trails) ? parsed.trails : [],
       unlockedZones: Array.isArray(parsed.unlockedZones) ? parsed.unlockedZones : ['starter'],
       unlockedCatalogIds: Array.isArray(parsed.unlockedCatalogIds) ? parsed.unlockedCatalogIds : [],
       tutorialStep: typeof parsed.tutorialStep === 'number' ? parsed.tutorialStep : 0,
@@ -95,6 +109,12 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       instantBuild: Boolean(parsed.instantBuild),
       allBuildUnlocked: Boolean(parsed.allBuildUnlocked),
       gateOpen: Boolean(parsed.gateOpen),
+      landPlots: parsed.landPlots,
+      digTerrain: parsed.digTerrain,
+      forestry: parsed.forestry,
+      lanternOn: Boolean(parsed.lanternOn),
+      travel: parsed.travel,
+      chainsawFuel: typeof parsed.chainsawFuel === 'number' ? parsed.chainsawFuel : 100,
     };
   } catch {
     return null;

@@ -957,10 +957,10 @@ test('Stage 5 dev console commands and v5 save serialization round-trip animals 
   assert.equal(parsed.structures?.[1].fillLevel, 0.75);
 });
 
-test('Stage 6 build catalog defines all 64 pieces across 6 categories, materials, and staged 3D meshes', () => {
+test('Stage 6 build catalog defines all 67 pieces across 6 categories, materials, and staged 3D meshes', () => {
   assert.equal(BUILD_CATEGORIES.length, 6);
   assert.equal(ALL_BUILDING_MATERIALS.length, 14);
-  assert.equal(BUILD_CATALOG_LIST.length, 64);
+  assert.equal(BUILD_CATALOG_LIST.length, 67);
 
   // All 14 building materials + axe & pickaxe exist in ITEMS
   for (const matId of ALL_BUILDING_MATERIALS) {

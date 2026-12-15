@@ -39,6 +39,11 @@ import {
   type StorybookTreeSpecies,
 } from './natureAndLife';
 import type { DayNightLighting } from './timeCycle';
+import { NightLightPool } from './nightLighting';
+import type { LandManager } from './landManager';
+import { LandBoundaryVisuals } from './landVisuals';
+import { ChunkedDigTerrain } from './digTerrain';
+import { TreeChoppingSystem } from './forestry';
 
 export interface ResourceNode {
   id: string;
@@ -70,7 +75,9 @@ export interface GroundItemEntity {
   innerMesh: THREE.Group;
   x: number;
   z: number;
-  bobPhase: number;
+  restY: number;
+  fallSpeed: number;
+  pickupStartY: number;
   dropCooldown: number;
   popAnim: number;
   pickedUp: boolean;
@@ -137,6 +144,10 @@ export class RanchWorld {
   public readonly skySystem: StorybookSkySystem;
   public readonly forestSystem: StorybookForestSystem;
   public readonly wildlifeSystem: AmbientWildlifeSystem;
+  public readonly nightLights: NightLightPool;
+  public readonly landVisuals: LandBoundaryVisuals;
+  public readonly digTerrain: ChunkedDigTerrain;
+  public readonly forestry: TreeChoppingSystem;
 
   private readonly mats: MaterialLibrary;
   private readonly starterBarrierGroup = new THREE.Group();
@@ -163,10 +174,13 @@ export class RanchWorld {
     this.group.name = 'ranch-world';
     this.spawnedGroup.name = 'spawned-catalog-objects';
     this.groundItemsGroup.name = 'ground-items';
+    this.groundItemsGroup.userData.ignoreCameraCollision = true;
     this.cityRoadGroup.name = 'extensible-city-road';
+    this.cityRoadGroup.userData.ignoreCameraCollision = true;
     this.group.add(this.spawnedGroup, this.groundItemsGroup, this.cityRoadGroup);
 
     this.skySystem = new StorybookSkySystem(mats);
+    this.skySystem.group.userData.ignoreCameraCollision = true;
     this.group.add(this.skySystem.group);
 
     this.buildRollingStorybookTerrain();
@@ -182,18 +196,151 @@ export class RanchWorld {
     this.buildHarvestableResourceNodes();
 
     this.forestSystem = new StorybookForestSystem(mats, this.pondPos);
+    this.forestSystem.group.userData.ignoreCameraCollision = true;
     this.group.add(this.forestSystem.group);
 
-    const blossomSpots = this.buildRanchOrchardMeadowAndBorderForest();
+    // Stage 8 unified choppable forestry (orchard + homestead + 40-unit timber belt)
+    this.forestry = new TreeChoppingSystem();
+    this.forestry.populateValleyTrees();
+    this.group.add(this.forestry.group);
+
+    // Stage 8 chunked terrain digging & pond creation
+    this.digTerrain = new ChunkedDigTerrain();
+    this.digTerrain.group.userData.ignoreCameraCollision = true;
+    this.group.add(this.digTerrain.group);
+
+    // Stage 8 visible 3x3 land boundaries & upgrade visuals
+    this.landVisuals = new LandBoundaryVisuals();
+    this.landVisuals.group.userData.ignoreCameraCollision = true;
+    this.group.add(this.landVisuals.group);
+
+    // Stage 8 pooled night point lights, glow halos & warm ground light pools
+    this.nightLights = new NightLightPool();
+    this.nightLights.group.userData.ignoreCameraCollision = true;
+    this.group.add(this.nightLights.group);
+    this.registerStaticNightLights();
+
+    const extraBlossoms = this.buildRanchOrchardMeadowAndBorderForest();
     this.buildStarterLockedBarrier();
+    this.starterBarrierGroup.visible = false;
+
+    const blossomSpots = [
+      ...extraBlossoms,
+      ...this.forestry.getBlossomPositions().map((p) => ({ x: p.x, z: p.z })),
+    ];
+    const sheddingSpots = this.forestry
+      .getSheddingTreePositions()
+      .map((p) => ({ x: p.x, z: p.z }));
 
     this.wildlifeSystem = new AmbientWildlifeSystem(
       mats,
       this.pondPos,
       { x: 14.8, z: -13.6 },
-      blossomSpots
+      blossomSpots,
+      sheddingSpots
     );
+    this.wildlifeSystem.mesh.userData.ignoreCameraCollision = true;
     this.group.add(this.wildlifeSystem.mesh);
+  }
+
+  private registerStaticNightLights(): void {
+    // Cozy cottage warm windows & porch lantern
+    this.nightLights.registerStaticEmitter({
+      id: 'cottage_porch',
+      x: 0,
+      y: 2.7,
+      z: -5.2,
+      color: 0xffc66e,
+      intensity: 2.3,
+      distance: 15,
+      priority: 10,
+      haloScale: 2.1,
+      groundY: getTerrainHeight(0, -5.2),
+      groundPoolRadius: 5.2,
+    });
+    this.nightLights.registerStaticEmitter({
+      id: 'cottage_win_left',
+      x: -2.4,
+      y: 2.1,
+      z: -5.6,
+      color: 0xffd27c,
+      intensity: 1.5,
+      distance: 11,
+      priority: 8,
+      haloScale: 1.6,
+      groundY: getTerrainHeight(-2.4, -5.6),
+      groundPoolRadius: 3.4,
+    });
+    this.nightLights.registerStaticEmitter({
+      id: 'cottage_win_right',
+      x: 2.4,
+      y: 2.1,
+      z: -5.6,
+      color: 0xffd27c,
+      intensity: 1.5,
+      distance: 11,
+      priority: 8,
+      haloScale: 1.6,
+      groundY: getTerrainHeight(2.4, -5.6),
+      groundPoolRadius: 3.4,
+    });
+    // Driveway lamp posts
+    const driveLamps: Array<[string, number, number]> = [
+      ['drive_lamp_1', -2.5, 14.5],
+      ['drive_lamp_2', 2.5, 24.0],
+      ['drive_lamp_3', -2.5, 33.5],
+    ];
+    for (const [id, lx, lz] of driveLamps) {
+      const gy = getTerrainHeight(lx, lz);
+      this.nightLights.registerStaticEmitter({
+        id,
+        x: lx,
+        y: gy + 2.65,
+        z: lz,
+        color: 0xffcf77,
+        intensity: 1.85,
+        distance: 13,
+        priority: 7,
+        haloScale: 1.9,
+        groundY: gy,
+        groundPoolRadius: 4.2,
+      });
+    }
+    // South Ranch Entrance Gate twin hanging lanterns
+    for (const [id, gx] of [
+      ['gate_lamp_left', -4.2],
+      ['gate_lamp_right', 4.2],
+    ] as const) {
+      const gy = getTerrainHeight(gx, RANCH_GATE_Z);
+      this.nightLights.registerStaticEmitter({
+        id,
+        x: gx,
+        y: gy + 3.2,
+        z: RANCH_GATE_Z,
+        color: 0xffc666,
+        intensity: 2.0,
+        distance: 14,
+        priority: 8,
+        haloScale: 2.0,
+        groundY: gy,
+        groundPoolRadius: 4.5,
+      });
+    }
+    // Farmstead workshop / market stall lanterns
+    const shopY = getTerrainHeight(this.seedShopPos.x, this.seedShopPos.z + 0.8);
+    this.nightLights.registerStaticEmitter({
+      id: 'shop_lantern',
+      x: this.seedShopPos.x,
+      y: shopY + 2.3,
+      z: this.seedShopPos.z + 0.8,
+      color: 0xffd27a,
+      intensity: 1.4,
+      distance: 10,
+      priority: 6,
+      haloScale: 1.6,
+      groundY: shopY,
+      groundPoolRadius: 3.2,
+    });
   }
 
   private addShadowedMesh(
@@ -219,8 +366,8 @@ export class RanchWorld {
    * gentle outer meadows, lush forested foothills, and pastel alpine mountain silhouettes on the horizon.
    */
   private buildRollingStorybookTerrain(): void {
-    const size = CONFIG.world.terrainSize;
-    const segs = 96;
+    const size = 256;
+    const segs = 128;
     const terrainGeo = new THREE.PlaneGeometry(size, size, segs, segs);
     terrainGeo.rotateX(-Math.PI / 2);
 
@@ -268,6 +415,11 @@ export class RanchWorld {
         col.copy(cMeadow).lerp(cMeadowWarm, patch * 0.45);
       }
 
+      // Blend broad sun-bleached patches into cooler pasture, without another texture.
+      if (dist < 100 && biome !== 'pond_bank') {
+        const patch = Math.sin(vx * 0.43 + vz * 0.18) * Math.cos(vz * 0.34 - vx * 0.14);
+        col.multiplyScalar(1 + patch * 0.075);
+      }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
       colors[i * 3 + 2] = col.b;
@@ -280,6 +432,7 @@ export class RanchWorld {
     terrainMesh.receiveShadow = true;
     terrainMesh.castShadow = false;
     terrainMesh.name = 'storybook-valley-terrain';
+    terrainMesh.userData.ignoreCameraCollision = true;
     terrainMesh.matrixAutoUpdate = false;
     terrainMesh.updateMatrix();
     this.group.add(terrainMesh);
@@ -388,6 +541,10 @@ export class RanchWorld {
       this.addShadowedMesh(gateGroup, geo.box(0.22, 0.32, 0.22), this.mats.lanternGlow, px - side * 0.56, 3.04, 0.28, false, false);
       this.addShadowedMesh(gateGroup, geo.box(0.28, 0.05, 0.28), this.mats.metalDark, px - side * 0.56, 2.86, 0.28, false, false);
 
+      for (const height of [0.42, 0.86]) {
+        this.addShadowedMesh(gateGroup, geo.box(1.2, 0.1, 0.09), this.mats.woodLight,
+          px + side * 0.6, height, 0, false, true);
+      }
       // Flanking short picket fence wings connecting gate to the woodland border
       for (let w = 0; w < 4; w++) {
         const fx = px + side * (1.2 + w * 1.15);
@@ -403,9 +560,9 @@ export class RanchWorld {
       this.colliders.push({
         kind: 'box',
         id: `col-ranch-gate-post-${side < 0 ? 'l' : 'r'}`,
-        x: px + side * 1.6,
+        x: px + side * 2.04,
         z: RANCH_GATE_Z,
-        halfW: 2.25,
+        halfW: 2.69,
         halfD: 0.65,
       });
     }
@@ -567,59 +724,6 @@ export class RanchWorld {
         this.cityRoadGroup.add(bush);
       }
     }
-
-    // Closed wooden barrier & painted signpost at the end of the road ("To the city: coming soon")
-    const bx = getCityRoadCenterX(CITY_ROAD_END_Z - 1.5);
-    const bz = CITY_ROAD_END_Z - 1.5;
-    const bYaw = getCityRoadYaw(bz);
-    const barrier = new THREE.Group();
-    barrier.position.set(bx, 0, bz);
-    barrier.rotation.y = bYaw;
-
-    for (const px of [-2.4, 0, 2.4]) {
-      this.addShadowedMesh(barrier, geo.box(0.24, 1.35, 0.24), this.mats.woodDark, px, 0.67, 0);
-    }
-    const bar1 = this.addShadowedMesh(barrier, geo.box(5.6, 0.22, 0.12), this.mats.barnRed, 0, 1.05, 0);
-    this.mats.attachOutline(bar1, PALETTE.barnRedDeep, 0.018);
-    const bar2 = this.addShadowedMesh(barrier, geo.box(5.6, 0.2, 0.12), this.mats.barnTrim, 0, 0.62, 0);
-    this.mats.attachOutline(bar2, PALETTE.woodDark, 0.016);
-
-    // Tall signpost beside the barrier
-    this.addShadowedMesh(barrier, geo.box(0.2, 2.75, 0.2), this.mats.woodDark, 2.85, 1.38, -0.35);
-    const board = this.addShadowedMesh(barrier, geo.box(3.3, 1.32, 0.16), this.mats.woodLight, 2.85, 2.25, -0.35);
-    this.mats.attachOutline(board, PALETTE.woodDark, 0.018);
-
-    const cityTex = this.createSignTexture(
-      'TO THE CITY',
-      'Coming Soon!',
-      'Market, Mill & Town Plaza',
-      '#f7eed8',
-      '#5c361d',
-      '#b94a3c',
-      '#5b7346'
-    );
-    const cityMat = new THREE.MeshBasicMaterial({
-      ...(cityTex ? { map: cityTex } : { color: 0xf7eed8 }),
-    });
-    this.mats.disposables.push(cityMat);
-    const signFace = new THREE.Mesh(
-      geo.custom('city-road-sign-face', () => new THREE.PlaneGeometry(3.1, 1.16)),
-      cityMat
-    );
-    signFace.position.set(2.85, 2.25, -0.44);
-    signFace.rotation.y = Math.PI;
-    barrier.add(signFace);
-
-    this.cityRoadGroup.add(barrier);
-    this.colliders.push({
-      kind: 'box',
-      id: 'col-city-road-barrier',
-      x: bx,
-      z: bz,
-      halfW: 3.2,
-      halfD: 0.65,
-      rotationY: bYaw,
-    });
 
     freezeStaticHierarchy(this.cityRoadGroup);
   }
@@ -1264,6 +1368,7 @@ export class RanchWorld {
     paintProp.scale.setScalar(0.85);
     stall.add(plankProp, brickProp, paintProp);
 
+    stall.name = 'legacy-supply';
     stationsGroup.add(stall);
     this.colliders.push({
       kind: 'box',
@@ -1308,14 +1413,7 @@ export class RanchWorld {
 
   private buildHarvestableResourceNodes(): void {
     const { geo } = this.mats;
-    const treeCoords: [number, number, StorybookTreeSpecies][] = [
-      [-15.5, 4.6, 'pine'],
-      [-17.2, 11.4, 'oak'],
-      [-8.8, 17.5, 'birch'],
-      [14.8, -4.2, 'pine'],
-      [16.2, 16.4, 'oak'],
-      [9.4, 19.2, 'birch'],
-    ];
+    // Stage 8: All trees are unified into this.forestry (TreeChoppingSystem); rocks remain pickaxe nodes.
     const rockCoords: [number, number][] = [
       [-14.8, 15.6],
       [14.8, -8.8],
@@ -1323,26 +1421,6 @@ export class RanchWorld {
       [-5.2, 20.6],
       [12.4, 15.8],
     ];
-
-    treeCoords.forEach(([x, z, sp], idx) => {
-      const built = buildStorybookTree(sp, this.mats, idx + 4, true);
-      built.root.position.set(x, 0, z);
-      built.root.scale.setScalar(0.76);
-      this.group.add(built.root);
-
-      this.resourceNodes.push({
-        id: `res-tree-${idx}`,
-        kind: 'tree',
-        x,
-        z,
-        hp: 3,
-        maxHp: 3,
-        depleted: false,
-        shakeTimer: 0,
-        root: built.root,
-        bodyGroup: built.canopyGroup,
-      });
-    });
 
     rockCoords.forEach(([x, z], idx) => {
       const root = new THREE.Group();
@@ -1385,111 +1463,26 @@ export class RanchWorld {
     const propGroup = new THREE.Group();
     propGroup.name = 'storybook-orchard-and-border';
 
-    // 1. Orchard grove (apple, pear, pink blossom & saplings in NW meadow)
-    const orchardSpecs: [number, number, StorybookTreeSpecies, number][] = [
-      [-22.5, -14.5, 'apple', 1.08],
-      [-28.2, -11.0, 'pear', 1.02],
-      [-25.5, -20.5, 'blossom', 1.06],
-      [-19.2, -21.0, 'apple', 1.0],
-      [-31.5, -17.5, 'apple', 1.12],
-      [-20.8, -8.5, 'sapling', 1.05],
-      [-24.2, -5.8, 'sapling', 0.95],
-      // Iconic willow beside the pond
-      [21.6, 11.2, 'willow', 1.1],
-      // Blossom accent near cottage & flower meadow
-      [15.8, -17.5, 'blossom', 1.05],
-      [25.5, -12.8, 'blossom', 1.0],
-      [26.0, -3.5, 'pear', 1.04],
-      [-15.2, 26.5, 'apple', 1.02],
-      [16.5, 27.5, 'blossom', 1.06],
-    ];
-
-    orchardSpecs.forEach(([tx, tz, sp, sc], idx) => {
-      const built = buildStorybookTree(sp, this.mats, idx + 20, true);
-      built.root.position.set(tx, getTerrainHeight(tx, tz), tz);
-      built.root.scale.setScalar(sc);
-      built.root.rotation.y = (idx * 1.37) % (Math.PI * 2);
-      this.group.add(built.root);
-      this.forestSystem.registerSwayTree(built);
-      if (sp === 'blossom') blossomSpots.push({ x: tx, z: tz });
-      if (sp !== 'sapling') {
-        this.colliders.push({
-          kind: 'circle',
-          id: `col-orchard-tree-${idx}`,
-          x: tx,
-          z: tz,
-          radius: 0.65 * sc,
-        });
-      }
-    });
-
-    // 2. Near-Border Individual Forest Trees (tidy uneven clearing perimeter, Stage 8 chop-ready!)
-    const borderSpecies: StorybookTreeSpecies[] = ['oak', 'pine', 'birch', 'apple', 'blossom', 'pear', 'oak', 'pine'];
-    const speciesLabel: Record<StorybookTreeSpecies, string> = {
-      apple: 'Apple Tree',
-      blossom: 'Blossom Tree',
-      oak: 'Woodland Oak',
-      pear: 'Pear Tree',
-      birch: 'Silver Birch',
-      pine: 'Forest Pine',
-      willow: 'Weeping Willow',
-      sapling: 'Young Sapling',
-    };
-
-    const borderCount = 38;
-    for (let i = 0; i < borderCount; i++) {
-      const angle = (i / borderCount) * Math.PI * 2;
-      const baseR = getOrganicRanchRadius(angle, 48.5) + ((i * 19) % 7) * 0.65;
-      const tx = Math.cos(angle) * baseR;
-      const tz = Math.sin(angle) * baseR;
-
-      // Leave the southern Wooden Entrance Gate & drive opening wide and inviting
-      if (tz > RANCH_GATE_Z - 7 && Math.abs(tx) < 10.5) continue;
-
-      const sp = borderSpecies[i % borderSpecies.length];
-      const sc = 0.96 + ((i * 13) % 10) * 0.032;
-      const built = buildStorybookTree(sp, this.mats, i + 100, i % 2 === 0);
-      built.root.position.set(tx, getTerrainHeight(tx, tz), tz);
-      built.root.scale.setScalar(sc);
-      built.root.rotation.y = i * 1.1;
-      this.group.add(built.root);
-      this.forestSystem.registerSwayTree(built);
-      if (sp === 'blossom') blossomSpots.push({ x: tx, z: tz });
-
-      this.forestBorderTrees.push({
-        id: `forest-border-tree-${i}`,
-        species: sp,
-        displayName: speciesLabel[sp],
-        x: tx,
-        z: tz,
-        tree: built,
-      });
-
-      this.colliders.push({
-        kind: 'circle',
-        id: `col-border-tree-${i}`,
-        x: tx,
-        z: tz,
-        radius: 0.72 * sc,
-      });
-
-      // Tuck berry bushes & ferns around the forest edge
-      if (i % 2 === 0) {
-        const bx = tx * 0.94;
-        const bz = tz * 0.94;
-        const bush =
-          i % 6 === 0
-            ? buildBerryBush(this.mats, i)
-            : i % 6 === 2
-              ? buildFlowerBush(this.mats, i % 4 === 0, i)
-              : buildFernCluster(this.mats);
-        bush.position.set(bx, getTerrainHeight(bx, bz), bz);
-        bush.rotation.y = i * 0.9;
-        propGroup.add(bush);
-      }
+    // Stage 8: Orchard & border trees are now managed by this.forestry (choppable entities with stumps).
+    // Keep the charming berry bushes, flower bushes, ferns, and driveway lamp posts here!
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2;
+      const baseR = getOrganicRanchRadius(angle, 45.0);
+      const bx = Math.cos(angle) * baseR;
+      const bz = Math.sin(angle) * baseR;
+      if (bz > RANCH_GATE_Z - 7 && Math.abs(bx) < 10.5) continue;
+      const bush =
+        i % 3 === 0
+          ? buildBerryBush(this.mats, i)
+          : i % 3 === 1
+            ? buildFlowerBush(this.mats, i % 2 === 0, i)
+            : buildFernCluster(this.mats);
+      bush.position.set(bx, getTerrainHeight(bx, bz), bz);
+      bush.rotation.y = i * 0.9;
+      propGroup.add(bush);
     }
 
-    // 3. Cozy lamp posts lining the drive toward the entrance gate
+    // Cozy lamp posts lining the drive toward the entrance gate
     for (const [lx, lz, rot] of [
       [-3.1, 14.5, 0],
       [3.1, 24.0, Math.PI],
@@ -1587,6 +1580,16 @@ export class RanchWorld {
     tex.anisotropy = Math.min(4, this.mats.maxAnisotropy);
     this.mats.disposables.push(tex);
     return tex;
+  }
+
+  public rebuildLandBoundaries(land: LandManager, level: number): void {
+    // Replace only the previous plot fences. All collision consumers share this list.
+    const previous = new Set(this.landVisuals.colliders);
+    for (let i = this.colliders.length - 1; i >= 0; i--) {
+      if (previous.has(this.colliders[i])) this.colliders.splice(i, 1);
+    }
+    this.landVisuals.rebuild(land, level);
+    this.colliders.push(...this.landVisuals.colliders);
   }
 
   public setGarageBuilt(built: boolean): void {
@@ -1717,7 +1720,8 @@ export class RanchWorld {
     z: number,
     interactables: InteractableManager,
     onPickup: (entity: GroundItemEntity) => void,
-    dropCooldown = 0
+    dropCooldown = 0,
+    dropHeight = 0.95
   ): GroundItemEntity {
     this.groundItemCounter += 1;
     const id = `world-item-${this.groundItemCounter}`;
@@ -1727,6 +1731,9 @@ export class RanchWorld {
 
     const innerMesh = buildItemMesh(itemId, this.mats);
     innerMesh.scale.setScalar(0.85);
+    // Measure scaled vertices before parenting so terrain and the shadow are excluded.
+    const restY = innerMesh.position.y - new THREE.Box3().setFromObject(innerMesh, true).min.y;
+    innerMesh.position.y = restY + dropHeight;
     root.add(innerMesh);
 
     const sh = new THREE.Mesh(this.mats.geo.circle(0.42, 12), this.mats.contactShadow);
@@ -1747,7 +1754,9 @@ export class RanchWorld {
       innerMesh,
       x,
       z,
-      bobPhase: Math.random() * Math.PI * 2,
+      restY,
+      fallSpeed: 0,
+      pickupStartY: 0,
       dropCooldown,
       popAnim: 0,
       pickedUp: false,
@@ -1775,6 +1784,7 @@ export class RanchWorld {
   public markGroundItemPickedUp(entity: GroundItemEntity, interactables: InteractableManager): void {
     if (entity.pickedUp) return;
     entity.pickedUp = true;
+    entity.pickupStartY = entity.innerMesh.position.y;
     entity.popAnim = 0.22;
     interactables.unregister(entity.id);
   }
@@ -1922,7 +1932,10 @@ export class RanchWorld {
     }
 
     this.forestSystem.update(this.worldTime, treeSwayEnabled);
-    this.wildlifeSystem.update(this.worldTime, lanternGlow);
+    this.wildlifeSystem.update(this.worldTime, lanternGlow, rainBlend);
+    this.digTerrain.update(dt);
+    this.landVisuals.update(dt, this.worldTime, centerX, centerZ);
+    this.nightLights.update(this.worldTime, lanternGlow, centerX, centerZ);
 
     // Smooth double gate leaf swing animation
     const targetSwing = this.gateOpen ? 1 : 0;
@@ -1974,16 +1987,17 @@ export class RanchWorld {
         const t = Math.max(0, g.popAnim / 0.22);
         const s = 0.85 * (1 + (1 - t) * 0.6) * t;
         g.innerMesh.scale.setScalar(Math.max(0.01, s));
-        g.innerMesh.position.y = (1 - t) * 0.9;
+        g.innerMesh.position.y = g.pickupStartY + (1 - t) * 0.9;
         if (g.popAnim <= 0) {
           this.groundItemsGroup.remove(g.mesh);
           disposeUnsharedGeometries(g.mesh);
           this.groundItems.splice(i, 1);
         }
-      } else {
-        g.bobPhase += dt * 2.8;
-        g.innerMesh.position.y = 0.14 + Math.sin(g.bobPhase) * 0.08;
-        g.innerMesh.rotation.y += dt * 1.3;
+      } else if (g.innerMesh.position.y > g.restY) {
+        const gravity = 9.81;
+        const distance = (g.fallSpeed + 0.5 * gravity * dt) * dt;
+        g.innerMesh.position.y = Math.max(g.restY, g.innerMesh.position.y - distance);
+        g.fallSpeed = g.innerMesh.position.y === g.restY ? 0 : g.fallSpeed + gravity * dt;
       }
     }
 

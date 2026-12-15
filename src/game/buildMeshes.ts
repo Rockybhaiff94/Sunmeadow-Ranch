@@ -122,6 +122,34 @@ export function buildRoadStraight(
   return g;
 }
 
+export function buildStonePath(mats: MaterialLibrary, circle: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const {geo} = mats;
+  const stone = [mats.stone, mats.getFlatMaterial(0x89868a,0.95), mats.getFlatMaterial(0xbaaa92, 0.95)];
+  if (circle) {
+    tagPart(g, geo.cylinder(1.48,1.5,0.075,24), mats.stoneDark, 0,0.035,0,0,'grade');
+    tagPart(g, geo.cylinder(0.43,0.45,0.09,10), stone[2], 0,0.098,0,1,'grade');
+    for (const [radius,count] of [[0.7,10],[1.21,16]]) {
+      for (let i=0;i<count;i++) {
+        const a = i*2*Math.PI/count;
+        const block = tagPart(g,geo.cylinder(0.265,0.28,0.09,6),stone[i%3],
+          radius*Math.sin(a),0.101,radius*Math.cos(a),2,'grade');
+        block.rotation.y = a;
+      }
+    }
+  } else {
+    tagPart(g,geo.box(3,0.075,3),mats.stoneDark,0,0.035,0,0,'grade');
+    for (let row=0;row<6;row++) {
+      const n = 3 + row%2;
+      for (let i=0;i<n;i++) {
+        tagPart(g,geo.box(3/n-0.034,0.075,0.465),stone[(row+i)%3],
+          -1.5+(i+0.5)*3/n,0.098,-1.25+row*0.5,1+row%2,'grade');
+      }
+    }
+  }
+  return g;
+}
+
 export function buildRoadCorner(mats: MaterialLibrary): THREE.Group {
   const g = new THREE.Group();
   const { geo } = mats;
@@ -792,6 +820,14 @@ export function buildScarecrow(mats: MaterialLibrary): THREE.Group {
   tagPart(g, geo.sphere(0.28, 7, 6), mats.burlap, 0, 2.05, 0, 2, 'pop');
   tagPart(g, geo.cylinder(0.52, 0.56, 0.08, 8), mats.strawHat, 0, 2.28, 0, 2, 'drop');
   tagPart(g, geo.cone(0.3, 0.35, 8), mats.strawHat, 0, 2.48, 0, 2, 'drop');
+  for (const side of [-1,1]) {
+    tagPart(g,geo.sphere(0.035,6,4),mats.tireRubber,side*0.105,2.08,0.25,3,'pop');
+    tagPart(g,geo.box(0.46,0.25,0.24),mats.barnRed,side*0.48,1.55,0,2);
+    tagPart(g,geo.box(0.18,0.18,0.15),mats.hayGold,side*0.79,1.55,0,2);
+  }
+  tagPart(g,geo.box(0.57,0.12,0.42),mats.denim,0,1.76,0,3);
+  tagPart(g,geo.box(0.13,0.33,0.06),mats.denim,0.1,1.59,0.22,3).rotation.z = 0.32;
+  tagPart(g,geo.cone(0.055,0.16,5),mats.carrotOrange,0,2,0.32,3).rotation.x = Math.PI/2;
   return g;
 }
 
@@ -928,6 +964,13 @@ export function buildWorkbenchModel(mats: MaterialLibrary): THREE.Group {
     }
   }
   tagPart(g, geo.box(2.45, 0.14, 1.25), mats.woodLight, 0, 0.96, 0, 1, 'drop');
+  // Cross braces, plank seams and a lower shelf
+  for (const side of [-1,1]) {
+    tagPart(g, geo.box(2.22,.13,.09), mats.woodMedium,0,.78,side*.5,1);
+    tagPart(g, geo.box(2.42,.012,.016), mats.woodDark,0,1.031,side*.21,1);
+    for (const x of [-.94,.94]) tagPart(g,geo.box(.06,.06,.03),mats.metalSteel,x,.78,side*.55,1);
+  }
+  tagPart(g,geo.box(2.05,.09,.84),mats.woodMedium,0,.24,0,1);
   // Circular saw blade + log prop
   const blade = tagPart(g, geo.cylinder(0.32, 0.32, 0.04, 12), mats.metalSteel, 0.35, 1.16, 0, 2, 'pop');
   blade.rotation.x = Math.PI / 2;
@@ -941,6 +984,11 @@ export function buildCraftingTableModel(mats: MaterialLibrary): THREE.Group {
   const { geo } = mats;
   tagPart(g, geo.box(2.2, 0.88, 1.2), mats.stone, 0, 0.44, 0, 0, 'rise');
   tagPart(g, geo.box(2.35, 0.14, 1.32), mats.stoneDark, 0, 0.94, 0, 1, 'drop');
+  for (const x of [-.52,.52]) {
+    tagPart(g,geo.box(.96,.57,.06),mats.woodDark,x,.46,.62,1);
+    tagPart(g,geo.box(.85,.46,.06),mats.woodMedium,x,.46,.66,1);
+    tagPart(g,geo.box(.23,.055,.09),mats.metalSteel,x,.56,.71,2);
+  }
   tagPart(g, geo.box(0.55, 0.35, 0.45), mats.metalDark, -0.55, 1.18, 0, 2, 'pop');
   tagPart(g, geo.box(0.52, 0.32, 0.38), mats.barnRed, 0.55, 1.16, 0.1, 2, 'pop');
   return g;

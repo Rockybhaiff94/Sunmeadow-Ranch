@@ -159,15 +159,15 @@ export function createStorybookGradientMap(): THREE.DataTexture {
     if (t < 0.34) {
       // Soft shadow band (stays bright enough for watercolour legibility)
       const u = t / 0.34;
-      shade = 0.54 + u * u * 0.14;
+      shade = 0.12 + u * u * 0.19;
     } else if (t < 0.68) {
       // Midtone band
       const u = (t - 0.34) / 0.34;
-      shade = 0.72 + Math.sin(u * Math.PI * 0.5) * 0.14;
+      shade = 0.31 + u * 0.37;
     } else {
       // Sunlit highlight band
       const u = (t - 0.68) / 0.32;
-      shade = 0.88 + u * 0.12;
+      shade = 0.68 + u * 0.32;
     }
     const v = Math.round(Math.max(0, Math.min(255, shade * 255)));
     data[i * 4] = v;
@@ -432,7 +432,7 @@ export function applyStorybookToonShader(mat: THREE.MeshToonMaterial): THREE.Mes
         `
         // Soft storybook cool purple-blue lift in shadows + warm golden rim
         float sbLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-        float sbShadowMask = smoothstep(0.58, 0.16, sbLuma);
+        float sbShadowMask = 1.0 - smoothstep(0.16, 0.58, sbLuma);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * uShadowTint * 1.28 + uShadowTint * 0.04, sbShadowMask * 0.26);
 
         #ifdef USE_NORMAL

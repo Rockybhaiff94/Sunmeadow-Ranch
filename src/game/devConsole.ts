@@ -20,6 +20,10 @@ export type DevCommandAction =
   | { type: 'materials' }
   | { type: 'instantbuild' }
   | { type: 'unlockbuild' }
+  | { type: 'dig'; depth?: number }
+  | { type: 'fill' }
+  | { type: 'chop' }
+  | { type: 'fell' }
   | { type: 'clear' }
   | { type: 'help' }
   | { type: 'error'; message: string };
@@ -156,6 +160,23 @@ export function parseDevCommand(rawInput: string, validCatalogIds: readonly stri
     }
     const resolved = SPAWN_ALIASES[rawTarget] ?? rawTarget;
     return { type: 'build', buildId: resolved };
+  }
+
+  if (cmd === 'dig') {
+    const depth = parts[1] ? Math.max(1, Math.min(3, Math.round(Number(parts[1])))) : undefined;
+    return { type: 'dig', depth: Number.isFinite(depth) ? depth : undefined };
+  }
+
+  if (cmd === 'fill') {
+    return { type: 'fill' };
+  }
+
+  if (cmd === 'chop') {
+    return { type: 'chop' };
+  }
+
+  if (cmd === 'fell') {
+    return { type: 'fell' };
   }
 
   if (cmd === 'fuel' && (parts[1] === 'full' || !parts[1])) {
