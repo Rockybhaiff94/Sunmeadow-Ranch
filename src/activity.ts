@@ -7,6 +7,10 @@ let dirty = false;
 let pending: Promise<void> | undefined;
 let visiting = false;
 let conflict = false;
+let sdk: import('@discord/embedded-app-sdk').DiscordSDK | undefined;
+let signInIssue='';
+export const activityIssue=()=>signInIssue;
+export const cloudWebsite=()=>['sunmeadow-ranch.vercel.app','sunmeadow-ranch.itsalex0ff.workers.dev'].includes(location.hostname);
 export const inActivity = () => profile !== undefined;
 export const hasCloudSession = () => !!session;
 export const temporaryActivity = () => inActivity() && !session;
@@ -19,10 +23,10 @@ function notice(message:string){
 
 async function api(path:string, method='GET',body?:unknown){
   const payload=JSON.stringify(body);
-  const response=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-Ranch-Session':session},
+  const response=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-Ranch-Session':path==='browser'?'browser':session},
     body:payload,keepalive:!!payload && new Blob([payload]).size<60000,signal:AbortSignal.timeout(20000)});
   if(!response.ok){
-    if(response.status===409 || response.status===401) conflict=true;
+    if(path==='ranch' && [409,401,413,400].includes(response.status)) conflict=true;
     throw Error('Activity request failed');
   }
   return response.json();
@@ -42,7 +46,7 @@ export async function flush(){
       notice('');
     }catch{
       dirty=true;
-      notice(conflict?'Sync stopped. Reopen Discord Activity before continuing.':'Save pending · reconnecting…');
+      notice(conflict?'Sync stopped. Reopen the ranch before continuing.':'Save pending · reconnecting…');
       if(!conflict) window.setTimeout(()=>void flush(),5000);
     }finally{ pending=undefined; }
   })();
@@ -83,9 +87,9 @@ export async function openSession(clientId:string, sdk:Pick<import('@discord/emb
     } finally {clearTimeout(timer);}
   }
   try{
-    await limit(sdk.ready(),10000);
+    await limit(sdk.ready(),20000);
     stage='Discord authorization unavailable';
-    const {code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:crypto.randomUUID(),prompt:'none',scope:['identify']}),60000);
+    const {code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:'',prompt:'none',scope:['identify']}),120000);
     stage='Save server unavailable';
     const result=await api('session','POST',{code});
     if(!result?.access_token || !result.session || !Number.isSafeInteger(result.revision) ||
@@ -93,29 +97,52 @@ export async function openSession(clientId:string, sdk:Pick<import('@discord/emb
     stage='Discord authentication failed';
     if(!await limit(sdk.commands.authenticate({access_token:result.access_token}),15000)) throw Error();
     session=result.session;
+    conflict=false;
     revision=result.revision;
     profile=result.data;
     window.addEventListener('online',()=>void flush());
-  }catch{
-    profile={};
+  }catch(error){
+    profile??={};
+    const code=(error as {code?:number})?.code;
+    if(Number.isInteger(code)) return stage+' ('+code+')';
     return stage;
   }
 }
 
 export async function connectActivity(){
   const embedded=location.hostname.endsWith('.discordsays.com') || new URLSearchParams(location.search).has('frame_id');
-  if(!embedded) return;
-  profile={};
+  if(!embedded){
+    if(!cloudWebsite()) return;
+    const saved=await api('browser','POST');
+    if(!saved?.data || !Number.isSafeInteger(saved.revision)) throw Error('Save service unavailable');
+    session='browser';
+    revision=saved.revision;
+    profile=saved.data;
+    // Only bootstrap a new Vercel profile. Never replace an existing cloud ranch.
+    if(revision===0 && location.hostname==='sunmeadow-ranch.vercel.app'){
+      try{
+        for(const key of ['sunmeadow_ranch_save_v3','sunmeadow_ranch_settings_v8','sunmeadow_ranch_camera_mode_v8']){
+          const value=localStorage.getItem(key);
+          if(value) ranchStorage.setItem(key,value);
+        }
+      }catch{ /* Browser storage may be disabled. */ }
+    }
+    window.addEventListener('online',()=>void flush());
+    return;
+  }
+  profile??={};
   const clientId=location.hostname.match(/^(\d+)\.discordsays\.com$/)?.[1] ?? import.meta.env.VITE_DISCORD_CLIENT_ID;
   let reason:string|undefined;
   try{
     if(!clientId) reason='Missing Discord application ID';
     else {
       const {DiscordSDK}=await import('@discord/embedded-app-sdk');
-      reason=await openSession(clientId,new DiscordSDK(clientId));
+      sdk??=new DiscordSDK(clientId);
+      reason=await openSession(clientId,sdk);
     }
   }catch{ reason='Discord SDK unavailable'; }
-  if(reason) notice(reason+' · Temporary ranch · Progress lasts until you close or reload');
+  signInIssue=reason??'';
+  notice('');
 }
 
 export async function invite(){

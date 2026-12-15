@@ -367,6 +367,7 @@ export class RanchGame {
   private frameId = 0;
   private disposed = false;
   private lastTickMs = 0;
+  private shadowFrameMs = -Infinity;
   private hudEmitAccum = 0;
   private autoSaveAccum = 0;
   private smoothedFps = 60;
@@ -408,9 +409,10 @@ export class RanchGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = CONFIG.rendering.toneMappingExposure;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, inActivity() ? 1.25 : 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, inActivity() ? 1 : 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    if(inActivity()) this.renderer.shadowMap.autoUpdate=false;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -6695,7 +6697,7 @@ export class RanchGame {
 
     // 9. Throttled HUD updates (~15Hz)
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.066) {
+    if (this.hudEmitAccum >= (inActivity() ? 0.1 : 0.066)) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -6740,6 +6742,10 @@ export class RanchGame {
   }
 
   private renderFrame(): void {
+    if(inActivity() && performance.now()-this.shadowFrameMs>=32){
+      this.renderer.shadowMap.needsUpdate=true;
+      this.shadowFrameMs=performance.now();
+    }
     this.ink.render(this.renderer,this.scene,this.camera,this.settings.graphics.outlineStrength);
     this.lastDrawCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
@@ -6753,6 +6759,10 @@ export class RanchGame {
     if (this.disposed) return;
     const now = performance.now();
     const rawDt = Math.max(0.0001, (now - this.lastTickMs) / 1000);
+    if(inActivity() && this.mode!=='playing' && rawDt<0.032){
+      this.scheduleNextFrame();
+      return;
+    }
     this.lastTickMs = now;
 
     const instFps = Math.min(240, 1 / rawDt);

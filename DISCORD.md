@@ -1,5 +1,11 @@
 # Sunmeadow Ranch on Discord
 
+## Production
+
+Vercel builds the Vite client from main at https://sunmeadow-ranch.vercel.app. Map Discord's root URL to that hostname. The Vercel rewrite forwards /api/* to the sunmeadow-ranch Cloudflare Worker. Worker code and D1 configuration deploy separately using Wrangler. Keep DISCORD_CLIENT_SECRET encrypted in the Worker and use `npx wrangler deploy --keep-vars`. Never put this secret in frontend build variables.
+
+D1 currently holds saves, sessions and expiring invite codes. Browser cookies belong to their original hostname. On first use the Vercel site copies its pre-existing local game into an empty cloud profile. Discord players use their verified Discord ID. The backend reports readiness at /api/health. Test the deployed site with two browser profiles, including a reload, a stale save and an invite. The standalone Node instructions below are for local development or an alternative deployment.
+
 ## If Discord opens a temporary ranch
 
 The temporary session uses memory only. Closing or retrying discards that session and leaves existing saves untouched. Sharing and visiting require a verified account.

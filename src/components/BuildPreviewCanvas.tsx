@@ -50,7 +50,7 @@ export const BuildPreviewCanvas: React.FC<BuildPreviewCanvasProps> = ({ buildId 
     }
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(software || inActivity() ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height, false);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -135,7 +135,7 @@ export const BuildPreviewCanvas: React.FC<BuildPreviewCanvasProps> = ({ buildId 
           frameHandle = window.setTimeout(renderOnce, 85);
         }
       } else {
-        frameHandle = requestAnimationFrame(renderOnce);
+        frameHandle = inActivity() ? window.setTimeout(renderOnce, 40) : requestAnimationFrame(renderOnce);
       }
     };
 
@@ -170,3 +170,4 @@ export const BuildPreviewCanvas: React.FC<BuildPreviewCanvasProps> = ({ buildId 
     />
   );
 };
+import {inActivity} from '../activity';

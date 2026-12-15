@@ -1,4 +1,4 @@
-import {invite,visit,hasCloudSession,isVisiting,temporaryActivity} from '../activity';
+import {invite,visit,hasCloudSession,isVisiting,temporaryActivity,activityIssue,connectActivity,cloudWebsite} from '../activity';
 import React from 'react';
 import { FolderOpen, Home, Play, RotateCcw, Save, Settings, Volume2 } from 'lucide-react';
 import type { HudSnapshot } from '../game/config';
@@ -45,6 +45,7 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
               <button
                 type="button"
                 data-start="true"
+                disabled={busy}
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onStart();
@@ -68,9 +69,19 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
                 Settings
               </button>
             </div>
-            {temporaryActivity() && <button className="storybook-panel rounded-xl p-3 text-sm font-bold"
-              onClick={()=>location.reload()}>Retry Discord sign-in · resets temporary play</button>}
+            {temporaryActivity() && <div className="storybook-panel rounded-xl px-3 py-2 text-sm max-w-sm">
+              <b>Temporary ranch · Saves last until you leave</b>
+              <p className="text-xs">{activityIssue()}</p>
+              <button disabled={busy} className="font-bold underline mt-1" onClick={async e=>{
+                e.currentTarget.blur();
+                setBusy(true);
+                await connectActivity();
+                if(hasCloudSession()) window.dispatchEvent(new Event('ranch-account-ready'));
+                else setBusy(false);
+              }}>{busy?'Connecting…':'Retry sign-in · switches to your saved ranch'}</button>
+            </div>}
             {hasCloudSession() && <div className="storybook-panel rounded-xl p-3 text-sm font-bold" onKeyDown={e=>e.stopPropagation()}>
+              {cloudWebsite() && <p className="text-xs mb-1">Cloud save linked to this browser. Keep site cookies to return.</p>}
               <div className="flex gap-2 items-center flex-wrap">
                 <button disabled={!hud.hasSavedGame || busy} className="disabled:opacity-50" onClick={async()=>{
                   setBusy(true);

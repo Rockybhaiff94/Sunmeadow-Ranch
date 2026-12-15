@@ -18,7 +18,7 @@ test('Discord startup survives a static host, isolated from local and cloud save
   assert.equal(calls,1);
   sdk.commands.authorize=async()=>{throw Error('denied')};
   assert.equal(await openSession('123',sdk),'Discord authorization unavailable');
-  assert.equal(ranchStorage.getItem('save'),null);
+  assert.equal(ranchStorage.getItem('save'),'temporary');
 });
 
 test('Verified account opens its own ranch',async t=>{

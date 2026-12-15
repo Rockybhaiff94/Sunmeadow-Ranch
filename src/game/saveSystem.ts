@@ -153,8 +153,18 @@ export function readSaveFromStorage(): RanchSaveData | null {
   }
 }
 
+// HUD snapshots run many times per second. Validate only when the save changes.
+let lastRaw: string | null = null;
+let lastValid = false;
 export function hasSavedGameInStorage(): boolean {
-  return readSaveFromStorage() !== null;
+  try {
+    const raw = ranchStorage.getItem(SAVE_STORAGE_KEY);
+    if (raw !== lastRaw) {
+      lastValid = !!raw && deserializeSaveData(raw) !== null;
+      lastRaw = raw;
+    }
+    return lastValid;
+  } catch { return false; }
 }
 
 export function clearSaveInStorage(): void {

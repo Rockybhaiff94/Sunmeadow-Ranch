@@ -1,0 +1,14 @@
+{
+  "name": "sunmeadow-ranch",
+  "main": "cloudflare/worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "vars": { "DISCORD_CLIENT_ID": "1581619500502220974" },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "sunmeadow-ranch",
+    "database_id": "bd917068-7c91-4fa9-ba43-8eb75c015c56"
+  }]
+}
