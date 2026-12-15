@@ -94,7 +94,20 @@ function chunk(i:number,j:number){
  if(Math.hypot(x0+32,z0+32)<175)for(let k=0;k<256;k++){
   const angle=k*Math.PI/128,x=121*sin(angle),z=121*cos(angle)
   if(x<x0||x>=x0+64||z<z0||z>=z0+64||Math.min(Math.abs(x),Math.abs(z))<10)continue
-  tree(b,x,z,1+.14*sin(k),'forest',.5);block(x,z,1.24)
+  // Stable silhouettes without consuming the terrain random sequence.
+  const s=1+.14*sin(k), y=ground(x,z), pine=k%7===0, amber=k%13===3
+  tree(b,x,z,s,'forest',pine?.12:amber?.9:.5)
+  const yaw=k*2.39996
+  for(let j=0;j<3;j++){
+   const a=yaw+j*2.094
+   b.add(log,0x785035,x+.31*s*cos(a),y+.19*s,z-.31*s*sin(a),.115*s,.69*s,.14*s,a,1.04)
+  }
+  if(!pine){
+   b.add(log,0x835337,x-.49*s,y+2.11*s,z,.14*s,1.59*s,.13*s,0,.74)
+   b.add(rock,amber?0xd78734:0x78a246,x-1.18*s,y+3.13*s,z-.36*s,1.23*s,1.25*s)
+   b.add(rock,amber?0xf3b451:0xa1c35c,x-.32*s,y+5.38*s,z+.52*s,1.09*s,1.05*s)
+  }
+  block(x,z,1.24)
  }
  for(let n=0;n<200;n++){
   const x=x0+rnd()*64,z=z0+rnd()*64,y=ground(x,z),r=rnd(),id=biome(x,z).id

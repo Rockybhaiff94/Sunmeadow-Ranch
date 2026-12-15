@@ -1,3 +1,4 @@
+import {ranchStorage} from '../activity';
 import type { CropId, ItemStack } from './config';
 import type { SerializedPlotData } from './farmField';
 import type { LandZoneId, SerializedLandPlots } from './landManager';
@@ -135,8 +136,7 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
 
 export function writeSaveToStorage(data: RanchSaveData): boolean {
   try {
-    if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(SAVE_STORAGE_KEY, serializeSaveData(data));
+    ranchStorage.setItem(SAVE_STORAGE_KEY, serializeSaveData(data));
     return true;
   } catch {
     return false;
@@ -145,8 +145,7 @@ export function writeSaveToStorage(data: RanchSaveData): boolean {
 
 export function readSaveFromStorage(): RanchSaveData | null {
   try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    const raw = ranchStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return null;
     return deserializeSaveData(raw);
   } catch {
@@ -160,9 +159,7 @@ export function hasSavedGameInStorage(): boolean {
 
 export function clearSaveInStorage(): void {
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(SAVE_STORAGE_KEY);
-    }
+    ranchStorage.removeItem(SAVE_STORAGE_KEY);
   } catch {
     // Ignore storage quota / privacy errors
   }

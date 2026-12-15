@@ -1,4 +1,28 @@
 @import "tailwindcss";
+@font-face {
+  font-family: 'Nunito';
+  src: url('@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fredoka';
+  src: url('@fontsource-variable/fredoka/files/fredoka-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fraunces';
+  src: url('@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+#activity-status:not(:empty) {
+  position: fixed; top: 12%; left: 50%; transform: translateX(-50%);
+  z-index: 100; pointer-events: none; padding: 4px 12px; font-weight: 800;
+  color: #513523; background: #fff5dd; border-radius: 12px;
+}
 
 @layer base {
   html,

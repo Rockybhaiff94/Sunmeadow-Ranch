@@ -1,3 +1,4 @@
+import { RECOVERY_SECONDS, SPRINT_SECONDS } from '../game/sprint';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Box,
@@ -992,6 +993,23 @@ export const GameHud: React.FC<GameHudProps> = ({
       {hud.showHelp && (
         <div className="fixed top-[74px] right-4">
           <ControlsHelpPanel compact controls={hud.settings.controls} onClose={onToggleHelp} />
+        </div>
+      )}
+
+      {!hud.driving && !hud.activeModal && !hud.buildMenuOpen && (
+        <div className={`fixed left-3 pointer-events-none storybook-panel rounded-xl px-2.5 py-1.5 w-32 text-[#553821] ${hud.stickActive ? 'bottom-32' : 'bottom-4 max-[820px]:bottom-20'}`}>
+          <div className="flex justify-between items-center font-extrabold text-xs tabular-nums">
+            <span>{hud.sprintExhausted ? 'Recovering' : 'Sprint'}</span>
+            <span>{hud.sprintExhausted
+              ? Math.ceil((1 - hud.sprintCharge) * RECOVERY_SECONDS)
+              : (hud.sprintCharge * SPRINT_SECONDS).toFixed(1)}s</span>
+          </div>
+          <div role="meter" aria-label="Sprint stamina" aria-valuemin={0} aria-valuemax={100}
+            aria-valuenow={Math.round(hud.sprintCharge * 100)}
+            className="mt-1 h-2 rounded-full overflow-hidden bg-[#e1cfab]">
+            <div className="h-full rounded-full" style={{width: `${hud.sprintCharge * 100}%`,
+              backgroundColor: hud.sprintExhausted ? '#c26a32' : '#57913d'}} />
+          </div>
         </div>
       )}
 

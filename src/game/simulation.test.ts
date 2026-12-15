@@ -1153,7 +1153,7 @@ test('Stage 7 settings default to free cursor, apply presets, detect keybind con
   const def = createDefaultSettings();
   assert.equal(def.controls.mouseDragJoystick, false);
   assert.equal(def.controls.pointerLock, false);
-  assert.equal(def.controls.clickAndHoldMove, true);
+  assert.equal(def.controls.clickAndHoldMove, false);
 
   const high = applyQualityPreset(def, 'high');
   assert.equal(high.graphics.qualityPreset, 'high');

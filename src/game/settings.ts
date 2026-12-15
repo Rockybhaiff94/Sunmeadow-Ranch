@@ -1,3 +1,4 @@
+import {ranchStorage} from '../activity';
 /**
  * Persistent Game Settings, Keybindings, Quality Presets & Conflict Checking (Stage 7).
  * All defaults match the Stage 7 specification:
@@ -208,7 +209,7 @@ export function createDefaultSettings(): GameSettings {
     controls: {
       mouseDragJoystick: false,
       pointerLock: false,
-      clickAndHoldMove: true,
+      clickAndHoldMove: false,
       joystickSensitivity: 0.95,
       joystickDeadzone: 6,
       joystickSmoothing: 18,
@@ -294,8 +295,8 @@ export function findKeybindConflicts(
 /** Converts a browser KeyboardEvent.code (e.g. "KeyE", "ShiftLeft") into a clean friendly label. */
 export function saveCameraMode(mode: CameraViewMode): void {
   try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(CAMERA_MODE_STORAGE_KEY, mode);
+    if (typeof window !== 'undefined') {
+      ranchStorage.setItem(CAMERA_MODE_STORAGE_KEY, mode);
     }
   } catch {
     // Ignore storage quota / private mode errors
@@ -448,11 +449,10 @@ export function sanitizeSettings(raw: unknown): GameSettings {
 
 export function loadSettings(): GameSettings {
   try {
-    if (typeof localStorage === 'undefined') return createDefaultSettings();
     const raw =
-      localStorage.getItem(SETTINGS_STORAGE_KEY) ?? localStorage.getItem(LEGACY_SETTINGS_KEY);
+      ranchStorage.getItem(SETTINGS_STORAGE_KEY) ?? ranchStorage.getItem(LEGACY_SETTINGS_KEY);
     const parsed = raw ? sanitizeSettings(JSON.parse(raw)) : createDefaultSettings();
-    const savedCamMode = localStorage.getItem(CAMERA_MODE_STORAGE_KEY);
+    const savedCamMode = ranchStorage.getItem(CAMERA_MODE_STORAGE_KEY);
     if (
       savedCamMode === 'overhead' ||
       savedCamMode === 'third_person' ||
@@ -468,9 +468,8 @@ export function loadSettings(): GameSettings {
 
 export function saveSettings(settings: GameSettings): boolean {
   try {
-    if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    localStorage.setItem(CAMERA_MODE_STORAGE_KEY, settings.camera.mode);
+    ranchStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    ranchStorage.setItem(CAMERA_MODE_STORAGE_KEY, settings.camera.mode);
     return true;
   } catch {
     return false;

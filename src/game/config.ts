@@ -126,7 +126,7 @@ export const CONFIG = {
     dropMaxDragPx: 9,
   },
   controls: {
-    clickAndHoldMove: true,
+    clickAndHoldMove: false,
     clickMoveStopRadius: 0.55,
   },
   input: {
@@ -590,6 +590,8 @@ export interface HudSnapshot {
   // Stage 6: Build Menu, Construction Sites, Materials & Tools
   buildMenuOpen: boolean;
   buildToolMode: BuildToolMode;
+  sprintCharge: number;
+  sprintExhausted: boolean;
   buildGridMode: BuildGridMode;
   buildWorkerTier: number; // 0..3
   buildPaintWallColor: number;

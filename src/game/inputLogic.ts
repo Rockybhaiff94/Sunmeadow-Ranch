@@ -161,7 +161,7 @@ export function updateKeyboardRamp(
   ramp.x += (tx - ramp.x) * alpha;
   ramp.z += (tz - ramp.z) * alpha;
 
-  if (tx === 0 && tz === 0 && Math.hypot(ramp.x, ramp.z) < 0.004) {
+  if (tx === 0 && tz === 0) {
     ramp.x = 0;
     ramp.z = 0;
   }

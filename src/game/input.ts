@@ -177,10 +177,10 @@ export class InputManager {
   public attach(canvas: HTMLCanvasElement): void {
     this.canvas = canvas;
     window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mousedown', this.onMouseDown);
-    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mouseup', this.onMouseUp, true);
     window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('blur', this.onWindowBlur);
@@ -188,16 +188,18 @@ export class InputManager {
     canvas.addEventListener('touchmove', this.onTouchMove, { passive: false });
     canvas.addEventListener('touchend', this.onTouchEnd);
     canvas.addEventListener('touchcancel', this.onTouchEnd);
+    document.addEventListener('mouseleave', this.onPointerExit);
+    window.addEventListener('pointercancel', this.onPointerExit, true);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
   }
 
   public detach(): void {
     window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mousedown', this.onMouseDown);
-    window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('mouseup', this.onMouseUp, true);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('blur', this.onWindowBlur);
@@ -207,6 +209,8 @@ export class InputManager {
       this.canvas.removeEventListener('touchend', this.onTouchEnd);
       this.canvas.removeEventListener('touchcancel', this.onTouchEnd);
     }
+    document.removeEventListener('mouseleave', this.onPointerExit);
+    window.removeEventListener('pointercancel', this.onPointerExit, true);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.clearHeldState();
@@ -220,7 +224,7 @@ export class InputManager {
     if (!allowLock || !this.canvas) return;
     try {
       if (document.pointerLockElement !== this.canvas && typeof this.canvas.requestPointerLock === 'function') {
-        this.canvas.requestPointerLock();
+        this.canvas.requestPointerLock()?.catch(()=>{});
       }
     } catch {
       // Ignore browser iframe/gesture restrictions
@@ -566,7 +570,7 @@ export class InputManager {
       e.preventDefault();
     }
 
-    this.keysDown.add(code);
+    if (!e.repeat) this.keysDown.add(code);
 
     if (code === kb.interact && !e.repeat) {
       this.pending.interactE = true;
@@ -675,6 +679,9 @@ export class InputManager {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
+    // A release outside the window may never dispatch mouseup here.
+    if (this.leftMouseHeld && !(e.buttons & 1)) this.releaseButton(0);
+    if (this.stick.active && !(e.buttons & 2)) this.releaseButton(2);
     if (this.canvas) {
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
@@ -712,17 +719,26 @@ export class InputManager {
     }
   };
 
-  private onMouseUp = (e: MouseEvent): void => {
-    if (this.orbitDragActive && e.button === this.orbitDragButton) {
+  private onPointerExit = (): void => {
+    this.releaseButton(0);
+    this.releaseButton(1);
+    this.releaseButton(2);
+  };
+
+  private onMouseUp = (e: MouseEvent): void => this.releaseButton(e.button);
+
+  private releaseButton(button: number) {
+    if (this.orbitDragActive && button === this.orbitDragButton) {
       this.orbitDragActive = false;
       this.orbitDragButton = -1;
     }
-    if (e.button === 0) {
+    if (button === 0) {
       this.leftMouseHeld = false;
       this.leftMouseHeldOnWorld = false;
       this.leftMouseHoldDuration = 0;
-    } else if (e.button === 2 && this.stick.active) {
+    } else if (button === 2 && this.stick.active) {
       this.stick.active = false;
+      this.stick.smoothX = this.stick.smoothY = 0;
       this.stick.x = 0;
       this.stick.y = 0;
     }

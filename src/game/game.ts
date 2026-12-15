@@ -1,3 +1,6 @@
+import {SceneInk} from './sceneInk';
+import {inActivity,isVisiting} from '../activity';
+import { SprintMeter } from './sprint';
 import {buildPrice,salvageCash,upgradePrice} from './buildPrices';
 import { SelectionOutline, pickEditable, nearbyEditable } from './selection';
 import {Frontier} from './frontier';
@@ -291,6 +294,7 @@ export class RanchGame {
   private buildWorkerTier = 1;
   private buildPaintWallColor = 0xc58d52;
   private buildPaintRoofColor = 0x8f2d28;
+  private readonly ink: SceneInk;
   private readonly selectionOutline = new SelectionOutline();
 
   private editableItems() {
@@ -373,6 +377,7 @@ export class RanchGame {
 
   // Pre-allocated scratch helpers (zero per-frame heap allocations)
   private readonly _projVec = new THREE.Vector3();
+  private readonly sprint = new SprintMeter();
   private readonly _moveDir = { x: 0, z: 0 };
   private readonly _dropOut = { x: 0, z: 0 };
   private readonly _spawnPos = { x: 0, z: 0 };
@@ -399,10 +404,11 @@ export class RanchGame {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
+    this.ink = new SceneInk(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = CONFIG.rendering.toneMappingExposure;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, inActivity() ? 1.25 : 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -542,7 +548,7 @@ export class RanchGame {
 
     // Automatically restore saved ranch if present (unless ?fresh=1)
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    if (params?.get('fresh') !== '1') {
+    if (inActivity() || params?.get('fresh') !== '1') {
       const existingSave = readSaveFromStorage();
       if (existingSave) {
         this.applySaveData(existingSave);
@@ -579,6 +585,7 @@ export class RanchGame {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('beforeunload', this.onBeforeUnload);
     window.addEventListener('pagehide', this.onBeforeUnload);
+    if (inActivity()) document.addEventListener('visibilitychange',this.onActivityVisibility);
 
     this.applyDayNightLighting();
     if (autostart) {
@@ -3792,10 +3799,14 @@ export class RanchGame {
   }
 
   public saveGame(silent = false): boolean {
+    if(isVisiting()){
+      if(!silent) this.showToast('Visits are temporary.', 'info');
+      return false;
+    }
     const ok = writeSaveToStorage(this.buildSaveData());
     if (!silent) {
       this.audio.playUiClick();
-      this.showToast(ok ? 'Ranch progress saved!' : 'Could not save to browser storage.', 'action');
+      this.showToast(ok ? (inActivity() ? 'Saving ranch…' : 'Ranch progress saved!') : 'Could not save to browser storage.', 'action');
       this.emitHud();
     }
     return ok;
@@ -3817,6 +3828,10 @@ export class RanchGame {
     this.emitHud();
     return true;
   }
+
+  private onActivityVisibility = (): void => {
+    if(document.hidden && this.mode==='playing') this.saveGame(true);
+  };
 
   private onBeforeUnload = (): void => {
     if (this.mode !== 'title') {
@@ -4598,6 +4613,7 @@ export class RanchGame {
 
   public pauseGame(): void {
     if (this.mode !== 'playing') return;
+    if(inActivity()) this.saveGame(true);
     this.mode = 'paused';
     this.consoleOpen = false;
     this.activeModal = null;
@@ -4620,6 +4636,7 @@ export class RanchGame {
   }
 
   public returnToTitle(): void {
+    if(isVisiting()) { location.reload(); return; }
     this.audio.playUiClick();
     this.saveGame(true);
     this.mode = 'title';
@@ -4635,6 +4652,7 @@ export class RanchGame {
   }
 
   public restartRanch(): void {
+    if(isVisiting()) return;
     this.audio.playUiClick();
     clearSaveInStorage();
     this.drivingVehicle = null;
@@ -5740,6 +5758,8 @@ export class RanchGame {
       activeRenameAnimalStaying: renameAnimalTarget ? renameAnimalTarget.dogStaying : false,
       buildMenuOpen: this.buildMenuOpen,
       buildToolMode: this.buildToolMode,
+      sprintCharge: this.sprint.charge,
+      sprintExhausted: this.sprint.exhausted,
       buildGridMode: this.construction.gridMode,
       buildWorkerTier: this.buildWorkerTier,
       buildPaintWallColor: this.buildPaintWallColor,
@@ -6229,7 +6249,7 @@ export class RanchGame {
             this.audio.playHammerKnock();
             this.particles.burst(nearConstruct.x, 1.0, nearConstruct.z, 5, 0xe5b878, 1.8, 0.38);
           }
-        } else if (this.settings.controls.clickAndHoldMove && moveMag < 0.05) {
+        } else if (this.settings.controls.clickAndHoldMove && this.input.leftMouseHoldDuration >= 0.45 && moveMag === 0) {
           const hit = this.raycastPointerToGround();
           if (hit) {
             const dx = hit.x - this.player.x;
@@ -6256,18 +6276,19 @@ export class RanchGame {
       }
 
       const walkColliders = this.buildAllColliders(null);
+      const sprinting = this.sprint.step(dt, moveMag > 0.005 && this.input.isShiftHeld());
       const stepped = this.player.update(
         dt,
         this._moveDir.x,
         this._moveDir.z,
         moveMag,
-        intent.sprinting,
+        sprinting,
         walkColliders,
         3000,
         this.world.isRanchGateOpen()
       );
       if (stepped) {
-        this.audio.playFootstep(intent.sprinting);
+        this.audio.playFootstep(sprinting);
       }
 
       // First-person view: hide head/hat and keep player facing aligned with camera look yaw
@@ -6627,7 +6648,7 @@ export class RanchGame {
       }
     }
     this.autoSaveAccum += dt;
-    if (this.autoSaveAccum >= 60) {
+    if (this.autoSaveAccum >= (inActivity() ? 15 : 60)) {
       this.autoSaveAccum = 0;
       this.saveGame(true);
     }
@@ -6719,7 +6740,7 @@ export class RanchGame {
   }
 
   private renderFrame(): void {
-    this.renderer.render(this.scene, this.camera);
+    this.ink.render(this.renderer,this.scene,this.camera,this.settings.graphics.outlineStrength);
     this.lastDrawCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
     this.lastGeometries = this.renderer.info.memory.geometries;
@@ -6764,9 +6785,11 @@ export class RanchGame {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('beforeunload', this.onBeforeUnload);
     window.removeEventListener('pagehide', this.onBeforeUnload);
+    document.removeEventListener('visibilitychange',this.onActivityVisibility);
     this.audio.updateAmbience(false, 0);
     this.audio.updateEngine(false, 0, 0, 0, false);
     this.input.detach();
+    this.ink.dispose();
     this.selectionOutline.dispose();
     this.construction.dispose();
     this.trails.mesh.dispose();

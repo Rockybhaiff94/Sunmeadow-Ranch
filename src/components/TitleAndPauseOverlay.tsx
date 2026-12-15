@@ -1,3 +1,4 @@
+import {invite,visit,inActivity,isVisiting} from '../activity';
 import React from 'react';
 import { FolderOpen, Home, Play, RotateCcw, Save, Settings, Volume2 } from 'lucide-react';
 import type { HudSnapshot } from '../game/config';
@@ -27,6 +28,9 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
   onReturnTitle,
   onVolumeChange,
 }) => {
+  const [code,setCode]=React.useState('');
+  const [message,setMessage]=React.useState('');
+  const [busy,setBusy]=React.useState(false);
   // Let SettingsModal take clean focus when opened from Title or Pause
   if (hud.activeModal === 'settings') return null;
 
@@ -64,6 +68,24 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
                 Settings
               </button>
             </div>
+            {inActivity() && <div className="storybook-panel rounded-xl p-3 text-sm font-bold" onKeyDown={e=>e.stopPropagation()}>
+              <div className="flex gap-2 items-center flex-wrap">
+                <button disabled={!hud.hasSavedGame || busy} className="disabled:opacity-50" onClick={async()=>{
+                  setBusy(true);
+                  try {setMessage('10-minute visit code · '+await invite());}
+                  catch {setMessage('Save your ranch and try again.');}
+                  finally {setBusy(false);}
+                }}>Share ranch</button>
+                <input className="bg-white rounded-lg p-1 w-36 select-text" aria-label="Visit code" placeholder="Visit code" maxLength={12} value={code} onChange={e=>setCode(e.target.value)}/>
+                <button disabled={busy || code.trim().length!==12} className="disabled:opacity-50" onClick={async()=>{
+                  setBusy(true);
+                  try {await visit(code); onLoadGame();}
+                  catch {setMessage('Visit unavailable. Check the code or reconnect.');}
+                  finally {setBusy(false);}
+                }}>Visit</button>
+              </div>
+              <p className="select-text">{message || 'Visitors explore a temporary copy of your saved layout.'}</p>
+            </div>}
           </div>
 
           <div className="hidden sm:block">
@@ -145,7 +167,7 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
               Settings
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
+            {!isVisiting() && <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="btn-save-game"
@@ -176,19 +198,19 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
                 <FolderOpen className="w-4 h-4" />
                 Load
               </button>
-            </div>
+            </div>}
 
             <button
               type="button"
               data-testid="btn-new-game"
               onClick={(e) => {
                 e.currentTarget.blur();
-                onRestart();
+                if(isVisiting()) location.reload(); else onRestart();
               }}
               className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-2xl border-2 border-[#c8a577] bg-[#f6ebd3] hover:bg-[#ebd9b5] text-[#5c3d24] font-['Fredoka'] text-base font-semibold transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              New Game
+              {isVisiting() ? "Leave visit" : "New Game"}
             </button>
 
             <button

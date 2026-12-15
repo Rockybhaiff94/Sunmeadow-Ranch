@@ -114,6 +114,8 @@ const INITIAL_HUD: HudSnapshot = {
   activeRenameAnimalStaying: false,
   buildMenuOpen: false,
   buildToolMode: 'none',
+  sprintCharge: 1,
+  sprintExhausted: false,
   buildGridMode: 'normal',
   buildWorkerTier: 1,
   buildPaintWallColor: CONFIG.building.wallSwatches[0].hex,

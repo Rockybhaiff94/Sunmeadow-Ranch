@@ -546,22 +546,10 @@ export class PlayerController {
     let stepped = false;
     this.idleTime += dt;
 
-    // 1. Smooth velocity with acceleration & deceleration (no instant speed jumps)
-    const maxSpeed = sprinting ? CONFIG.player.runSpeed : CONFIG.player.walkSpeed;
-    const targetVx = magnitude > 0.005 ? moveDirX * maxSpeed * magnitude : 0;
-    const targetVz = magnitude > 0.005 ? moveDirZ * maxSpeed * magnitude : 0;
-    const accelRate =
-      magnitude > 0.005 ? CONFIG.player.acceleration : CONFIG.player.deceleration;
-
-    this.vx = dampScalar(this.vx, targetVx, accelRate, dt);
-    this.vz = dampScalar(this.vz, targetVz, accelRate, dt);
-
-    // Clamp tiny residual drift cleanly to zero
-    const rawVelLen = Math.hypot(this.vx, this.vz);
-    if (magnitude <= 0.005 && rawVelLen < 0.03) {
-      this.vx = 0;
-      this.vz = 0;
-    }
+    // Accelerate smoothly, but stop on the release frame.
+    const speed = (sprinting ? CONFIG.player.runSpeed : CONFIG.player.walkSpeed) * magnitude;
+    this.vx = magnitude > 0.005 ? dampScalar(this.vx, moveDirX * speed, CONFIG.player.acceleration, dt) : 0;
+    this.vz = magnitude > 0.005 ? dampScalar(this.vz, moveDirZ * speed, CONFIG.player.acceleration, dt) : 0;
 
     // 2. Single-pass sliding collision with skin width & organic clearing/gate corridor
     const stepX = this.vx * dt;
