@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "start": "npm run activity",
     "activity": "node --env-file-if-exists=.env activity-server.mjs",
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",

@@ -10,7 +10,7 @@ async function start(){
   createRoot(root).render(<App />);
 }
 start().catch(()=>{
-  root.textContent='Could not open the ranch. Check the Discord Activity configuration and reconnect. ';
+  root.textContent='The game files failed to load. Check the connection and try again. ';
   const retry=document.createElement('button');
   retry.textContent='Retry';
   retry.onclick=()=>location.reload();

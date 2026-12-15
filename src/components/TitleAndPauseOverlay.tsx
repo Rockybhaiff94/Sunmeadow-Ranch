@@ -1,4 +1,4 @@
-import {invite,visit,inActivity,isVisiting} from '../activity';
+import {invite,visit,hasCloudSession,isVisiting,temporaryActivity} from '../activity';
 import React from 'react';
 import { FolderOpen, Home, Play, RotateCcw, Save, Settings, Volume2 } from 'lucide-react';
 import type { HudSnapshot } from '../game/config';
@@ -68,7 +68,9 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
                 Settings
               </button>
             </div>
-            {inActivity() && <div className="storybook-panel rounded-xl p-3 text-sm font-bold" onKeyDown={e=>e.stopPropagation()}>
+            {temporaryActivity() && <button className="storybook-panel rounded-xl p-3 text-sm font-bold"
+              onClick={()=>location.reload()}>Retry Discord sign-in · resets temporary play</button>}
+            {hasCloudSession() && <div className="storybook-panel rounded-xl p-3 text-sm font-bold" onKeyDown={e=>e.stopPropagation()}>
               <div className="flex gap-2 items-center flex-wrap">
                 <button disabled={!hud.hasSavedGame || busy} className="disabled:opacity-50" onClick={async()=>{
                   setBusy(true);
@@ -178,7 +180,7 @@ export const TitleAndPauseOverlay: React.FC<TitleAndPauseOverlayProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl border-2 border-[#b89365] bg-[#f7edd6] hover:bg-[#ede0c0] text-[#4a301d] font-['Fredoka'] text-base font-semibold transition-colors cursor-pointer"
               >
                 <Save className="w-4 h-4 text-[#b8672b]" />
-                Save
+                {temporaryActivity() ? 'Save for session' : 'Save'}
               </button>
 
               <button

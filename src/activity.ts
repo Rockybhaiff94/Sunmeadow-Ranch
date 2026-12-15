@@ -8,6 +8,8 @@ let pending: Promise<void> | undefined;
 let visiting = false;
 let conflict = false;
 export const inActivity = () => profile !== undefined;
+export const hasCloudSession = () => !!session;
+export const temporaryActivity = () => inActivity() && !session;
 export const isVisiting = () => visiting;
 
 function notice(message:string){
@@ -28,7 +30,7 @@ async function api(path:string, method='GET',body?:unknown){
 
 export async function flush(){
   if(pending) return pending;
-  if(!dirty || visiting || conflict) return;
+  if(!session || !dirty || visiting || conflict) return;
   pending=(async()=>{
     try{
       while(dirty){
@@ -48,6 +50,7 @@ export async function flush(){
 }
 
 function changed(){
+  if(!session) return;
   if(!dirty) {
     dirty=true;
     queueMicrotask(()=>void flush());
@@ -69,21 +72,50 @@ export const ranchStorage={
   }
 };
 
+export async function openSession(clientId:string, sdk:Pick<import('@discord/embedded-app-sdk').DiscordSDK,'ready'|'commands'>){
+  let stage='Discord handshake timed out';
+  let timer:ReturnType<typeof setTimeout> | undefined;
+  async function limit<T>(work:Promise<T>,ms:number){
+    try {
+      return await Promise.race([work,new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Timeout')),ms);
+      })]);
+    } finally {clearTimeout(timer);}
+  }
+  try{
+    await limit(sdk.ready(),10000);
+    stage='Discord authorization unavailable';
+    const {code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:crypto.randomUUID(),prompt:'none',scope:['identify']}),60000);
+    stage='Save server unavailable';
+    const result=await api('session','POST',{code});
+    if(!result?.access_token || !result.session || !Number.isSafeInteger(result.revision) ||
+      !result.data || typeof result.data!=='object' || Array.isArray(result.data)) throw Error();
+    stage='Discord authentication failed';
+    if(!await limit(sdk.commands.authenticate({access_token:result.access_token}),15000)) throw Error();
+    session=result.session;
+    revision=result.revision;
+    profile=result.data;
+    window.addEventListener('online',()=>void flush());
+  }catch{
+    profile={};
+    return stage;
+  }
+}
+
 export async function connectActivity(){
   const embedded=location.hostname.endsWith('.discordsays.com') || new URLSearchParams(location.search).has('frame_id');
   if(!embedded) return;
+  profile={};
   const clientId=location.hostname.match(/^(\d+)\.discordsays\.com$/)?.[1] ?? import.meta.env.VITE_DISCORD_CLIENT_ID;
-  if(!clientId) throw Error('Discord Activity needs its application ID.');
-  const {DiscordSDK}=await import('@discord/embedded-app-sdk');
-  const sdk=new DiscordSDK(clientId);
-  await Promise.race([sdk.ready(),new Promise<never>((_,reject)=>window.setTimeout(()=>reject(Error('Discord unavailable')),20000))]);
-  const {code}=await sdk.commands.authorize({client_id:clientId,response_type:'code',state:crypto.randomUUID(),prompt:'none',scope:['identify']});
-  const result=await api('session','POST',{code});
-  if(!await sdk.commands.authenticate({access_token:result.access_token})) throw Error('Discord sign-in failed');
-  session=result.session;
-  revision=result.revision;
-  profile=result.data;
-  window.addEventListener('online',()=>void flush());
+  let reason:string|undefined;
+  try{
+    if(!clientId) reason='Missing Discord application ID';
+    else {
+      const {DiscordSDK}=await import('@discord/embedded-app-sdk');
+      reason=await openSession(clientId,new DiscordSDK(clientId));
+    }
+  }catch{ reason='Discord SDK unavailable'; }
+  if(reason) notice(reason+' · Temporary ranch · Progress lasts until you close or reload');
 }
 
 export async function invite(){

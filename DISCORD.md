@@ -1,5 +1,15 @@
 # Sunmeadow Ranch on Discord
 
+## If Discord opens a temporary ranch
+
+The temporary session uses memory only. Closing or retrying discards that session and leaves existing saves untouched. Sharing and visiting require a verified account.
+
+For persistent saves, deploy the project with `npm ci && npm run build` and start it with `npm start`. Map Discord's root path to that running Node service. Uploading only the dist folder lets the game load but leaves the sign-in endpoint unavailable. For development the Vite server forwards /api to the Activity service on port 3001.
+
+To check the mapping, send a POST with an empty JSON object to /api/session. A configured server returns 400 for the missing code. A 503 response with discord_unconfigured indicates missing server credentials. HTML or 404 indicates that the request did not reach the Activity service. Never put the client secret in a VITE_ variable.
+
+## Setup
+
 Use one Node.js 24 or newer server with a persistent writable volume. The same server serves the production build, exchanges Discord authorization codes and stores ranches in SQLite. Keep the database outside dist and back it up. The local browser game continues using its original storage.
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Enable Activities and desktop support. Under OAuth2 add the placeholder redirect `https://127.0.0.1` as in [Discord’s Activity guide](https://docs.discord.com/developers/activities/building-an-activity).

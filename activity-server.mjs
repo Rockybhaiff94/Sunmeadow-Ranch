@@ -4,7 +4,13 @@ import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export function activityServer({clientId,secret,file,request=fetch}) {
-  if (!clientId || !secret) throw Error('Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET');
+  if (!clientId || !secret) {
+    console.warn('Temporary play only. Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET to enable account saves.');
+    const guest = express();
+    guest.use('/api',(_req,res)=>res.status(503).json({error:'discord_unconfigured'}));
+    guest.use(express.static('dist'));
+    return guest;
+  }
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE IF NOT EXISTS ranches (owner TEXT PRIMARY KEY, revision INTEGER, data TEXT)');
   const sessions = new Map(), invites = new Map();

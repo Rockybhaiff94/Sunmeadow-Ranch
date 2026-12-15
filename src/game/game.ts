@@ -1,5 +1,5 @@
 import {SceneInk} from './sceneInk';
-import {inActivity,isVisiting} from '../activity';
+import {inActivity,isVisiting,temporaryActivity} from '../activity';
 import { SprintMeter } from './sprint';
 import {buildPrice,salvageCash,upgradePrice} from './buildPrices';
 import { SelectionOutline, pickEditable, nearbyEditable } from './selection';
@@ -3806,7 +3806,7 @@ export class RanchGame {
     const ok = writeSaveToStorage(this.buildSaveData());
     if (!silent) {
       this.audio.playUiClick();
-      this.showToast(ok ? (inActivity() ? 'Saving ranch…' : 'Ranch progress saved!') : 'Could not save to browser storage.', 'action');
+      this.showToast(ok ? (temporaryActivity() ? 'Saved for this session only' : inActivity() ? 'Saving ranch…' : 'Ranch progress saved!') : 'Could not save ranch.', 'action');
       this.emitHud();
     }
     return ok;
