@@ -27,7 +27,9 @@ async function api(path:string, method='GET',body?:unknown){
     body:payload,keepalive:!!payload && new Blob([payload]).size<60000,signal:AbortSignal.timeout(20000)});
   if(!response.ok){
     if(path==='ranch' && [409,401,413,400].includes(response.status)) conflict=true;
-    throw Error('Activity request failed');
+    const errPayload=await response.json().catch(()=>null) as {error?:unknown} | null;
+    const detail=typeof errPayload?.error==='string' ? errPayload.error : '';
+    throw Object.assign(Error('Activity request failed'),{code:response.status,detail});
   }
   return response.json();
 }
@@ -89,7 +91,18 @@ export async function openSession(clientId:string, sdk:Pick<import('@discord/emb
   try{
     await limit(sdk.ready(),20000);
     stage='Discord authorization unavailable';
-    const {code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:'',prompt:'none',scope:['identify']}),120000);
+    let code:string;
+    try{
+      ({code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:'',prompt:'none',scope:['identify']}),120000));
+    }catch(authError){
+      const authCode=(authError as {code?:number})?.code;
+      const authMsg=typeof (authError as {message?:unknown})?.message==='string' ? (authError as {message:string}).message : '';
+      // If silent authorize (prompt: 'none') fails for missing consent/prompt handling, fall back to interactive prompt.
+      if(authCode!==5000 || /redirect_uri|invalid_client|unauthorized_client|invalid_scope|access_denied|cancel|declin|reject/i.test(authMsg)){
+        throw authError;
+      }
+      ({code}=await limit(sdk.commands.authorize({client_id:clientId,response_type:'code',state:'',scope:['identify']}),120000));
+    }
     stage='Save server unavailable';
     const result=await api('session','POST',{code});
     if(!result?.access_token || !result.session || !Number.isSafeInteger(result.revision) ||
@@ -103,8 +116,14 @@ export async function openSession(clientId:string, sdk:Pick<import('@discord/emb
     window.addEventListener('online',()=>void flush());
   }catch(error){
     profile??={};
-    const code=(error as {code?:number})?.code;
-    if(Number.isInteger(code)) return stage+' ('+code+')';
+    const err=error as {code?:number;message?:unknown;detail?:unknown};
+    const code=err?.code;
+    const rawDetail=typeof err?.detail==='string' ? err.detail.trim()
+      : (Number.isInteger(code) && typeof err?.message==='string' ? err.message.trim() : '');
+    if(code===5000 && /redirect_uri/i.test(rawDetail)){
+      return stage+' (5000: add https://127.0.0.1 under OAuth2 Redirects in Discord Developer Portal)';
+    }
+    if(Number.isInteger(code)) return rawDetail ? `${stage} (${code}: ${rawDetail})` : `${stage} (${code})`;
     return stage;
   }
 }

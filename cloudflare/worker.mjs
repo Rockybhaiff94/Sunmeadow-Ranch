@@ -20,16 +20,25 @@ async function discord(req,env,now){
   const body=await req.json().catch(()=>null);
   if(!body || typeof body.code!=='string' || !body.code || body.code.length>512) return fail(400,'missing_code');
   const auth=await fetch('https://discord.com/api/oauth2/token',{
-    method:'POST',body:new URLSearchParams({client_id:env.DISCORD_CLIENT_ID,
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({client_id:env.DISCORD_CLIENT_ID,
       client_secret:env.DISCORD_CLIENT_SECRET,grant_type:'authorization_code',code:body.code}),
     signal:AbortSignal.timeout(10000)
   });
-  if(!auth.ok) return fail(401,'exchange_failed');
+  if(!auth.ok) {
+    const err=await auth.json().catch(()=>null);
+    console.error(JSON.stringify({event:'discord_exchange_failed',status:auth.status,error:err?.error,description:err?.error_description}));
+    return fail(401,'exchange_failed');
+  }
   const {access_token,expires_in}=await auth.json();
   const user=await fetch('https://discord.com/api/v10/users/@me',{
     headers:{Authorization:'Bearer '+access_token},signal:AbortSignal.timeout(10000)
   });
-  if(!user.ok) return fail(401,'identity_failed');
+  if(!user.ok) {
+    console.error(JSON.stringify({event:'discord_identity_failed',status:user.status}));
+    return fail(401,'identity_failed');
+  }
   const {id}=await user.json();
   if(!/^\d{1,20}$/.test(id)) return fail(401,'invalid_identity');
   const owner='discord:'+id,session=random(),db=env.DB;
@@ -119,6 +128,9 @@ async function route(req,env){
 export default {
   async fetch(req,env){
     try {return await route(req,env);}
-    catch {return fail(500,'service_unavailable');}
+    catch (err) {
+      console.error(JSON.stringify({event:'worker_error',error:err instanceof Error?err.message:String(err)}));
+      return fail(500,'service_unavailable');
+    }
   }
 };
