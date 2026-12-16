@@ -72,8 +72,8 @@ export const RanchTitleLockup: React.FC = () => (
         fill="#4a2e1a"
         fontFamily="Fraunces, Fredoka, Georgia, serif"
         fontWeight="700"
-        fontSize="35"
-        letterSpacing="1.2"
+        fontSize="36"
+        letterSpacing=".8"
       >
         SUNMEADOW
       </text>
@@ -85,7 +85,7 @@ export const RanchTitleLockup: React.FC = () => (
         fontFamily="Nunito, sans-serif"
         fontWeight="800"
         fontSize="12"
-        letterSpacing="5.2"
+        letterSpacing="4.2"
       >
         STORYBOOK RANCH
       </text>

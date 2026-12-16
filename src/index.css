@@ -1,8 +1,12 @@
 @import "tailwindcss";
+@theme {
+  --font-sans: 'Nunito', system-ui, sans-serif;
+  --font-display: 'Fredoka', sans-serif;
+}
 @font-face {
   font-family: 'Nunito';
   src: url('@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2') format('woff2');
-  font-weight: 300 700;
+  font-weight: 300 1000;
   font-display: swap;
 }
 @font-face {
@@ -41,7 +45,10 @@
 }
 
 .font-storybook {
-  font-family: 'Fraunces', 'Fredoka', Georgia, serif;
+  font-family: 'Fraunces', Georgia, serif;
+  font-optical-sizing: auto;
+  letter-spacing: .012em;
+  line-height: 1.22;
 }
 
 /* Warm cream parchment panel with hand-inked brown border & soft shadow (zero backdrop-filter) */
