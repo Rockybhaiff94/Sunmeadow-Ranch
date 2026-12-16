@@ -54,6 +54,7 @@ export interface InputFrameEvents {
  * - X drops held item during normal play, or cycles Grid Snap during Build placement.
  */
 export class InputManager {
+  insideCottage = () => false;
   public readonly keysDown = new Set<string>();
   public readonly stick: VirtualStickState = createVirtualStick();
   public readonly keyboardRamp: KeyboardRampState = createKeyboardRamp();
@@ -445,6 +446,15 @@ export class InputManager {
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
     const kb = this.controls.keybinds;
+    if (this.insideCottage()) {
+      if (!e.repeat) {
+        if (code === 'Escape') this.pending.closeActiveUi = true;
+        else if (code === kb.interact) this.pending.interactE = true;
+        else this.keysDown.add(code);
+      }
+      if (code.startsWith('Arrow')) e.preventDefault();
+      return;
+    }
 
     // Ignore keys while user is rebinding a key in Settings
     if (document.body.dataset.rebinding === 'true') {

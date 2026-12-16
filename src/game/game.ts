@@ -42,6 +42,7 @@ import {
 import { createMaterialLibrary, type MaterialLibrary } from './materials';
 import { RanchWorld, type GroundItemEntity, type SpawnedWorldObject } from './world';
 import { PlayerController } from './player';
+import { CottageRoom } from './cottage';
 import { NpcAgent, type NpcSpec } from './npc';
 import { InputManager } from './input';
 import {
@@ -229,6 +230,7 @@ export class RanchGame {
   private readonly trails: Footpaths;
   private readonly weather: WeatherSystem;
   private readonly player: PlayerController;
+  private cottage?: CottageRoom;
   private readonly particles: ParticlePool;
   private readonly input: InputManager;
   private readonly inventory: InventorySystem;
@@ -934,6 +936,17 @@ export class RanchGame {
       },
     });
 
+    this.interactables.register({
+      id:'starter-cottage', type:'sign', x:0,y:2.2,z:-4.1,radius:2,priority:4,
+      label:'Ranch house',actionHint:'Press E to enter',enabled:true,
+      onInteract:()=>{
+        if(this.isAnyBuildModeActive() || this.buildMenuOpen || this.drivingVehicle) return;
+        this.cottage ??= new CottageRoom(this.mats);
+        this.cottage.enter();
+        this.input.insideCottage=()=>this.activeModal==='cottage';
+        this.openModal('cottage');
+      }
+    });
     for(const d of CITY_BUILDINGS){
       if (d.id === 'town_hall') {
         this.interactables.register({id:'city-town_hall', type:'sign',x:d.doorX,z:d.doorZ,y:2.5,
@@ -5804,6 +5817,18 @@ export class RanchGame {
 
   private stepSimulation(dt: number): void {
     const events = this.input.consumeEvents();
+    if(this.activeModal==='cottage' && this.cottage){
+      if(events.interactE && this.cottage.useStairs()) return;
+      if(events.closeActiveUi || (events.interactE && this.cottage.atDoor())){
+        this.closeModal();
+        return;
+      }
+      const keys=this.input.keysDown, kb=this.settings.controls.keybinds;
+      const held=(key:string,arrow:string)=>Number(keys.has(key)||keys.has(arrow));
+      this.cottage.step(dt,held(kb.moveRight,'ArrowRight')-held(kb.moveLeft,'ArrowLeft'),
+        held(kb.moveBack,'ArrowDown')-held(kb.moveForward,'ArrowUp'));
+      return;
+    }
 
     if (events.toggleDebug) this.toggleDebug();
     if (events.toggleConsole) this.toggleConsole();
@@ -6742,6 +6767,11 @@ export class RanchGame {
   }
 
   private renderFrame(): void {
+    if(this.activeModal==='cottage' && this.cottage){
+      this.cottage.fit(this.camera.aspect);
+      this.renderer.render(this.cottage.scene,this.cottage.camera);
+      return;
+    }
     if(inActivity() && performance.now()-this.shadowFrameMs>=32){
       this.renderer.shadowMap.needsUpdate=true;
       this.shadowFrameMs=performance.now();

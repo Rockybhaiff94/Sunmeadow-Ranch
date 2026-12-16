@@ -217,6 +217,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
   }, [hud.activeModal, hud.activeRenameAnimalId, hud.activeRenameAnimalName, hud.craftingStationKind]);
 
   if (hud.mode !== 'playing' || !hud.activeModal) return null;
+  if (hud.activeModal === 'cottage') return (
+    <div className="fixed right-2 top-2 z-40 flex gap-2">
+      <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">Interact by stairs to change floors</span>
+      <button data-ui-interactive="true" title="Walk with WASD or arrows. Interact at the door to leave."
+        className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821] hover:brightness-110" onClick={onClose}>Exit · Esc</button>
+    </div>
+  );
 
   const handleDrop = (targetKind: ContainerKind, targetIndex: number) => {
     if (!dragging) return;

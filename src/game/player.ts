@@ -541,7 +541,8 @@ export class PlayerController {
     sprinting: boolean,
     colliders: readonly Collider[],
     playableRadius: number,
-    gateOpen = false
+    gateOpen = false,
+    collisionRadius: number = CONFIG.player.radius
   ): boolean {
     let stepped = false;
     this.idleTime += dt;
@@ -564,7 +565,7 @@ export class PlayerController {
         prevZ,
         stepX,
         stepZ,
-        CONFIG.player.radius,
+        collisionRadius,
         colliders,
         playableRadius,
         this.moveOut,

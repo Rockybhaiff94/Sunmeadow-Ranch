@@ -99,7 +99,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     return () => window.clearTimeout(id);
   }, [hud.coinDeltaSeq, hud.coinDelta]);
 
-  if (hud.mode !== 'playing' || hud.activeModal === 'inventory') return null;
+  if (hud.mode !== 'playing' || hud.activeModal === 'inventory' || hud.activeModal === 'cottage') return null;
 
   const moving=!!(hud.buildPlacement?.isMoving || hud.placement?.isMoving);
   const editTools=!hud.selectedBuildingInfo && !hud.buildMenuOpen && !hud.activeModal && !hud.driving &&

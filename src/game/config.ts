@@ -235,6 +235,7 @@ export type ActiveModal =
   | 'land_buy'
   | 'land_map'
   | 'model_viewer'
+  | 'cottage'
   | 'dealer'
   | 'trailer'
   | 'animals'
