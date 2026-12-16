@@ -4,11 +4,35 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function legalCleanUrls() {
+  const routes = new Set(['/legal', '/terms', '/privacy']);
+  const rewrite = (req: { url?: string }, _res: unknown, next: () => void) => {
+    if (req.url) {
+      const [pathname, query] = req.url.split('?');
+      const clean = pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+      if (routes.has(clean)) {
+        req.url = `${clean}.html${query ? `?${query}` : ''}`;
+      }
+    }
+    next();
+  };
+  return {
+    name: 'legal-clean-urls',
+    configureServer(server: { middlewares: { use: (fn: typeof rewrite) => void } }) {
+      server.middlewares.use(rewrite);
+    },
+    configurePreviewServer(server: { middlewares: { use: (fn: typeof rewrite) => void } }) {
+      server.middlewares.use(rewrite);
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      legalCleanUrls(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -28,6 +52,16 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          legal: path.resolve(__dirname, 'legal.html'),
+          terms: path.resolve(__dirname, 'terms.html'),
+          privacy: path.resolve(__dirname, 'privacy.html'),
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

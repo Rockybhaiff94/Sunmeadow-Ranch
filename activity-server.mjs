@@ -8,7 +8,7 @@ export function activityServer({clientId,secret,file,request=fetch}) {
     console.warn('Temporary play only. Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET to enable account saves.');
     const guest = express();
     guest.use('/api',(_req,res)=>res.status(503).json({error:'discord_unconfigured'}));
-    guest.use(express.static('dist'));
+    guest.use(express.static('dist', { extensions: ['html'] }));
     return guest;
   }
   const db = new DatabaseSync(file);
@@ -81,7 +81,7 @@ export function activityServer({clientId,secret,file,request=fetch}) {
       res.json(layout);
     } catch {res.sendStatus(404)}
   });
-  app.use(express.static('dist'));
+  app.use(express.static('dist', { extensions: ['html'] }));
   app.locals.close = ()=>db.close();
   return app;
 }
