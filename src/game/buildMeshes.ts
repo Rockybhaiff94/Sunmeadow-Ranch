@@ -1,3 +1,4 @@
+import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import type { MaterialLibrary } from './materials';
 import type { StageAnimStyle } from './buildLogic';
@@ -122,6 +123,91 @@ export function buildRoadStraight(
   return g;
 }
 
+// Low-poly river stones with sloping shoulders and broad, flat walking faces.
+export function buildRiverPath(mats:MaterialLibrary, slabs:boolean){
+  const g=new THREE.Group();
+  tagPart(g,mats.geo.box(3,.064,3),mats.cliffEarth,0,.032,0,0,'grade');
+  const palette=[0x99938c,0xb6aa94,0x807e7b,0xa69885];
+  for(let shade=0;shade<(slabs?2:4);shade++){
+    const geo=mats.geo.custom('river-set-'+slabs+'-'+shade,()=>{
+      const pieces:THREE.BufferGeometry[]=[];
+      const rows=slabs?2:6;
+      for(let row=0;row<rows;row++){
+        const count=slabs?1:5+row%2;
+        for(let col=0;col<count;col++){
+          if((col+row*3)%(slabs?2:4)!==shade)continue;
+          const seed=row*11+col*17;
+          const rock=new THREE.CylinderGeometry(.84,1,.105,slabs?14:10);
+          rock.rotateY(seed*.7);
+          rock.scale((1.43+.05*Math.sin(seed))/count,1,(1.42+.06*Math.cos(seed))/rows);
+          rock.translate(3*(col+.5)/count-1.5,.0,3*(row+.5)/rows-1.5);
+          pieces.push(rock);
+        }
+      }
+      const batch=mergeGeometries(pieces);
+      pieces.forEach(piece=>piece.dispose());
+      return batch;
+    });
+    tagPart(g,geo,mats.getFlatMaterial(palette[shade],.94),0,.084,0,1+shade%2,'grade');
+  }
+  return g;
+}
+
+// Soil collects in the joints and tapers over the outer faces of inset paving.
+export function preparePathEdges(g:THREE.Group,mats:MaterialLibrary,id:string){
+  const circle=id==='stone_circle';
+  const height=['dirt_path','gravel_road','paved_road','road_corner','road_junction'].includes(id) ? .105 : circle ? .146 : .136;
+  const edges=new THREE.Group();
+  edges.name='Earth in joints';
+  const geo=mats.geo.custom('path-wash-'+id,()=>{
+    const pieces:THREE.BufferGeometry[]=[];
+    const scatter=(x:number,z:number,angle:number,size:number)=>{
+      const mud=new THREE.CylinderGeometry(.32,1,.052,7);
+      mud.scale(size,1,size*.73);
+      mud.rotateY(angle);
+      mud.translate(x,height-.021,z);
+      pieces.push(mud);
+    };
+    if(id==='twin_slabs'||id==='river_cobbles'){
+      const rows=id==='twin_slabs'?2:6;
+      for(let row=0;row<rows;row++){
+        const count=rows===2?1:5+row%2;
+        for(let col=0;col<count;col++){
+          const seed=row*11+col*17;
+          const spots=rows===2?24:3;
+          for(let k=0;k<spots;k++){
+            const a=seed+k*2*Math.PI/spots+.13*Math.cos(k*5);
+            const x=3*(col+.5)/count-1.5+1.23*Math.cos(a)/count;
+            const z=3*(row+.5)/rows-1.5+1.23*Math.sin(a)/rows;
+            scatter(x,z,a,(rows===2 ? .13 : .06)*(1+.38*Math.cos(a*7)));
+          }
+        }
+      }
+    }else{
+      for(let i=0;i<64;i++){
+        const a=i*Math.PI/32, r=1.43+.055*Math.cos(5*i);
+        const t=-1.4+2.8*(i%16)/15;
+        const dx=circle?Math.sin(a):[0,1,0,-1][i>>4];
+        const dz=circle?Math.cos(a):[1,0,-1,0][i>>4];
+        scatter(dx*r+(circle?0:dz*t),dz*r-(circle?0:dx*t),a,.13+.075*Math.sin(i*13));
+      }
+    }
+    const merged=mergeGeometries(pieces);
+    pieces.forEach(p=>p.dispose());
+    return merged;
+  });
+  tagPart(edges,geo,mats.getFlatMaterial(0x99734b,1),0,0,0,1,'grade',undefined,false,true);
+  edges.visible=false;
+  g.add(edges);
+  g.userData.inset=height-.029;
+}
+
+export function setPathEdges(g:THREE.Group,blended:boolean){
+  const edges=g.getObjectByName('Earth in joints');
+  if(edges)edges.visible=blended;
+  return blended ? -(g.userData.inset??0) : 0;
+}
+
 export function buildStonePath(mats: MaterialLibrary, circle: boolean): THREE.Group {
   const g = new THREE.Group();
   const {geo} = mats;
@@ -139,12 +225,20 @@ export function buildStonePath(mats: MaterialLibrary, circle: boolean): THREE.Gr
     }
   } else {
     tagPart(g,geo.box(3,0.075,3),mats.stoneDark,0,0.035,0,0,'grade');
-    for (let row=0;row<6;row++) {
-      const n = 3 + row%2;
-      for (let i=0;i<n;i++) {
-        tagPart(g,geo.box(3/n-0.034,0.075,0.465),stone[(row+i)%3],
-          -1.5+(i+0.5)*3/n,0.098,-1.25+row*0.5,1+row%2,'grade');
-      }
+    // Batch stones by construction stage and material while retaining a pickable road section.
+    for(let parity=0;parity<2;parity++)for(let color=0;color<3;color++){
+      const blocks=geo.custom('flagstone-'+parity+'-'+color,()=>{
+        const parts:THREE.BufferGeometry[]=[];
+        for(let row=parity;row<6;row+=2){
+          const n=3+parity;
+          for(let i=0;i<n;i++)if((row+i)%3===color)
+            parts.push(geo.box(3/n-.034,.075,.465).clone().translate(-1.5+(i+.5)*3/n,0,-1.25+row*.5));
+        }
+        const merged=mergeGeometries(parts);
+        for(const part of parts)part.dispose();
+        return merged;
+      });
+      tagPart(g,blocks,stone[color],0,.098,0,1+parity,'grade');
     }
   }
   return g;

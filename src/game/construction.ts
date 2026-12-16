@@ -1,3 +1,4 @@
+import {preparePathEdges,setPathEdges} from './buildMeshes';
 import {buildPrice} from './buildPrices';
 import { getTerrainHeight } from './terrain';
 import { followGrade } from './followGrade';
@@ -56,6 +57,7 @@ function scalePath(model: THREE.Group, def: BuildCatalogItem, bounce = 1) {
 }
 
 export interface SerializedBuiltSite {
+  blended?: boolean;
   pathSize?: PathSize;
   instanceId: string;
   buildId: string;
@@ -93,6 +95,7 @@ interface ActiveWorker {
 }
 
 export interface BuiltSite {
+  blended?: boolean;
   instanceId: string;
   buildId: string;
   def: BuildCatalogItem;
@@ -326,11 +329,16 @@ export class ConstructionManager {
     return this.gridMode;
   }
 
+  public blended=true;
   public pathSize?: PathSize;
 
   get placementDefinition() {
     if (!this.activeBuildId) return null;
     return pathDefinition(BUILD_CATALOG[this.activeBuildId], this.pathSize);
+  }
+
+  get canBlend(){
+    return this.canResize || this.activeBuildId==='road_corner' || this.activeBuildId==='road_junction';
   }
 
   get canResize() {
@@ -372,6 +380,8 @@ export class ConstructionManager {
     this.lineSegments = [];
 
     const ghost = def.build(this.mats);
+    this.blended=movingSiteId?!!this.sites.find(s=>s.instanceId===movingSiteId)?.blended:true;
+    if(this.canBlend)preparePathEdges(ghost,this.mats,buildId);
     if (this.canResize && movingSiteId) {
       this.pathSize = {width:def.size.width,depth:def.size.depth};
       scalePath(ghost,def);
@@ -425,7 +435,9 @@ export class ConstructionManager {
     this.clearLinePreview();
   }
 
+  private previewKey="";
   private clearLinePreview(): void {
+    this.previewKey="";
     while (this.linePreviewGroup.children.length > 0) {
       this.linePreviewGroup.remove(this.linePreviewGroup.children[0]);
     }
@@ -579,13 +591,15 @@ export class ConstructionManager {
 
     if (this.lineStart && isLineCapable) {
       if (this.ghostMesh) this.ghostMesh.visible = false;
+      for(const [mesh,original] of this.previewMaterials)mesh.material=original;
       if (this.ghostFootprint) this.ghostFootprint.visible = false;
       this.rebuildLinePreviewVisual(ghostMat);
     } else {
       this.clearLinePreview();
       if (this.ghostMesh) {
         this.ghostMesh.visible = true;
-        this.ghostMesh.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ) + 0.03, this.cursorZ);
+        const lift=this.canBlend?setPathEdges(this.ghostMesh,this.blended):.03;
+        this.ghostMesh.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ)+lift, this.cursorZ);
         this.ghostMesh.rotation.y = this.rotationY;
         if (def.isRoad || def.isFence || def.id === 'farm_plot') followGrade(this.ghostMesh);
         for (const [mesh, original] of this.previewMaterials) {
@@ -610,6 +624,7 @@ export class ConstructionManager {
       rotationDeg: Math.round((this.rotationY * 180) / Math.PI) % 360,
       gridMode: this.gridMode,
       canResize: this.canResize,
+      blended: this.canBlend ? this.blended : undefined,
       pathSize: this.pathSize,
       isLineMode: isLineCapable,
       lineStarted: this.lineStart !== null,
@@ -630,10 +645,23 @@ export class ConstructionManager {
   }
 
   private rebuildLinePreviewVisual(mat: THREE.Material): void {
+    const key=JSON.stringify([this.lineSegments,this.placementValid,this.blended]);
+    if(key===this.previewKey)return;
     this.clearLinePreview();
+    this.previewKey=key;
     for (const seg of this.lineSegments) {
       const def = BUILD_CATALOG[seg.buildId];
       if (!def) continue;
+      if(this.canResize && this.placementValid && this.ghostMesh){
+        const piece=seg.buildId===this.activeBuildId?this.ghostMesh.clone():def.build(this.mats);
+        if(seg.buildId!==this.activeBuildId)preparePathEdges(piece,this.mats,seg.buildId);
+        piece.visible=true;
+        piece.position.set(seg.x,getTerrainHeight(seg.x,seg.z)+setPathEdges(piece,this.blended),seg.z);
+        piece.rotation.y=seg.rotationY;
+        followGrade(piece);
+        this.linePreviewGroup.add(piece);
+        continue;
+      }
       const box = new THREE.Mesh(
         this.mats.geo.box(def.size.width * 0.94, Math.max(0.24, def.size.height * 0.7), def.size.depth * 0.94),
         mat
@@ -648,6 +676,37 @@ export class ConstructionManager {
   /**
    * Spawns a new construction site (or instant completed building if `instant` is true).
    */
+  // Seed only on a new ranch or the first migration from scenery-only roads.
+  // Subsequent loads restore surviving pieces exactly like player-built paths.
+  public seedPaving(blocked:(x:number,z:number,w:number,d:number)=>boolean=()=>false) {
+    const add=(x:number,z:number,width:number,depth:number)=>{
+      const instanceId='paving_'+x+'_'+z;
+      if(blocked(x,z,width,depth) || this.sites.some(site=>{
+        if(site.instanceId===instanceId)return true;
+        const c=Math.abs(Math.cos(site.rotationY)),s=Math.abs(Math.sin(site.rotationY));
+        const size=site.def.size;
+        return Math.abs(site.x-x)*2<width+size.width*c+size.depth*s-.02 &&
+          Math.abs(site.z-z)*2<depth+size.depth*c+size.width*s-.02;
+      }))return;
+      this.spawnSite('stone_road',x,z,0,{instanceId,instant:true,workerCount:0,pathSize:{width,depth}});
+    };
+    // Leave the cross streets flush with the edges of the main drive.
+    add(0,-2.5,2,3);
+    for(let z=1;z<43;z+=4)add(0,z,2,4);
+    for(const side of [-1,1])for(const x of [2.5,5.5,8.5])
+      add(x*side,side===1?3.5:-2,3,1);
+  }
+
+  public pavedAt(x:number,z:number,pad=0){
+    return this.sites.some(site=>{
+      if(!site.def.isRoad)return false;
+      const dx=x-site.x,dz=z-site.z,c=Math.cos(site.rotationY),s=Math.sin(site.rotationY);
+      const u=(dx*c-dz*s)/(site.def.size.width/2+pad);
+      const v=(dx*s+dz*c)/(site.def.size.depth/2+pad);
+      return site.buildId==='stone_circle'?u*u+v*v<=1:Math.max(Math.abs(u),Math.abs(v))<=1;
+    });
+  }
+
   public spawnSite(
     buildId: string,
     x: number,
@@ -655,6 +714,7 @@ export class ConstructionManager {
     rotationY: number,
     options: {
       pathSize?: PathSize;
+      blended?: boolean;
       workerCount: number;
       instant?: boolean;
       wallColor?: number;
@@ -688,6 +748,10 @@ export class ConstructionManager {
       applyBuildingColors(modelGroup, wallColor, roofColor, this.mats);
     }
     if (def.isRoad) scalePath(modelGroup, def);
+    if(def.placementStyle==='road_line'||['stone_circle','road_corner','road_junction'].includes(def.id)){
+      preparePathEdges(modelGroup,this.mats,buildId);
+      modelGroup.position.y=setPathEdges(modelGroup,!!options.blended);
+    }
     root.add(modelGroup);
 
     // Collect staged parts
@@ -714,6 +778,7 @@ export class ConstructionManager {
     const progress = isComplete ? 1 : Math.max(0, Math.min(0.99, options.initialProgress ?? 0.02));
 
     const site: BuiltSite = {
+      blended: options.blended,
       instanceId,
       buildId,
       def,
@@ -888,9 +953,13 @@ export class ConstructionManager {
     return true;
   }
 
-  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number, pathSize?: PathSize): boolean {
+  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number, pathSize?: PathSize, blended?:boolean): boolean {
     const site = this.sites.find((s) => s.instanceId === instanceId);
     if (!site || site.status === 'demolishing') return false;
+    if(blended!==undefined && site.def.isRoad){
+      site.blended=blended;
+      site.modelGroup.position.y=setPathEdges(site.modelGroup,blended);
+    }
     if (pathSize && site.def.isRoad) {
       site.def = pathDefinition(BUILD_CATALOG[site.buildId], pathSize);
       scalePath(site.modelGroup,site.def);
@@ -1398,6 +1467,7 @@ export class ConstructionManager {
       .map((s) => ({
         instanceId: s.instanceId,
         buildId: s.buildId,
+        blended:s.blended,
         pathSize: s.def !== BUILD_CATALOG[s.buildId] ? {width:s.def.size.width,depth:s.def.size.depth} : undefined,
         x: Number(s.x.toFixed(2)),
         z: Number(s.z.toFixed(2)),
@@ -1420,6 +1490,7 @@ export class ConstructionManager {
       this.spawnSite(item.buildId, item.x, item.z, item.rotationY, {
         instanceId: item.instanceId,
         pathSize: item.pathSize,
+        blended:item.blended,
         workerCount: item.workerCount ?? 1,
         status: item.status === 'complete' ? 'complete' : 'constructing',
         initialProgress: item.progress ?? 1,

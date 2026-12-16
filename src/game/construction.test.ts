@@ -133,3 +133,102 @@ test('livestock structures share picking, preserve identity on move and can be r
   m.removePlaced(moved);
   assert.equal(m.serializeAll().length,0);
 });
+
+test('starter flagstones are editable and a removed section stays absent after loading',()=>{
+  const manager=createManager();
+  manager.seedPaving();
+  const count=manager.sites.length;
+  manager.seedPaving();
+  assert.equal(manager.sites.length,count);
+  for(let z=-3.99;z<=42.5;z+=.1)assert.ok(manager.pavedAt(0,z));
+  assert.equal(manager.pavedAt(0,43.2),false);
+  const ray=new THREE.Raycaster(new THREE.Vector3(0,6,5),new THREE.Vector3(0,-1,0));
+  const section=pickEditable(manager.sites,ray)!;
+  assert.equal(section.buildId,'stone_road');
+  assert.ok(manager.startDemolish(section.instanceId));
+  manager.deserialize(manager.serialize());
+  assert.equal(manager.pavedAt(0,5),false);
+  assert.ok(manager.pavedAt(0,9));
+  manager.spawnSite('dirt_path',0,5,0,{instant:true,workerCount:0,pathSize:{width:2,depth:4}});
+  assert.ok(manager.pavedAt(0,5));
+});
+
+import {ANIMAL_STRUCTURES,type StructureTypeId} from './animalLogic';
+import {getTerrainHeight} from './terrain';
+
+test('all construction blueprints move, rotate and retain their new transform on reload',()=>{
+  const manager=createManager();
+  const defs=BUILD_CATALOG_LIST.filter(d=>d.id!=='farm_plot');
+  for(const def of defs){
+    manager.clearAll();
+    const site=manager.spawnSite(def.id,0,0,0,{instant:true,workerCount:0})!;
+    // Pick a visible face, including narrow poles and hollow fence sections.
+    site.root.updateWorldMatrix(true,true);
+    let picked=false;
+    site.modelGroup.traverseVisible(obj=>{
+      if(picked || !(obj instanceof THREE.Mesh) || obj.userData.isStorybookOutline)return;
+      const box=new THREE.Box3().setFromObject(obj);
+      const mid=box.getCenter(new THREE.Vector3());
+      const ray=new THREE.Raycaster(new THREE.Vector3(mid.x,box.max.y+10,mid.z),new THREE.Vector3(0,-1,0));
+      picked=pickEditable(manager.sites,ray)===site;
+    });
+    assert.ok(picked,'mesh picking '+def.id);
+    manager.startPlacement(def.id,site.instanceId);
+    manager.rotatePlacement(1,false);
+    const state=manager.updatePlacementCursor(120,210,{...context,playableRadius:Infinity},false)!;
+    assert.ok(state.valid,def.id+' '+state.reason);
+    const rot=manager.rotationY;
+    assert.ok(manager.relocateSite(site.instanceId,120,210,rot,manager.pathSize),def.id);
+    manager.cancelPlacement();
+    manager.deserialize(manager.serialize());
+    const copy=manager.sites[0];
+    assert.equal(copy.instanceId,site.instanceId);
+    assert.deepEqual(copy.root.position.toArray(),[120,getTerrainHeight(120,210),210],def.id);
+    assert.ok(Math.abs(copy.rotationY-rot)<.001,def.id);
+  }
+  console.log('Construction blueprints moved',defs.length);
+});
+test('both finishes survive rescaling and save round trips',()=>{
+  const m=createManager();
+  for(const id of ['river_cobbles','twin_slabs','stone_road','stone_circle','dirt_path','gravel_road','paved_road']){
+    m.clearAll();
+    m.startPlacement(id);
+    assert.equal(m.updatePlacementCursor(4,4,context,false)?.blended,true);
+    m.cancelPlacement();
+    const s=m.spawnSite(id,4,4,0,{instant:true,workerCount:0,blended:true})!;
+    m.deserialize(m.serialize());
+    const copy=m.sites[0];
+    assert.equal(copy.blended,true);
+    assert.ok(copy.modelGroup.position.y<0);
+    assert.equal(copy.modelGroup.getObjectByName('Earth in joints')?.visible,true);
+    m.relocateSite(s.instanceId,10,10,0,{width:4,depth:2},false);
+    m.deserialize(m.serialize());
+    assert.equal(m.sites[0].modelGroup.position.y,0);
+    assert.equal(m.sites[0].modelGroup.getObjectByName('Earth in joints')?.visible,false);
+    assert.equal(m.sites[0].def.size.depth,2);
+  }
+});
+test('all livestock structures move to grade and preserve their identity',()=>{
+  const manager=new StructureManager(createMaterialLibrary(1));
+  const ids=Object.keys(ANIMAL_STRUCTURES) as StructureTypeId[];
+  for(const type of ids){
+    const item=manager.placeStructure(type,0,0,0,{fillLevel:42});
+    manager.startPlacement(type,0,0,item);
+    manager.updatePlacementPosition(120,210,Infinity,[],[]);
+    assert.ok(manager.activePlacement!.valid,type);
+    manager.cancelPlacement();
+    const moved=manager.relocate(item,120,210,Math.PI/2);
+    assert.equal(moved.instanceId,item.instanceId);
+    assert.equal(moved.mesh.position.y,getTerrainHeight(120,210));
+    assert.equal(moved.fillLevel,item.fillLevel);
+    manager.removePlaced(moved);
+  }
+  console.log('Livestock structures moved',ids.length);
+});
+test('material piles stay attached to a relocated construction site',()=>{
+  const m=createManager(),site=m.spawnSite('barn',0,0,0,{workerCount:0})!;
+  const pile=site.siteProps!.materialPiles[0];
+  const start=pile.getWorldPosition(new THREE.Vector3());
+  m.relocateSite(site.instanceId,10,8,0);
+  assert.ok(pile.getWorldPosition(new THREE.Vector3()).sub(start).distanceTo(new THREE.Vector3(10,0,8))<.0001);
+});

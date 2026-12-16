@@ -1,12 +1,15 @@
+import {layerAt,depthLabel} from './soilLayers';
+import { SoilSurface } from './soilSurface';
 import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
 import { createSoftMat } from './materials';
 import { getTerrainHeight } from './terrain';
 
 export interface DigCellState {
+  x:number; z:number;
   gx: number;
   gz: number;
-  depth: number; // 0..3 (0 = filled & regrowing grass)
+  depth: number; // completed cuts (0 = filled & regrowing grass)
   hasPondWater: boolean;
   pondAge: number; // seconds since becoming water (grows reeds & lily pads)
   regrowProgress: number; // 0..1 when depth === 0
@@ -14,6 +17,7 @@ export interface DigCellState {
 }
 
 export interface DigValidationContext {
+  paved?:(x:number,z:number)=>boolean;
   occupiedByField?: (x:number,z:number) => boolean;
   isPointOwned: (x: number, z: number) => boolean;
   colliders: readonly Collider[];
@@ -54,11 +58,13 @@ export interface DigActionResult {
 
 export interface SerializedDigTerrain {
   cells: Array<{
+    x?:number; z?:number;
     gx: number;
     gz: number;
     depth: number;
     hasPondWater?: boolean;
     pondAge?: number;
+    regrowProgress?: number;
   }>;
 }
 
@@ -77,8 +83,7 @@ const MAIN_POND_Z = 7.4;
 const MAIN_POND_RADIUS = 6.8;
 
 /**
- * ChunkedDigTerrain manages player-dug ground cells in 16m x 16m chunks (2m cells).
- * Only modified chunks are allocated and rebuilt, keeping 60fps performance across the entire valley.
+ * Store freehand shovel marks by chunk and refine the surface only near edits.
  */
 export class ChunkedDigTerrain {
   public readonly group = new THREE.Group();
@@ -90,14 +95,10 @@ export class ChunkedDigTerrain {
   private readonly maxDepth = CONFIG.digging.maxDepth;
 
   private readonly cells: Map<string, DigCellState> = new Map();
+  readonly surface = new SoilSurface(this.cells,this.cellSize);
   private readonly chunks: Map<string, DigChunk> = new Map();
 
   // Shared materials
-  private readonly rimSoilMat: THREE.MeshStandardMaterial;
-  private readonly wallSoilMat: THREE.MeshStandardMaterial;
-  private readonly deepSoilMat: THREE.MeshStandardMaterial;
-  private readonly wetBankMat: THREE.MeshStandardMaterial;
-  private readonly moundMat: THREE.MeshStandardMaterial;
   private readonly waterMat: THREE.MeshStandardMaterial;
   private readonly reedMat: THREE.MeshStandardMaterial;
   private readonly lilyMat: THREE.MeshStandardMaterial;
@@ -116,11 +117,6 @@ export class ChunkedDigTerrain {
     this.group.name = 'chunked_dig_terrain';
     this.group.add(this.chunksGroup, this.cursorGroup);
 
-    this.rimSoilMat = createSoftMat(0x7c5837, 0.94);
-    this.wallSoilMat = createSoftMat(0x5b3e24, 0.96);
-    this.deepSoilMat = createSoftMat(0x422c19, 0.98);
-    this.wetBankMat = createSoftMat(0x4b3a28, 0.82);
-    this.moundMat = createSoftMat(0x88613d, 0.93);
     this.waterMat = createSoftMat(0x4ba3c3, 0.22, 0.08, {
       transparent: true,
       opacity: 0.86,
@@ -132,8 +128,8 @@ export class ChunkedDigTerrain {
     this.blossomMat = createSoftMat(0xf8dce6, 0.65);
 
     // Tile validity cursor (border frame + translucent fill)
-    const s = this.cellSize * 0.94;
-    const fillGeo = new THREE.PlaneGeometry(s, s);
+    const s = 1.24;
+    const fillGeo = new THREE.CircleGeometry(s/2,32);
     fillGeo.rotateX(-Math.PI / 2);
     this.cursorFillMat = new THREE.MeshBasicMaterial({
       color: 0x52c45a,
@@ -145,7 +141,7 @@ export class ChunkedDigTerrain {
     this.cursorFillMesh = new THREE.Mesh(fillGeo, this.cursorFillMat);
     this.cursorFillMesh.renderOrder = 4;
 
-    const ringGeo = new THREE.RingGeometry(s * 0.44, s * 0.54, 4);
+    const ringGeo = new THREE.RingGeometry(s * 0.47, s * 0.5, 32);
     ringGeo.rotateX(-Math.PI / 2);
     ringGeo.rotateY(Math.PI / 4);
     this.cursorMat = new THREE.MeshBasicMaterial({
@@ -175,13 +171,20 @@ export class ChunkedDigTerrain {
   public worldToCell(wx: number, wz: number): { gx: number; gz: number; centerX: number; centerZ: number } {
     const gx = Math.floor(wx / this.cellSize);
     const gz = Math.floor(wz / this.cellSize);
-    return {
-      gx,
-      gz,
-      centerX: (gx + 0.5) * this.cellSize,
-      centerZ: (gz + 0.5) * this.cellSize,
-    };
+    // The grid is a lookup index only. Keep the actual shovel impact.
+    let nearest=this.getCell(gx,gz);
+    let distance=nearest?Math.hypot(nearest.x-wx,nearest.z-wz):.29;
+    for(let i=gx-1;i<=gx+1;i++) for(let j=gz-1;j<=gz+1;j++){
+      const mark=this.getCell(i,j);
+      if(!mark)continue;
+      const d=Math.hypot(mark.x-wx,mark.z-wz);
+      if(d<distance){nearest=mark;distance=d;}
+    }
+    return nearest?{gx:nearest.gx,gz:nearest.gz,centerX:nearest.x,centerZ:nearest.z}
+      :{gx,gz,centerX:wx,centerZ:wz};
   }
+
+  marks(){return this.cells.values();}
 
   public getCell(gx: number, gz: number): DigCellState | undefined {
     return this.cells.get(this.cellKey(gx, gz));
@@ -207,8 +210,8 @@ export class ChunkedDigTerrain {
     for (const cell of this.cells.values()) {
       if (cell.hasPondWater && cell.depth >= 2) {
         out.push({
-          x: (cell.gx + 0.5) * this.cellSize,
-          z: (cell.gz + 0.5) * this.cellSize,
+          x: cell.x,
+          z: cell.z,
         });
       }
     }
@@ -249,11 +252,10 @@ export class ChunkedDigTerrain {
       hasPondWater,
     };
 
-    if (!ctx.isPointOwned(centerX, centerZ)) {
-      base.reason = 'Unowned land — buy this plot on the Land Map (M)';
+    if(ctx.paved?.(centerX,centerZ)){
+      base.reason='Demolish this path before digging';
       return base;
     }
-
     if (ctx.occupiedByField?.(centerX,centerZ)) {
       base.reason = 'Remove the farming plot before digging';
       return base;
@@ -262,12 +264,6 @@ export class ChunkedDigTerrain {
     const distPond = Math.hypot(centerX - MAIN_POND_X, centerZ - MAIN_POND_Z);
     if (distPond < MAIN_POND_RADIUS - 0.5) {
       base.reason = 'Cannot dig inside existing pond water';
-      return base;
-    }
-
-    // Block digging on the main stone driveway / south entrance road
-    if (Math.abs(centerX) < 3.4 && centerZ > -5.5 && centerZ < 48) {
-      base.reason = 'Cannot dig through the stone ranch lane';
       return base;
     }
 
@@ -281,7 +277,7 @@ export class ChunkedDigTerrain {
     }
 
     // Block digging under buildings, structures, or solid colliders
-    const pad = this.cellSize * 0.45;
+    const pad = .47;
     for (let i = 0; i < ctx.colliders.length; i++) {
       const c = ctx.colliders[i];
       if (c.kind === 'circle') {
@@ -303,7 +299,7 @@ export class ChunkedDigTerrain {
     }
 
     if (currentDepth >= this.maxDepth) {
-      base.reason = hasPondWater ? 'Pond pit at max depth' : 'Hole at max depth (pour water to make a pond)';
+      base.reason = depthLabel(currentDepth)+' · Fill with soil';
       return base;
     }
 
@@ -320,12 +316,7 @@ export class ChunkedDigTerrain {
 
     base.canDig = true;
     if (!base.needsPenConfirm) {
-      base.reason =
-        currentDepth === 0
-          ? 'Dig shallow pit (Depth 1/3)'
-          : currentDepth === 1
-          ? 'Dig deep pit (Depth 2/3 — holds pond water)'
-          : 'Dig deep excavation (Depth 3/3 — richer stone & fossils)';
+      base.reason = depthLabel(currentDepth);
     }
     return base;
   }
@@ -387,8 +378,8 @@ export class ChunkedDigTerrain {
     let cell = this.cells.get(key);
     if (!cell) {
       cell = {
-        gx: check.gx,
-        gz: check.gz,
+        gx: check.gx, x:check.centerX,
+        gz: check.gz, z:check.centerZ,
         depth: 0,
         hasPondWater: false,
         pondAge: 0,
@@ -437,29 +428,19 @@ export class ChunkedDigTerrain {
     return { ok: true, count: 1 + extra, centerX, centerZ };
   }
 
-  /** Flood-fill any orthogonally adjacent depth >= 2 dry pits so players can carve larger ponds. */
-  private floodConnectedPits(startGx: number, startGz: number): number {
-    const queue: Array<[number, number]> = [[startGx, startGz]];
-    let flooded = 0;
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ];
-    while (queue.length > 0 && flooded < 36) {
-      const [gx, gz] = queue.shift()!;
-      for (const [dx, dz] of dirs) {
-        const nx = gx + dx;
-        const nz = gz + dz;
-        const n = this.cells.get(this.cellKey(nx, nz));
-        if (n && n.depth >= 2 && !n.hasPondWater) {
-          n.hasPondWater = true;
-          n.pondAge = 0;
-          this.markChunkDirty(nx, nz);
-          queue.push([nx, nz]);
-          flooded++;
-        }
+  /** Follow overlapping scoops even when the stroke crosses buckets diagonally. */
+  private floodConnectedPits(startGx:number,startGz:number):number {
+    const queue=[this.getCell(startGx,startGz)!];
+    let flooded=0;
+    for(const mark of queue){
+      for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++){
+        const n=this.getCell(mark.gx+dx,mark.gz+dz);
+        if(!n||n.hasPondWater||n.depth<2||Math.hypot(mark.x-n.x,mark.z-n.z)>1)continue;
+        n.hasPondWater=true;
+        n.pondAge=0;
+        this.markChunkDirty(n.gx,n.gz);
+        queue.push(n);
+        if(++flooded>=36)return flooded;
       }
     }
     return flooded;
@@ -478,7 +459,7 @@ export class ChunkedDigTerrain {
       cell.pondAge = 0;
     }
     if (cell.depth === 0) {
-      cell.regrowProgress = 0.05;
+      cell.regrowProgress = 0;
     }
     this.markChunkDirty(gx, gz);
     return { ok: true, centerX, centerZ };
@@ -492,7 +473,7 @@ export class ChunkedDigTerrain {
     const cell: DigCellState = {
       gx,
       gz,
-      depth: clamped,
+      x:centerX,z:centerZ,depth: clamped,
       hasPondWater: clamped >= 2 && this.isNearAnyWater(centerX, centerZ, 3.2),
       pondAge: 0,
       regrowProgress: 0,
@@ -519,26 +500,16 @@ export class ChunkedDigTerrain {
     nearWater: boolean
   ): DigLootDrop[] {
     const drops: DigLootDrop[] = [];
-    // Primary earth drop
-    if (nearWater || biome === 'stream') {
-      drops.push({ itemId: depth >= 2 ? 'clay' : 'sand', count: 1 + (Math.random() < 0.4 ? 1 : 0) });
-      drops.push({ itemId: 'soil', count: 1 });
-    } else if (biome === 'hills') {
-      drops.push({ itemId: depth >= 2 ? 'stone' : 'gravel', count: 1 + (Math.random() < 0.35 ? 1 : 0) });
-      drops.push({ itemId: 'soil', count: 1 });
-    } else {
-      drops.push({ itemId: 'soil', count: depth === 1 ? 2 : 1 });
-      if (depth >= 2 && Math.random() < 0.65) {
-        drops.push({ itemId: Math.random() < 0.55 ? 'clay' : 'stone', count: 1 });
-      }
-      if (depth >= 3) {
-        drops.push({ itemId: Math.random() < 0.5 ? 'stone' : 'gravel', count: 2 });
-      }
-    }
+    // A scoop can always be used to backfill. Deeper cuts also recover aggregate.
+    const layer=layerAt(depth);
+    drops.push({itemId:'soil',count:1});
+    const material=depth<=2 && (nearWater || biome==='stream') ? 'sand'
+      : depth<=2 && biome==='hills' ? 'gravel' : layer.item;
+    if(material!=='soil')drops.push({itemId:material,count:1});
 
     // Occasional charming rare discoveries
     const rareRoll = Math.random();
-    const rareBoost = depth === 3 ? 0.24 : depth === 2 ? 0.14 : 0.08;
+    const rareBoost = depth >= 9 ? .16 : depth >= 6 ? .12 : .08;
     if (rareRoll < rareBoost) {
       const pick = Math.random();
       if (pick < 0.38) {
@@ -557,6 +528,7 @@ export class ChunkedDigTerrain {
   }
 
   private markChunkDirty(gx: number, gz: number): void {
+    this.surface.mark(gx,gz);
     const { cx, cz, key } = this.chunkCoordsForCell(gx, gz);
     let chunk = this.chunks.get(key);
     if (!chunk) {
@@ -571,93 +543,26 @@ export class ChunkedDigTerrain {
   }
 
   private rebuildChunk(chunk: DigChunk): void {
-    while (chunk.group.children.length > 0) {
-      chunk.group.remove(chunk.group.children.pop()!);
-    }
+    for(const child of chunk.group.children) if(child instanceof THREE.Mesh)child.geometry.dispose();
+    chunk.group.clear();
     chunk.waterMeshes.length = 0;
 
     const minGx = chunk.cx * this.chunkCells;
     const maxGx = minGx + this.chunkCells - 1;
     const minGz = chunk.cz * this.chunkCells;
     const maxGz = minGz + this.chunkCells - 1;
-    const cs = this.cellSize;
+
 
     for (let gx = minGx; gx <= maxGx; gx++) {
       for (let gz = minGz; gz <= maxGz; gz++) {
         const cell = this.cells.get(this.cellKey(gx, gz));
         if (!cell) continue;
 
-        const wx = (gx + 0.5) * cs;
-        const wz = (gz + 0.5) * cs;
-        const wy = getTerrainHeight(wx, wz);
-
-        if (cell.depth <= 0) {
-          // Freshly filled dirt patch fading smoothly back to meadow grass
-          const alpha = Math.max(0.05, 1 - cell.regrowProgress);
-          const patchMat = new THREE.MeshStandardMaterial({
-            color: 0x7b5c3b,
-            roughness: 0.95,
-            transparent: true,
-            opacity: alpha * 0.88,
-            depthWrite: false,
-          });
-          const patch = new THREE.Mesh(new THREE.CircleGeometry(cs * 0.48, 10), patchMat);
-          patch.rotation.x = -Math.PI / 2;
-          patch.position.set(wx, wy + 0.04, wz);
-          chunk.group.add(patch);
-          continue;
-        }
-
-        const pitDepth = cell.depth * 0.34;
-        const innerMat = cell.hasPondWater
-          ? this.wetBankMat
-          : cell.depth >= 3
-          ? this.deepSoilMat
-          : this.wallSoilMat;
-
-        // Outer beveled dirt rim sitting cleanly on terrain
-        const rim = new THREE.Mesh(
-          new THREE.RingGeometry(cs * 0.36, cs * 0.56, 12),
-          cell.hasPondWater ? this.wetBankMat : this.rimSoilMat
-        );
-        rim.rotation.x = -Math.PI / 2;
-        rim.position.set(wx, wy + 0.045, wz);
-        chunk.group.add(rim);
-
-        // Recessed earthen pit ring / inner bowl (illusion of stepped depth that works cleanly above terrain plane)
-        const bowl = new THREE.Mesh(
-          new THREE.CylinderGeometry(cs * 0.4, cs * 0.28, 0.14 + pitDepth * 0.25, 10),
-          innerMat
-        );
-        bowl.position.set(wx, wy + 0.02 - pitDepth * 0.05, wz);
-        chunk.group.add(bowl);
-
-        // Dark floor disc inside pit to accentuate depth tiers 1..3
-        const floor = new THREE.Mesh(
-          new THREE.CircleGeometry(cs * (0.34 - cell.depth * 0.03), 10),
-          this.deepSoilMat
-        );
-        floor.rotation.x = -Math.PI / 2;
-        floor.position.set(wx, wy + 0.065, wz);
-        chunk.group.add(floor);
-
-        // Beside-hole dirt mound (when dry)
-        if (!cell.hasPondWater) {
-          const ang = cell.moundDir * (Math.PI * 0.5) + 0.45;
-          const mx = wx + Math.cos(ang) * (cs * 0.52);
-          const mz = wz + Math.sin(ang) * (cs * 0.52);
-          const moundScale = 0.72 + cell.depth * 0.22;
-          const mound = new THREE.Mesh(
-            new THREE.SphereGeometry(0.42 * moundScale, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
-            this.moundMat
-          );
-          mound.scale.set(1.25, 0.65, 1.05);
-          mound.position.set(mx, getTerrainHeight(mx, mz) - 0.02, mz);
-          mound.castShadow = true;
-          chunk.group.add(mound);
-        } else {
+        const {x:wx,z:wz}=cell;
+        const wy = getTerrainHeight(wx,wz)-.19;
+        if(cell.hasPondWater){
           // Shimmering pond water surface
-          const water = new THREE.Mesh(new THREE.CircleGeometry(cs * 0.44, 14), this.waterMat);
+          const water = new THREE.Mesh(new THREE.CircleGeometry(.5, 20), this.waterMat);
           water.rotation.x = -Math.PI / 2;
           water.position.set(wx, wy + 0.085, wz);
           water.userData.baseY = wy + 0.085;
@@ -704,17 +609,18 @@ export class ChunkedDigTerrain {
     chunk.dirty = false;
   }
 
-  public update(dt: number): void {
+  public update(dt: number, gameMinutes = dt * CONFIG.dayNight.minutesPerRealSecond): void {
+    const growth=gameMinutes/(1440*CONFIG.digging.grassRegrowDays);
     this.shimmerTime += dt;
 
     // Advance grass regrowth & pond reed/lily growth
     for (const [key, cell] of this.cells.entries()) {
       if (cell.depth === 0) {
-        cell.regrowProgress += dt / 45;
+        cell.regrowProgress += growth;
         if (cell.regrowProgress >= 1) {
           this.cells.delete(key);
           this.markChunkDirty(cell.gx, cell.gz);
-        } else if (Math.floor(cell.regrowProgress * 10) !== Math.floor((cell.regrowProgress - dt / 45) * 10)) {
+        } else if (Math.floor(cell.regrowProgress * 10) !== Math.floor((cell.regrowProgress - growth) * 10)) {
           this.markChunkDirty(cell.gx, cell.gz);
         }
       } else if (cell.hasPondWater && cell.pondAge < 35) {
@@ -727,6 +633,7 @@ export class ChunkedDigTerrain {
       }
     }
 
+    this.surface.update();
     // Rebuild only dirty chunks & gently ripple pond water
     for (const chunk of this.chunks.values()) {
       if (chunk.dirty) {
@@ -742,8 +649,10 @@ export class ChunkedDigTerrain {
   }
 
   public reset(): void {
+    this.surface.reset();
     this.cells.clear();
     for (const chunk of this.chunks.values()) {
+      for(const child of chunk.group.children)if(child instanceof THREE.Mesh)child.geometry.dispose();
       this.chunksGroup.remove(chunk.group);
     }
     this.chunks.clear();
@@ -752,11 +661,12 @@ export class ChunkedDigTerrain {
   public serialize(): SerializedDigTerrain {
     const cells: SerializedDigTerrain['cells'] = [];
     for (const c of this.cells.values()) {
-      if (c.depth > 0) {
+      if (c.depth > 0 || c.regrowProgress < 1) {
         cells.push({
-          gx: c.gx,
+          gx: c.gx,x:c.x,z:c.z,
           gz: c.gz,
           depth: c.depth,
+          regrowProgress: c.depth===0 ? c.regrowProgress : undefined,
           hasPondWater: c.hasPondWater || undefined,
           pondAge: c.hasPondWater ? Math.round(c.pondAge) : undefined,
         });
@@ -769,14 +679,17 @@ export class ChunkedDigTerrain {
     this.reset();
     if (!data || !Array.isArray(data.cells)) return;
     for (const raw of data.cells) {
-      if (!Number.isFinite(raw.gx) || !Number.isFinite(raw.gz) || raw.depth <= 0) continue;
+      if (!Number.isFinite(raw.gx) || !Number.isFinite(raw.gz) || !Number.isFinite(raw.depth) || raw.depth < 0 || (raw.depth === 0 && !Number.isFinite(raw.regrowProgress))) continue;
+      // Legacy saves stored 2 m square addresses without world coordinates.
+      const x=Number.isFinite(raw.x)?raw.x!:raw.gx*2+1;
+      const z=Number.isFinite(raw.z)?raw.z!:raw.gz*2+1;
+      if(Math.abs(x)>5000||Math.abs(z)>5000)continue;
       const cell: DigCellState = {
-        gx: Math.round(raw.gx),
-        gz: Math.round(raw.gz),
-        depth: Math.max(1, Math.min(this.maxDepth, Math.round(raw.depth))),
+        x,z,gx:Math.floor(x/this.cellSize),gz:Math.floor(z/this.cellSize),
+        depth: Math.max(0, Math.min(this.maxDepth, Math.round(raw.depth))),
         hasPondWater: !!raw.hasPondWater,
         pondAge: Number.isFinite(raw.pondAge) ? Number(raw.pondAge) : 0,
-        regrowProgress: 0,
+        regrowProgress: raw.depth===0 ? Math.max(0,Math.min(1,raw.regrowProgress!)) : 0,
         moundDir: Math.abs(Math.round(raw.gx) * 7 + Math.round(raw.gz) * 13) % 4,
       };
       this.cells.set(this.cellKey(cell.gx, cell.gz), cell);

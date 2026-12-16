@@ -101,7 +101,12 @@ export class Footpaths {
     if (changed) mesh.instanceMatrix.needsUpdate=true;
   }
 
-  update(dt:number,fields:FarmFieldManager,sites:readonly BuiltSite[],plants:THREE.InstancedMesh[]) {
+  private soilRevision=-1;
+  update(dt:number,fields:FarmFieldManager,sites:readonly BuiltSite[],plants:THREE.InstancedMesh[],soil?:import('./digTerrain').ChunkedDigTerrain) {
+    if(soil && this.soilRevision!==soil.surface.revision){
+      this.soilRevision=soil.surface.revision;
+      this.dirty=true;
+    }
     this.now+=dt;
     if(this.now>=this.sweep) {
       this.sweep=this.now+1;
@@ -121,6 +126,7 @@ export class Footpaths {
       for(let i=Math.round((x-w)/pitch);i<=Math.round((x+w)/pitch);i++)
         for(let j=Math.round((z-d)/pitch);j<=Math.round((z+d)/pitch);j++) this.hidden.add(i*10000+j);
     };
+    if(soil)for(const c of soil.marks())cover(c.x,c.z,.46,.46);
     for (const {data:p} of fields.plots) cover(p.x,p.z,1.06,1.06);
     for (const s of sites) if (s.def.isRoad) {
       const c=Math.abs(Math.cos(s.rotationY)), t=Math.abs(Math.sin(s.rotationY));

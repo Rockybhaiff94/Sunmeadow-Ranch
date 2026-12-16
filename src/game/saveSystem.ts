@@ -42,6 +42,7 @@ export interface RanchSaveData {
   structures?: SerializedStructureData[];
   firstAnimalGiftGiven?: boolean;
   allAnimalsUnlocked?: boolean;
+  starterPaving?: boolean;
   builtSites?: SerializedBuiltSite[];
   instantBuild?: boolean;
   allBuildUnlocked?: boolean;
@@ -118,6 +119,7 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       structures: Array.isArray(parsed.structures) ? parsed.structures : [],
       firstAnimalGiftGiven: Boolean(parsed.firstAnimalGiftGiven),
       allAnimalsUnlocked: Boolean(parsed.allAnimalsUnlocked),
+      starterPaving: parsed.starterPaving === true,
       builtSites: Array.isArray(parsed.builtSites) ? parsed.builtSites : [],
       instantBuild: Boolean(parsed.instantBuild),
       allBuildUnlocked: Boolean(parsed.allBuildUnlocked),

@@ -1,3 +1,5 @@
+import {getTerrainHeight} from './terrain';
+import {blocked,water,biome,road} from './regions';
 import * as THREE from 'three';
 import type { Collider } from './config';
 import type { MaterialLibrary } from './materials';
@@ -433,7 +435,7 @@ export class StructureManager {
 
     p.x = sx;
     p.z = sz;
-    p.ghost.position.set(sx, 0.03, sz);
+    p.ghost.position.set(sx, getTerrainHeight(sx,sz)+.03, sz);
     p.ghost.rotation.y = p.rotationY;
 
     // Validate placement against playable land boundary, colliders, and farm plots
@@ -441,6 +443,11 @@ export class StructureManager {
     let valid = true;
     let reason: string | null = null;
 
+    if(p.moving && (blocked(sx,sz,halfSpan)||water(sx,sz)||biome(sx,sz).id==='city'||
+      (sz>94 && sz<305 && Math.abs(sx-road(sz))<6+halfSpan))){
+      valid=false;
+      reason='Choose clear land outside city streets and water';
+    }
     if (Math.hypot(sx, sz) + halfSpan > playableRadius - 0.6) {
       valid = false;
       reason = 'Outside unlocked land zone';
@@ -560,7 +567,7 @@ export class StructureManager {
     const id = options?.forcedInstanceId ?? `struct-${type}-${this.idCounter}`;
     const spec = ANIMAL_STRUCTURES[type];
     const built = buildStructureModel(type, this.mats);
-    built.root.position.set(x, 0, z);
+    built.root.position.set(x, getTerrainHeight(x,z), z);
     built.root.rotation.y = rotationY;
     this.group.add(built.root);
 

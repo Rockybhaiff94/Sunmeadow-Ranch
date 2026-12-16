@@ -184,10 +184,10 @@ test('starter squares support selection, rotation, moving and safe removal acros
 
 test('villager routes follow the drive around grass and reject disconnected paths',()=>{
   const grid=new Footpaths(mats,{x:16,z:7}).paths;
-  grid.reset([]);
+  const ranch=game(); ranch.construction.seedPaving(); grid.reset(ranch.construction.sites);
   grid.addTrail(20,20);
   const walker={};
-  let x=8,z=2;
+  let x=8,z=3.6;
   for(let i=0;i<100;i++){
     const next=grid.next(walker,x,z,0,12);
     if(!next)break;
@@ -226,4 +226,26 @@ test('Older saves keep balances and move Bellwater visitors only once',()=>{
   assert.equal(save.coins,701);
   assert.equal(save.playerZ,450);
   assert.equal(load({...save,playerZ:1500}).playerZ,1500);
+});
+
+
+test('the Move tool takes editable items beyond the starting radius but rejects city streets',()=>{
+  const g=game();
+  g.assignAnimalHomeAreas=noop;
+  g.audio.playDrop=noop;
+  for(const def of ['small_cabin','electric_pole','scarecrow','storage_chest','river_cobbles','twin_slabs']){
+    g.construction.clearAll();
+    const site=g.construction.spawnSite(def,10,10,0,{instant:true,workerCount:0});
+    g.selectedBuildingId=site.instanceId;
+    g.raycastPointerToGround=()=>({x:120,z:210});
+    g.moveSelectedBuilding();
+    assert.ok(g.construction.placementValid,def+' '+g.construction.placementReason);
+    g.confirmStage6Placement();
+    assert.deepEqual([site.x,site.z],[120,210]);
+    g.selectedBuildingId=site.instanceId;
+    g.raycastPointerToGround=()=>({x:0,z:450});
+    g.moveSelectedBuilding();
+    assert.equal(g.construction.placementValid,false);
+    g.construction.cancelPlacement();
+  }
 });

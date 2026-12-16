@@ -1,5 +1,5 @@
 import type { BuiltSite } from './construction';
-import { RANCH_GATE_Z } from './terrain';
+
 
 type Point={x:number;z:number};
 const step=.4, stride=20000;
@@ -26,13 +26,6 @@ export class PathGrid {
   reset(sites:readonly BuiltSite[]){
     this.nodes.clear();
     this.routes=new WeakMap();
-    // Match the packed earth, driveway and porch steps in RanchWorld.
-    this.patch(0,2.2,4.55,4.55,0,true);
-    this.patch(0,(1.5+RANCH_GATE_Z)/2,2,(RANCH_GATE_Z-1.5)/2);
-    this.patch(0,RANCH_GATE_Z-4.2,5,5,0,true);
-    this.patch(5.4,1.8,5.2,1);
-    this.patch(-5.8,-2,5,1);
-    this.patch(0,-2,.38,1.4);
     for(const site of sites) if(site.def.isRoad && site.status==='complete')
       this.patch(site.x,site.z,site.def.size.width/2,site.def.size.depth/2,site.rotationY,site.buildId==='stone_circle');
   }

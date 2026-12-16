@@ -83,12 +83,12 @@ export const CONFIG = {
   },
   digging: {
     chunkSize: 16,
-    cellSize: 2.0,
-    maxDepth: 3,
-    depthStepMeters: 0.42,
+    cellSize: 0.4,
+    maxDepth: 12,
+    depthStepMeters: 0.155,
     pondRequiredDepth: 2,
     digReach: 3.6,
-    grassRegrowSeconds: 45,
+    grassRegrowDays: 4,
     reedGrowSeconds: 30,
   },
   forestry: {
@@ -522,6 +522,7 @@ export interface DebugMetrics {
 export interface HudSnapshot {
   mode: GameMode;
   activeModal: ActiveModal;
+  roomHint?: string;
   farmJobs: import('./farmHands').FarmJob[];
   coins: number;
   coinDelta: number;
@@ -667,6 +668,7 @@ export interface BuildPlacementHudState {
   rotationDeg: number;
   gridMode: BuildGridMode;
   canResize?: boolean;
+  blended?: boolean;
   pathSize?: {width:number; depth:number};
   isLineMode: boolean;
   lineStarted: boolean;
