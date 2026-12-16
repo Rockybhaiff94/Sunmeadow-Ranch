@@ -487,6 +487,7 @@ export default function App() {
         onToggleInventory={handleToggleInventory}
         onToggleRanchBook={handleToggleRanchBook}
         onEditTool={handleSetBuildToolMode}
+        onFeedBirds={()=>gameRef.current?.feedBirds()}
         onToggleBuildMenu={handleToggleBuildMenu}
         onToggleLandMap={handleToggleLandMap}
         onToggleModelViewer={handleToggleModelViewer}
@@ -496,6 +497,7 @@ export default function App() {
         onCancelStructurePlacement={handleCancelStructurePlacement}
         onCancelBuildMode={handleCancelBuildMode}
         onApplyScale={()=>gameRef.current?.applyPathScale()}
+        onRoadFinish={value=>gameRef.current?.setRoadFinish(value)}
         onResizePath={(axis, step) => gameRef.current?.resizeBuildPath(axis,step)}
         onCycleBuildGridMode={handleCycleBuildGridMode}
         onSkipConstructionSite={handleSkipConstructionSite}

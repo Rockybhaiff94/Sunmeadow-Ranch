@@ -1,3 +1,4 @@
+import {creek,ranchWater} from './water';
 import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
 import type { MaterialLibrary } from './materials';
@@ -163,7 +164,10 @@ export class RanchWorld {
   private gateSwingProgress = 0; // 0 = closed, 1 = wide open
 
   private pondWaterMesh!: THREE.Mesh;
-  private streamWaterMesh!: THREE.Mesh;
+  private tide={value:0};
+  readonly pondRocks:THREE.Vector3[]=[];
+  private splash={value:new THREE.Vector3(0,0,-100)};
+  pondSplash(x:number,z:number){this.splash.value.set(x,z,this.tide.value)}
   private worldTime = 0;
   private spawnCounter = 0;
   private groundItemCounter = 0;
@@ -184,7 +188,7 @@ export class RanchWorld {
     this.group.add(this.skySystem.group);
 
     this.buildRollingStorybookTerrain();
-    this.buildDirtPathsAndRuts();
+
     this.buildRanchEntranceGate();
     this.buildExtensibleCityRoad();
     this.buildStorybookThatchedCottage(0, -8.2);
@@ -206,6 +210,7 @@ export class RanchWorld {
 
     // Stage 8 chunked terrain digging & pond creation
     this.digTerrain = new ChunkedDigTerrain();
+    this.digTerrain.surface.attach(this.group.getObjectByName('storybook-valley-terrain') as THREE.Mesh<THREE.PlaneGeometry>);
     this.digTerrain.group.userData.ignoreCameraCollision = true;
     this.group.add(this.digTerrain.group);
 
@@ -439,74 +444,6 @@ export class RanchWorld {
   }
 
   /**
-   * Builds narrow packed-earth tracks with subtle wheel ruts across the homestead yard,
-   * branching to the stalls, orchard, pond, and straight south to the Ranch Entrance Gate.
-   */
-  private buildDirtPathsAndRuts(): void {
-    const pathGroup = new THREE.Group();
-    pathGroup.name = 'static-dirt-paths';
-    const { geo } = this.mats;
-    const pathY = 0.022;
-
-    // Narrow north-south track linking the cottage stepping stones and west branch to the main drive
-    const yardSpineLen = 3.8; // z: -2.6 to +1.2
-    const yardSpine = new THREE.Mesh(geo.box(1.6, 0.02, yardSpineLen), this.mats.dirtPath);
-    yardSpine.position.set(0, pathY, -0.7);
-    yardSpine.receiveShadow = true;
-    pathGroup.add(yardSpine);
-
-    // Narrow main ranch drive from the yard junction (+1.2) south to the Wooden Gate (+42.5)
-    const driveStartZ = 1.2;
-    const driveEndZ = RANCH_GATE_Z + 0.6;
-    const driveLen = driveEndZ - driveStartZ;
-    const mainDrive = new THREE.Mesh(geo.box(2.8, 0.02, driveLen), this.mats.dirtPath);
-    mainDrive.position.set(0, pathY, driveStartZ + driveLen * 0.5);
-    mainDrive.receiveShadow = true;
-    pathGroup.add(mainDrive);
-
-    // Subtle twin wheel ruts along the main ranch drive
-    const rutStartZ = 3.0;
-    const rutLen = RANCH_GATE_Z - 0.3 - rutStartZ;
-    for (const rx of [-0.82, 0.82]) {
-      const rut = new THREE.Mesh(geo.box(0.36, 0.02, rutLen), this.mats.roadRut);
-      rut.position.set(rx, pathY + 0.005, rutStartZ + rutLen * 0.5);
-      rut.receiveShadow = true;
-      pathGroup.add(rut);
-    }
-
-    // East branch to seed shop, well & pond (flush with mainDrive east edge at x = 1.4)
-    const eastPath = new THREE.Mesh(geo.box(9.25, 0.02, 1.8), this.mats.dirtPath);
-    eastPath.position.set(6.025, pathY, 1.8);
-    eastPath.receiveShadow = true;
-    pathGroup.add(eastPath);
-
-    // West branch to animal market, building supply & sawmill (flush with yardSpine west edge at x = -0.8)
-    const westPath = new THREE.Mesh(geo.box(10.1, 0.02, 1.8), this.mats.dirtPath);
-    westPath.position.set(-5.85, pathY, -2.0);
-    westPath.receiveShadow = true;
-    pathGroup.add(westPath);
-
-    // Stepping stones from cottage porch down to the yard track
-    const stoneGeo = geo.cylinder(0.42, 0.48, 0.04, 7);
-    for (let i = 0; i < 4; i++) {
-      const st = this.addShadowedMesh(
-        pathGroup,
-        stoneGeo,
-        i % 2 === 0 ? this.mats.stone : this.mats.stoneDark,
-        (i % 2 === 0 ? -0.18 : 0.2),
-        0.03,
-        -3.1 + i * 1.05,
-        false,
-        true
-      );
-      st.scale.set(1.15, 1, 0.85);
-    }
-
-    freezeStaticHierarchy(pathGroup);
-    this.group.add(pathGroup);
-  }
-
-  /**
    * Builds the landmark Wooden Ranch Entrance Gate at (0, 0, RANCH_GATE_Z):
    * - Cobblestone plinths & sturdy timber arch posts
    * - Painted "SUNMEADOW RANCH" wooden signboard across the overhead beam
@@ -684,7 +621,7 @@ export class RanchWorld {
   private buildExtensibleCityRoad(): void {
     const { geo } = this.mats;
     const steps = 22;
-    const startZ = RANCH_GATE_Z + 0.5;
+    const startZ = RANCH_GATE_Z + 0.25;
     const endZ = CITY_ROAD_END_Z;
     const dz = (endZ - startZ) / steps;
 
@@ -963,36 +900,25 @@ export class RanchWorld {
     pondBed.receiveShadow = true;
     pond.add(pondBed);
 
-    this.pondWaterMesh = new THREE.Mesh(geo.cylinder(3.75, 3.75, 0.06, 18), this.mats.waterPond);
-    this.pondWaterMesh.position.y = 0.06;
-    this.pondWaterMesh.receiveShadow = true;
+    const pondMat=ranchWater(this.tide,'pond',this.splash),flow=ranchWater(this.tide,'river');
+    this.mats.disposables.push(pondMat,flow);
+    this.pondWaterMesh=new THREE.Mesh(geo.custom('pond-surface',()=>new THREE.CircleGeometry(3.75,40)),pondMat);
+    this.pondWaterMesh.rotation.x=-Math.PI/2;
+    this.pondWaterMesh.position.y=.098;
+    this.pondWaterMesh.receiveShadow=true;
     pond.add(this.pondWaterMesh);
-
-    const pondFoam = new THREE.Mesh(
-      geo.custom('pond-foam-ring', () => new THREE.RingGeometry(3.35, 3.78, 22)),
-      this.mats.foamRing
-    );
-    pondFoam.rotation.x = -Math.PI / 2;
-    pondFoam.position.y = 0.095;
-    pond.add(pondFoam);
-
-    // Gentle pastel stream meandering east from the pond toward the forest edge
-    const streamGroup = new THREE.Group();
-    for (let s = 0; s < 6; s++) {
-      const sx = 3.6 + s * 2.45;
-      const sz = Math.sin(s * 0.65) * 1.45;
-      const seg = new THREE.Mesh(geo.cylinder(1.12, 1.2, 0.05, 10), this.mats.waterPond);
-      seg.position.set(sx, 0.055, sz);
-      seg.scale.set(1.45, 1, 0.85);
-      streamGroup.add(seg);
-      const bank = new THREE.Mesh(geo.cylinder(1.38, 1.48, 0.03, 10), this.mats.sandShore);
-      bank.position.set(sx, 0.02, sz);
-      bank.scale.set(1.48, 1, 0.9);
-      pond.add(bank);
+    const stream=new THREE.Mesh(geo.custom('creek-water',()=>creek(.94)),flow);
+    const bank=new THREE.Mesh(geo.custom('creek-bank',()=>creek(1.23)),this.mats.sandShore);
+    stream.rotation.x=bank.rotation.x=-Math.PI/2;
+    stream.position.y=.081;bank.position.y=.045;
+    stream.receiveShadow=true;
+    pond.add(bank,stream);
+    for(const [radius,height,material] of [[1.23,.045,this.mats.sandShore],[.94,.081,flow]] as const){
+      const end=new THREE.Mesh(geo.custom('creek-end'+radius,()=>new THREE.CircleGeometry(radius,20,3*Math.PI/2,Math.PI)),material);
+      end.rotation.x=-Math.PI/2;
+      end.position.set(17.6,height,1.45*Math.sin(14*.265));
+      pond.add(end);
     }
-    this.streamWaterMesh = new THREE.Mesh(geo.box(0.01, 0.01, 0.01), this.mats.waterPond);
-    this.streamWaterMesh.visible = false;
-    pond.add(streamGroup, this.streamWaterMesh);
 
     // Mossy stones & stepping stones around pond rim
     const rimRockGeo = geo.dodecahedron(0.48, 0);
@@ -1011,6 +937,10 @@ export class RanchWorld {
       );
       rk.scale.set(1.25, 0.56, 1.05);
       rk.rotation.y = a;
+      const rx=this.pondPos.x+rk.position.x,rz=this.pondPos.z+rk.position.z;
+      const top=.2+.48*.56*(1+Math.sqrt(5))/2/Math.sqrt(3);
+      this.pondRocks.push(new THREE.Vector3(rx,top+(i%3===0?.047:0),rz));
+      this.colliders.push({kind:'circle',id:'pond-stone-'+i,x:rx,z:rz,radius:.55});
       if (i % 3 === 0) {
         const moss = this.addShadowedMesh(pond, geo.dodecahedron(0.24, 0), this.mats.mossGreen, Math.cos(a) * 3.92, 0.42, Math.sin(a) * 3.92, false, false);
         moss.scale.set(1.2, 0.35, 1.0);
@@ -1924,7 +1854,7 @@ export class RanchWorld {
     rainBlend = 0,
     treeSwayEnabled = true
   ): void {
-    this.worldTime += dt;
+    this.worldTime += dt;this.tide.value+=dt;
 
     if (lighting) {
       this.skySystem.update(dt, lighting, centerX, centerZ, rainBlend);
@@ -1932,7 +1862,7 @@ export class RanchWorld {
 
     this.forestSystem.update(this.worldTime, treeSwayEnabled);
     this.wildlifeSystem.update(this.worldTime, lanternGlow, rainBlend);
-    this.digTerrain.update(dt);
+
     this.landVisuals.update(dt, this.worldTime, centerX, centerZ);
     this.nightLights.update(this.worldTime, lanternGlow, centerX, centerZ);
 
@@ -1946,7 +1876,7 @@ export class RanchWorld {
     }
 
     if (this.pondWaterMesh) {
-      this.pondWaterMesh.position.y = 0.06 + Math.sin(this.worldTime * 2.1) * 0.012;
+      this.pondWaterMesh.position.y = .098 + Math.sin(this.worldTime * 2.1) * .006;
     }
 
     this.mats.windowGlow.emissiveIntensity = 0.16 + lanternGlow * 1.35;

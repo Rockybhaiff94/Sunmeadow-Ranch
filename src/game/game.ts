@@ -1,8 +1,10 @@
+import { RanchBirds } from './birds';
+import {layerAt,depthLabel} from './soilLayers';
 import {SceneInk} from './sceneInk';
 import {inActivity,isVisiting,temporaryActivity} from '../activity';
 import { SprintMeter } from './sprint';
 import {buildPrice,salvageCash,upgradePrice} from './buildPrices';
-import { SelectionOutline, pickEditable, nearbyEditable } from './selection';
+import { SelectionOutline, pickEditable } from './selection';
 import {Frontier} from './frontier';
 import {CITY_BUILDINGS,CITY_STOP} from './city';
 import {WORLD_REGIONS,POI,biome,fresh,RANCH_STOP,type Point,type Marker} from './regions';
@@ -242,6 +244,7 @@ export class RanchGame {
   private readonly progression: ProgressionSystem;
   private readonly tutorial: TutorialTracker;
   private readonly audio: AudioEngine;
+  private readonly birds=new RanchBirds();
   private readonly vehicleManager: VehicleManager;
   private readonly animalManager: AnimalManager;
   private readonly structureManager: StructureManager;
@@ -319,7 +322,7 @@ export class RanchGame {
 
   private selectionTarget() {
     if (this.mode !== 'playing' || this.activeModal || this.drivingVehicle || this.buildMenuOpen ||
-        this.consoleOpen || this.construction.activeBuildId || this.structureManager.activePlacement || this.buildToolMode==='dig') return null;
+        this.consoleOpen || this.construction.activeBuildId || this.structureManager.activePlacement || this.buildToolMode==='dig' || this.buildToolMode==='none') return null;
     const items = this.editableItems();
     if(this.selectedBuildingId) return items.find(s=>s.instanceId===this.selectedBuildingId) ??
       this.plotTargets().find(p=>p.instanceId===this.selectedBuildingId) ?? null;
@@ -327,7 +330,7 @@ export class RanchGame {
       const site=this.pointedItem(items);
       return site ?? pickEditable(this.plotTargets(),this._raycaster);
     }
-    return this.pointedItem(items) ?? (this.buildToolMode==='none' ? nearbyEditable(items,this.player.x,this.player.z) : null);
+    return this.pointedItem(items);
   }
 
   private selectedBuildingId: string | null = null;
@@ -533,8 +536,9 @@ export class RanchGame {
     );
     this.fields.buildTallGrassPatches();
 
-    this.frontier=new Frontier(this.mats)
-    this.scene.add(this.world.group,this.frontier.group);
+    this.frontier=new Frontier(this.mats,this.world.digTerrain.surface)
+    this.scene.add(this.world.group,this.frontier.group,this.birds.group);
+    this.birds.start();
     this.scene.add(this.fields.group);
     this.scene.add(this.structureManager.group);
     this.scene.add(this.construction.root);
@@ -552,12 +556,9 @@ export class RanchGame {
 
     // Automatically restore saved ranch if present (unless ?fresh=1)
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    if (inActivity() || params?.get('fresh') !== '1') {
-      const existingSave = readSaveFromStorage();
-      if (existingSave) {
-        this.applySaveData(existingSave);
-      }
-    }
+    const existingSave=inActivity() || params?.get('fresh') !== '1' ? readSaveFromStorage() : null;
+    if(existingSave)this.applySaveData(existingSave);
+    else this.construction.seedPaving();
     this.world.rebuildLandBoundaries(this.landManager, this.progression.level);
     this.interactables.setEnabled('locked-land-sign-south', false);
     this.interactables.setEnabled('locked-land-sign-east', false);
@@ -677,6 +678,7 @@ export class RanchGame {
     ];
 
     specs.forEach((spec, idx) => {
+      let conversations=0;
       const npc = new NpcAgent(spec, this.mats, idx + 1);
       this.npcs.push(npc);
       this.scene.add(npc.root);
@@ -692,10 +694,31 @@ export class RanchGame {
         priority: 2.15,
         enabled: true,
         onInteract: () => {
-          const line = npc.talkTo(this.player.x, this.player.z);
+          const greeting=npc.talkTo(this.player.x,this.player.z);
+          const time=this.dayNight.getState();
+          const hungry=this.birds.visitors.find(v=>v.phase==='feeding' && v.plan?.crop?.cropId);
+          const thirsty=this.fields.plots.filter(v=>v.data.cropId && v.data.water<5 && v.data.state==='growing').length;
+          const lines:Record<string,string[]>={
+            clara:[
+              this.weather.isRaining?'Hear that tapping on the leaves? The rain’s watering the rows for us.':
+                thirsty?'The soil’s gone pale under those seedlings. They could use some water.':'I checked the rows. The seedlings have enough water for now.',
+              time.minutesOfDay<720?'The meadow still smells of dew. I’d plant before the sun gets high.':'I keep my last carrot for the walk home. Sweetest one of the day.'
+            ],
+            pip:[
+              this.birds.grain?'Stand back from the grain. Watch how the little ones hop in first.':
+                'I scatter one wheat seed with J, then step back. The pigeons do the rest.',
+              time.isNight?'Listen by the pond. The birds have settled down for the night.':'See the sparrows in the dust? That’s their idea of a bath.'
+            ],
+            barnaby:[
+              hungry?'There’s a bird in the rows! Walk up to it before it gets a bite.':
+                'A scarecrow covers about seven metres. Put it between the rows to cover both sides.',
+              'I filled a trench yesterday. Give it four days and the grass will cover it again.'
+            ]
+          };
+          const turn=conversations++%3;
+          const line=lines[npc.id]?.[turn];
           this.audio.playTalk();
-          this.showToast(line, 'info');
-          this.addFloatingText(`"${npc.name} waves!"`, '#fff2be', npc.x, 2.25, npc.z);
+          this.showToast(line?npc.name+': '+line:greeting,'info');
         },
       });
     });
@@ -731,9 +754,9 @@ export class RanchGame {
       x: this.world.pondPos.x,
       y: 1.3,
       z: this.world.pondPos.z,
-      radius: 4.5,
+      radius: 5.9,
       label: 'Ranch Pond',
-      actionHint: 'Click to refill',
+      actionHint: 'E · Splash & refill',
       priority: 1.6,
       enabled: true,
       onInteract: () => this.refillWateringCan(this.world.pondPos.x, this.world.pondPos.z),
@@ -938,14 +961,8 @@ export class RanchGame {
 
     this.interactables.register({
       id:'starter-cottage', type:'sign', x:0,y:2.2,z:-4.1,radius:2,priority:4,
-      label:'Ranch house',actionHint:'Press E to enter',enabled:true,
-      onInteract:()=>{
-        if(this.isAnyBuildModeActive() || this.buildMenuOpen || this.drivingVehicle) return;
-        this.cottage ??= new CottageRoom(this.mats);
-        this.cottage.enter();
-        this.input.insideCottage=()=>this.activeModal==='cottage';
-        this.openModal('cottage');
-      }
+      label:'Ranch house',actionHint:'Walk into the door',enabled:true,
+      onInteract:()=>this.enterRoom()
     });
     for(const d of CITY_BUILDINGS){
       if (d.id === 'town_hall') {
@@ -955,7 +972,8 @@ export class RanchGame {
         continue;
       }
       this.interactables.register({id:'city-'+d.id,type:'sign',x:d.doorX,z:d.doorZ,y:2.5,radius:3.3,priority:2,
-        label:d.name,actionHint:'Interior coming soon',enabled:true,onInteract:()=>this.showToast('Interior coming soon','info')})
+        label:d.name,actionHint:d.interiorId?'Walk into the door':'Interior coming soon',enabled:true,
+        onInteract:()=>d.interiorId?this.enterRoom(d):this.showToast('Interior coming soon','info')})
       if(d.service){
         const service=d.service
         this.interactables.register({id:'counter-'+d.id,type:'sign',x:d.doorX+3.4,z:d.doorZ+d.face*3.4,y:2,radius:3,priority:2.2,
@@ -1040,7 +1058,7 @@ export class RanchGame {
 
     // 0d-1. Stage 8 Shovel: removes tree stumps OR digs deformable ground cells
     if (itemId === 'shovel') {
-      const targetPt = this.getAimedGroundPoint(3.4);
+      const targetPt = this.raycastPointerToGround() ?? this.getAimedGroundPoint(3.4);
       // First check if a cut stump is nearby / aimed at
       const aimedStump =
         this.cameraController.mode === 'first_person'
@@ -1072,7 +1090,7 @@ export class RanchGame {
 
     // 0d-2. Stage 8 Soil refills dug holes; Tree Sapling plants new trees in dug or owned soil
     if (itemId === 'soil') {
-      const targetPt = this.getAimedGroundPoint(3.4);
+      const targetPt = this.raycastPointerToGround() ?? this.getAimedGroundPoint(3.4);
       if (this.world.digTerrain.isDugCell(targetPt.x, targetPt.z)) {
         const res = this.world.digTerrain.fillAt(targetPt.x, targetPt.z);
         if (res.ok) {
@@ -1080,7 +1098,7 @@ export class RanchGame {
           this.player.triggerToolUse('dig');
           this.audio.playSoilFill();
           this.particles.burst(res.centerX, 0.35, res.centerZ, 10, 0x85603e, 2.0, 0.45);
-          this.addFloatingText('Hole Filled', '#c9a473', res.centerX, 1.15, res.centerZ);
+          this.addFloatingText(this.world.digTerrain.isDugCell(res.centerX,res.centerZ)?'Backfilled one layer':'Hole Filled', '#c9a473', res.centerX, 1.15, res.centerZ);
           this.syncHeldVisual();
           this.emitHud();
           return;
@@ -1092,6 +1110,7 @@ export class RanchGame {
       if (this.landManager.isPointOwned(targetPt.x, targetPt.z)) {
         const dug = this.world.digTerrain.isDugCell(targetPt.x, targetPt.z);
         if (dug) {
+          if(this.world.digTerrain.getDepthAt(targetPt.x,targetPt.z)>1){this.showToast('Backfill to one layer before planting','info');return;}
           this.world.digTerrain.fillAt(targetPt.x, targetPt.z);
         }
         const speciesPool = ['oak', 'apple', 'blossom', 'birch', 'pine'] as const;
@@ -1681,6 +1700,11 @@ export class RanchGame {
   }
 
   private refillWateringCan(wx: number, wz: number): void {
+    if(wx===this.world.pondPos.x && wz===this.world.pondPos.z){
+      const angle=Math.atan2(this.player.z-wz,this.player.x-wx);
+      wx+=Math.cos(angle)*3.1;wz+=Math.sin(angle)*3.1;
+      this.world.pondSplash(wx,wz);
+    }
     this.waterLevel = CONFIG.farming.maxWaterCan;
     this.player.triggerToolUse('pour');
     this.particles.burst(wx, 0.9, wz, 16, 0x5ccdff, 2.8, 0.52);
@@ -1913,7 +1937,45 @@ export class RanchGame {
     this.input.applySettings(s.controls, s.camera.pointerLockFirstPerson);
   }
 
-  public closeModal(): void {
+  private fade?:HTMLDivElement;
+  private resumeShop=false;
+  private transition(title:string,change:()=>void){
+    if(this.fade)return;
+    const panel=this.fade=document.createElement('div');
+    panel.style.cssText='position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#19141d;color:#fff0ce;font:bold 24px Georgia';
+    panel.textContent=title;
+    document.body.appendChild(panel);
+    const duration=window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:230;
+    panel.animate([{opacity:0},{opacity:1}],duration).onfinish=()=>{
+      if(this.fade!==panel)return;
+      change();
+      panel.animate([{opacity:1},{opacity:0}],{duration,delay:90,fill:'both'}).onfinish=()=>{
+        panel.remove();
+        this.fade=undefined;
+      };
+    };
+  }
+
+  private enterRoom(shop?:import('./city').CityBuilding){
+    if(this.activeModal || this.isAnyBuildModeActive() || this.buildMenuOpen || this.drivingVehicle || this.consoleOpen)return;
+    this.transition(shop?.name??'Ranch house',()=>{
+      this.cottage??=new CottageRoom(this.mats);
+      this.cottage.enter(shop);
+      this.input.insideCottage=()=>this.activeModal==='cottage';
+      this.openModal('cottage');
+    });
+  }
+
+  public closeModal():void{
+    if(this.activeModal==='cottage'){
+      this.transition(this.cottage?.shop?'City streets':'Sunmeadow Ranch',()=>this.finishClose());
+    }else if(this.resumeShop){
+      this.resumeShop=false;
+      this.openModal('cottage');
+    }else this.finishClose();
+  }
+
+  private finishClose(): void {
     if (this.activeModal === null) return;
     if (this.activeModal === 'summary') {
       this.dailySummary = null;
@@ -2615,15 +2677,9 @@ export class RanchGame {
 
   private updatePlacementPreviewFromCursor(): void {
     if (!this.structureManager.isPlacementActive()) return;
-    if (this.input.pointerLocked || (this.cameraController.mode === 'first_person' && !this.isAnyBuildModeActive())) this._rayNdc.set(0,0);
-    else this._rayNdc.set(this.input.pointerNdcX, this.input.pointerNdcY);
-    this._raycaster.setFromCamera(this._rayNdc, this.camera);
-    let tx = this.player.x;
-    let tz = this.player.z + 4.5;
-    if (this._raycaster.ray.intersectPlane(this._groundPlane, this._rayHit)) {
-      tx = this._rayHit.x;
-      tz = this._rayHit.z;
-    }
+    const hit=this.raycastPointerToGround();
+    const tx=hit?.x ?? this.player.x;
+    const tz=hit?.z ?? this.player.z+4.5;
     this._plotCenterScratch.length = 0;
     for (let i = 0; i < this.fields.plots.length; i++) {
       const p = this.fields.plots[i].data;
@@ -2633,7 +2689,7 @@ export class RanchGame {
     this.structureManager.updatePlacementPosition(
       tx,
       tz,
-      this.landManager.getPlayableRadius(),
+      this.structureManager.activePlacement?.moving ? Infinity : this.landManager.getPlayableRadius(),
       colliders,
       this._plotCenterScratch
     );
@@ -2778,7 +2834,7 @@ export class RanchGame {
     }
     this._raycaster.setFromCamera(this._rayNdc, this.camera);
     if (this._raycaster.ray.intersectPlane(this._groundPlane, this._rayHit)) {
-      if (this.construction.activeBuildId || this.buildToolMode !== 'none') {
+      if (this.construction.activeBuildId || this.buildToolMode !== 'none' || this.structureManager.activePlacement || this.inventory.getSelectedStack()?.itemId==='shovel') {
         const ray = this._raycaster.ray;
         if (ray.direction.y >= -0.04) return null;
         for (let i = 0; i < 6; i++) {
@@ -2811,14 +2867,19 @@ export class RanchGame {
       .map((s) => ({ x: s.x, z: s.z, radius: 7.5 }));
     return {
       isPointOwned: (x, z) => this.landManager.isPointOwned(x, z),
+      paved:(x,z)=>this.construction.pavedAt(x,z,.5),
       occupiedByField: (x,z) => this.fields.plots.some(({data:p}) =>
-        Math.abs(p.x-x) < 1.06 + CONFIG.digging.cellSize/2 && Math.abs(p.z-z) < 1.06 + CONFIG.digging.cellSize/2),
+        Math.abs(p.x-x) < 1.06 + .56 && Math.abs(p.z-z) < 1.06 + .56),
       colliders: this.buildAllColliders(null),
       animalPenZones,
     };
   }
 
+  private stroke?:{x:number,z:number,time:number};
+  private nextScoop=0;
   private performDigAction(wx: number, wz: number): void {
+    if(this.elapsedSimSec<this.nextScoop)return;
+    this.stroke=undefined;
     const ctx = this.buildDigValidationContext();
     const check = this.world.digTerrain.checkCell(wx, wz, ctx);
     const cellKey = `${check.gx},${check.gz}`;
@@ -2842,8 +2903,10 @@ export class RanchGame {
       return;
     }
 
+    this.nextScoop=this.elapsedSimSec+layerAt(res.newDepth).seconds;
+    this.stroke={x:res.centerX,z:res.centerZ,time:this.elapsedSimSec};
     this.audio.playShovelDig();
-    this.particles.burst(res.centerX, 0.35, res.centerZ, 12, 0x7c5837, 2.5, 0.5);
+    this.particles.burst(res.centerX, getTerrainHeight(res.centerX,res.centerZ)+.18, res.centerZ, 12, 0x7c5837, 2.5, 0.5);
     for (const d of res.drops) {
       if (d.itemId && d.count) {
         this.giveOrDropItem(d.itemId, d.count, res.centerX, res.centerZ);
@@ -2863,7 +2926,7 @@ export class RanchGame {
       this.showToast('Groundwater seeped in — a new pond formed!', 'action');
       this.addFloatingText('Pond Created!', '#7ee0ff', res.centerX, 1.55, res.centerZ);
     } else {
-      this.addFloatingText(`Dug Depth ${res.newDepth}/3`, '#d8b482', res.centerX, 1.2, res.centerZ);
+      this.addFloatingText(depthLabel(res.newDepth), '#d8b482', res.centerX, 1.2, res.centerZ);
     }
     this.grantXp(XP_REWARDS.gatherResource);
     this.emitHud();
@@ -2916,7 +2979,7 @@ export class RanchGame {
 
   private isOutdoorPlacement(): boolean {
     const def = BUILD_CATALOG[this.construction.activeBuildId ?? ''];
-    return !!(def?.isRoad || def?.isFence || def?.id === 'farm_plot' || def?.id === 'scarecrow');
+    return !!(this.construction.movingSiteId || def?.isRoad || def?.isFence || def?.id === 'farm_plot' || def?.id === 'scarecrow');
   }
 
   private getPlacementContext(): PlacementContext {
@@ -2998,6 +3061,21 @@ export class RanchGame {
     );
   }
 
+  public feedBirds(){
+    if(this.activeModal || this.mode!=='playing' || this.isAnyBuildModeActive() || this.buildMenuOpen || this.drivingVehicle || this.consoleOpen)return;
+    const {x,z}=this.player;
+    const message=this.birds.grain?'There’s still grain on the ground.':
+      this.dayNight.getState().isNight || this.weather.isRaining?'Birds shelter at night and in the rain.':
+      !this.birds.visitors.some(v=>v.phase!=='escaping')?'Wait for the birds to return.':
+      this.world.digTerrain.surface.depth(x,z)>.05?'Scatter grain on level ground.':
+      !this.inventory.countOf('seed_wheat')?'You need one wheat seed to feed birds.':'';
+    if(message){this.showToast(message,'info');return}
+    if(!this.birds.scatter(x,z)){this.showToast('Wait for the flock to move on.','info');return}
+    this.inventory.removeItem('seed_wheat',1);
+    this.showToast('Grain scattered! Step back three metres to let the flock land.','info');
+    this.emitHud();
+  }
+
   public toggleBuildMenu(): void {
     if (this.mode !== 'playing' || this.drivingVehicle || this.boarding) return;
     if (this.buildMenuOpen) {
@@ -3056,6 +3134,13 @@ export class RanchGame {
 
   public applyPathScale() {
     if(this.lastBuildPlacementHud?.scaling) this.confirmStage6Placement();
+  }
+
+  public setRoadFinish(blended:boolean){
+    if(!this.construction.canBlend)return;
+    this.construction.blended=blended;
+    this.updateStage6PlacementCursor();
+    this.emitHud();
   }
 
   public resizeBuildPath(axis:'width'|'depth', step:number): void {
@@ -3170,12 +3255,13 @@ export class RanchGame {
       const nz = this.construction.cursorZ;
       const nrot = this.construction.rotationY;
       const {pathSize} = this.construction;
+      const blended=this.construction.canBlend?this.construction.blended:undefined;
       const extra = this.construction.moveMaterials(def);
       const moveCost=this.construction.placementCost(def,1,0);
       this.construction.cancelPlacement();
       this.lastBuildPlacementHud = null;
       this.buildToolMode = 'none';
-      if (this.construction.relocateSite(movingId, nx, nz, nrot, pathSize)) {
+      if (this.construction.relocateSite(movingId, nx, nz, nrot, pathSize,blended)) {
         this.consumeMaterials(extra);
         this.trails.invalidate();
         this.addCoins(-moveCost);
@@ -3224,6 +3310,7 @@ export class RanchGame {
     for (const seg of segments) {
       this.construction.spawnSite(seg.buildId, seg.x, seg.z, seg.rotationY, {
         pathSize: this.construction.pathSize,
+        blended: this.construction.canBlend?this.construction.blended:undefined,
         workerCount: this.buildWorkerTier,
         instant: this.instantBuild,
       });
@@ -3715,6 +3802,7 @@ export class RanchGame {
       structures: this.structureManager.serializeAll(),
       firstAnimalGiftGiven: this.firstAnimalGiftGiven,
       allAnimalsUnlocked: this.allAnimalsUnlocked,
+      starterPaving:true,
       builtSites: this.construction.serialize(),
       instantBuild: this.instantBuild,
       allBuildUnlocked: this.allBuildUnlocked,
@@ -3760,6 +3848,7 @@ export class RanchGame {
       this.landManager.loadPlots(data.landPlots);
     }
     this.world.rebuildLandBoundaries(this.landManager, this.progression.level);
+    this.nextScoop=0;this.stroke=undefined;
     this.world.digTerrain.loadState(data.digTerrain);
     this.world.forestry.populateValleyTrees();
     this.world.forestry.loadState(data.forestry);
@@ -3792,6 +3881,14 @@ export class RanchGame {
     this.instantBuild = Boolean(data.instantBuild);
     this.allBuildUnlocked = Boolean(data.allBuildUnlocked);
     this.construction.deserialize(data.builtSites ?? []);
+    if(!data.starterPaving){
+      const cuts=Array.from(this.world.digTerrain.marks());
+      this.construction.seedPaving((x,z,w,d)=>
+        this.fields.plots.some(({data:p})=>Math.abs(p.x-x)<w/2+1 && Math.abs(p.z-z)<d/2+1) ||
+        cuts.some(p=>Math.abs(p.x-x)<w/2+.5 && Math.abs(p.z-z)<d/2+.5) ||
+        this.structureManager.structures.some(p=>Math.abs(p.x-x)<(w+p.spec.size.width)/2 &&
+          Math.abs(p.z-z)<(d+p.spec.size.depth)/2));
+    }
 
     for (const v of this.vehicleManager.vehicles) {
       v.parkedInGarage =
@@ -4181,6 +4278,7 @@ export class RanchGame {
 
     if (action.type === 'nextday') {
       const elapsed = this.dayNight.advanceToNextMorning();
+      this.world.digTerrain.update(0,elapsed);
       this.fields.stepAllPlots(0.016, elapsed, true, this.weather.isRaining);
       this.applyDayNightLighting();
       pushLog(`> Advanced to Day ${this.dayNight.getState().day}, 06:01 AM`);
@@ -4497,7 +4595,7 @@ export class RanchGame {
       id: this.toastSeq,
       text,
       tone,
-      timer: 3.1,
+      timer: Math.max(3.1,Math.min(7,text.length/16)),
     };
     this.emitHud();
   }
@@ -4691,6 +4789,9 @@ export class RanchGame {
     this.animalManager.clearAll();
     this.structureManager.clearAll();
     this.construction.clearAll();
+    this.nextScoop=0;this.stroke=undefined;
+    this.world.digTerrain.reset();
+    this.construction.seedPaving();
     this.world.regrowDailyResources();
     this.world.setGarageBuilt(false);
     this.inventory.initStarterLoadout();
@@ -5305,8 +5406,8 @@ export class RanchGame {
 
   private isOverSoftSoil(x: number, z: number): boolean {
     if (this.weather.isRaining) return true;
-    // Over starter dirt path or farm plots
-    if (Math.abs(x) < 2.2 && z > -6 && z < 13) return true;
+    if(this.construction.pavedAt(x,z))return false;
+    if(this.world.digTerrain.isDugCell(x,z))return true;
     for (const pv of this.fields.plots) {
       if (pv.data.state !== 'grass' && Math.hypot(pv.data.x - x, pv.data.z - z) < 1.45) {
         return true;
@@ -5679,6 +5780,9 @@ export class RanchGame {
     this.onHudChange({
       mode: this.mode,
       activeModal: this.activeModal,
+      roomHint:this.activeModal==='cottage'?(this.cottage?.shop?
+        this.cottage.shop.name+(this.cottage.atCounter() && this.cottage.shop.service?' · E for service':' · Walk to the door to leave'):
+        this.cottage?.upstairs?'Loft · Walk down the stairs':'Walk up the stairs or out the door'):undefined,
       farmJobs: this.hands.filter(h=>h.hired).map(h=>h.job),
       coins: this.coins,
       coinDelta: this.coinDelta,
@@ -5818,16 +5922,41 @@ export class RanchGame {
 
   private stepSimulation(dt: number): void {
     const events = this.input.consumeEvents();
+    if(this.fade)return;
     if(this.activeModal==='cottage' && this.cottage){
-      if(events.interactE && this.cottage.useStairs()) return;
-      if(events.closeActiveUi || (events.interactE && this.cottage.atDoor())){
+      const room=this.cottage;
+      if(events.closeActiveUi || (events.interactE && room.atDoor())){
         this.closeModal();
         return;
       }
-      const keys=this.input.keysDown, kb=this.settings.controls.keybinds;
-      const held=(key:string,arrow:string)=>Number(keys.has(key)||keys.has(arrow));
-      this.cottage.step(dt,held(kb.moveRight,'ArrowRight')-held(kb.moveLeft,'ArrowLeft'),
-        held(kb.moveBack,'ArrowDown')-held(kb.moveForward,'ArrowUp'));
+      if(room.stairTime){
+        if(room.climb(dt))this.audio.playFootstep(false);
+        if(room.stairTime>=1)this.transition(room.upstairs?'Ground floor':'Loft',()=>{
+          room.finishStairs();
+          this.input.clearHeldState();
+          this.emitHud();
+        });
+        return;
+      }
+      const service=room.shop?.service;
+      if(events.interactE && room.atCounter() && service){
+        if(service==='fuel')this.refuelNearestVehicle();
+        else {
+          this.resumeShop=true;
+          this.openModal(service==='supply'?'building_supply':service);
+        }
+        return;
+      }
+      this.input.update(dt);
+      const intent=this.input.getMovementIntent();
+      const run=this.sprint.step(dt,intent.magnitude>.005 && this.input.isShiftHeld());
+      const wasAtCounter=room.atCounter();
+      if(room.step(dt,intent.x,intent.z,intent.magnitude,run)) this.audio.playFootstep(run);
+      if(wasAtCounter!==room.atCounter())this.emitHud();
+      if(intent.magnitude>.005){
+        if(room.atDoor() && room.actor.z>1.68 && intent.z<-.4)this.closeModal();
+        else room.startStairs(intent.z);
+      }
       return;
     }
 
@@ -5864,6 +5993,7 @@ export class RanchGame {
       }
     }
     if (events.dismissTutorial) this.dismissTutorial();
+    if(events.feedBirds)this.feedBirds();
     if (events.toggleHelp) this.toggleHelp();
     if (events.toggleMute) this.toggleMute();
     if (events.togglePause) {
@@ -5910,6 +6040,7 @@ export class RanchGame {
     // 1. Update input smoothing, day/night cycle, weather & ambience
     this.input.update(dt);
     const { dtGameMinutes, crossedSixAm } = this.dayNight.advance(dt);
+    this.world.digTerrain.update(dt,dtGameMinutes);
     const weatherRes = this.weather.update(dt, dtGameMinutes, this.player.x, this.player.z);
     if (weatherRes.weatherChanged) {
       this.showToast(
@@ -6263,6 +6394,7 @@ export class RanchGame {
         !this.consoleOpen &&
         !this.buildMenuOpen &&
         !this.isAnyBuildModeActive() &&
+        this.inventory.getSelectedStack()?.itemId !== "shovel" &&
         this.input.leftMouseHeldOnWorld &&
         this.input.leftMouseHoldDuration > 0.16;
 
@@ -6315,6 +6447,16 @@ export class RanchGame {
         3000,
         this.world.isRanchGateOpen()
       );
+      if(moveMag>.01 && Math.abs(this._moveDir.z)>.45){
+        const {x,z}=this.player;
+        if(Math.abs(x)<.94 && z>=-4 && z< -3.26 && this._moveDir.z<0)this.enterRoom();
+        else if(z>300){
+          const door=CITY_BUILDINGS.find(d=>d.interiorId && Math.abs(x-d.doorX)<1.1 &&
+            this._moveDir.z*d.face<0 && (z-d.doorZ)*d.face>=-.65 && (z-d.doorZ)*d.face<.35);
+          if(door)this.enterRoom(door);
+        }
+      }
+      this.player.root.position.y-=this.world.digTerrain.surface.depth(this.player.x,this.player.z);
       if (stepped) {
         this.audio.playFootstep(sprinting);
       }
@@ -6355,9 +6497,18 @@ export class RanchGame {
       const showDigPreview =
         this.activeModal === null &&
         !this.consoleOpen &&
-        (heldItemId === 'shovel' || this.buildToolMode === 'dig');
+        ((heldItemId === 'shovel' && !this.isAnyBuildModeActive()) || this.buildToolMode === 'dig');
+      if(!showDigPreview || !this.input.leftMouseHeldOnWorld || this.buildMenuOpen)this.stroke=undefined;
       if (showDigPreview) {
-        const pt = this.getAimedGroundPoint(4.0);
+        const pt = this.raycastPointerToGround() ?? this.getAimedGroundPoint(3.4);
+        const start=this.stroke;
+        if(start && this.elapsedSimSec>=this.nextScoop){
+          const dx=pt.x-start.x,dz=pt.z-start.z,len=Math.hypot(dx,dz);
+          if(len<.24 && this.elapsedSimSec-start.time>=Math.max(.55,layerAt(this.world.digTerrain.getDepthAt(start.x,start.z)+1).seconds)){
+            this.performDigAction(start.x,start.z);
+          } else if(len>=8)this.stroke=undefined;
+          else if(len>.57)this.performDigAction(start.x+dx*.57/len,start.z+dz*.57/len);
+        }
         this.lastDigCheck = this.world.digTerrain.checkCell(
           pt.x,
           pt.z,
@@ -6476,6 +6627,12 @@ export class RanchGame {
     }
 
     // 5. Update farm plots, placed structures, living animals, tire tracks, world props & particles
+    this.birds.update(dt,{player:this.player,fields:this.fields,sites:this.construction.sites,
+      quiet:light.isNight||this.weather.isRaining,minutes:light.minutesOfDay,audio:this.audio,
+      notify:msg=>this.showToast(msg,'info'),rocks:this.world.pondRocks,
+      dogs:this.animalManager.animals.filter(a=>a.species==='dog' && a.rig.root.visible),
+      blocked:(x,z)=>this.world.digTerrain.surface.depth(x,z)>.03 || this.world.colliders.some(c=>c.kind==='box'?
+        Math.abs(c.x-x)<c.halfW+1 && Math.abs(c.z-z)<c.halfD+1:Math.hypot(c.x-x,c.z-z)<c.radius+1)});
     const farmStep = this.fields.stepAllPlots(dt, dtGameMinutes, light.isNight, this.weather.isRaining);
     if (farmStep.readyCount > 0) {
       this.tutorial.recordAction('crop_ready');
@@ -6553,7 +6710,7 @@ export class RanchGame {
 
     const animalColliders = this.buildAllColliders(null);
     this.trails.update(dt,this.fields,this.construction.sites,
-      [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants]);
+      [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants],this.world.digTerrain);
     for (const h of this.hands) h.update(dt,light.isNight,this.fields,this.chest,animalColliders,this.trails.paths);
     this.animalManager.updateAll({
       dt,
@@ -6821,6 +6978,9 @@ export class RanchGame {
   };
 
   public dispose(): void {
+    this.fade?.remove();
+    this.fade=undefined;
+    this.birds.dispose();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
@@ -6851,3 +7011,4 @@ export class RanchGame {
     }
   }
 }
+

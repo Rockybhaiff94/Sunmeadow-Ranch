@@ -26,6 +26,7 @@ export interface InputFrameEvents {
   raiseLowerR: boolean;
   headlightsL: boolean;
   togglePause: boolean;
+  feedBirds:boolean;
   toggleHelp: boolean;
   toggleMute: boolean;
   toggleDebug: boolean;
@@ -110,6 +111,7 @@ export class InputManager {
     raiseLowerR: false,
     headlightsL: false,
     togglePause: false,
+    feedBirds:false,
     toggleHelp: false,
     toggleMute: false,
     toggleDebug: false,
@@ -283,7 +285,7 @@ export class InputManager {
     const activePlay = this.isGameplayActive();
     updateKeyboardRamp(
       this.keyboardRamp,
-      activePlay ? this.keysDown : EMPTY_KEY_SET,
+      activePlay || this.insideCottage() ? this.keysDown : EMPTY_KEY_SET,
       dt,
       CONFIG.input.keyboardRampDamping,
       this.controls.keybinds
@@ -329,7 +331,7 @@ export class InputManager {
   }
 
   public getMovementIntent(): MoveIntent {
-    if (!this.isGameplayActive()) {
+    if (!this.isGameplayActive() && !this.insideCottage()) {
       return { x: 0, z: 0, magnitude: 0, sprinting: false, source: 'none' };
     }
     return resolveMovementIntent(this.keysDown, this.stick, this.keyboardRamp, this.controls.keybinds);
@@ -370,7 +372,7 @@ export class InputManager {
   public isShiftHeld(): boolean {
     const runKey = this.controls.keybinds.run;
     return (
-      this.isGameplayActive() &&
+      (this.isGameplayActive() || this.insideCottage()) &&
       (this.keysDown.has(runKey) || this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight'))
     );
   }
@@ -412,6 +414,7 @@ export class InputManager {
     this.pending.raiseLowerR = false;
     this.pending.headlightsL = false;
     this.pending.togglePause = false;
+    this.pending.feedBirds=false;
     this.pending.toggleHelp = false;
     this.pending.toggleMute = false;
     this.pending.toggleDebug = false;
@@ -551,6 +554,7 @@ export class InputManager {
       return;
     }
 
+    if(code==='KeyJ' && !e.repeat)this.pending.feedBirds=true;
     if (code === 'KeyH' && !e.repeat) {
       this.pending.toggleHelp = true;
       return;

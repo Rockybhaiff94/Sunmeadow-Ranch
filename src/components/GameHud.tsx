@@ -1,3 +1,4 @@
+import {depthLabel} from '../game/soilLayers';
 import { CoffeeLink } from './CoffeeLink';
 import { RECOVERY_SECONDS, SPRINT_SECONDS } from '../game/sprint';
 import React, { useEffect, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ interface GameHudProps {
   onToggleInventory: () => void;
   onToggleRanchBook: () => void;
   onEditTool: (tool: HudSnapshot['buildToolMode']) => void;
+  onFeedBirds:()=>void;
   onToggleBuildMenu: () => void;
   onToggleLandMap: () => void;
   onToggleModelViewer: () => void;
@@ -35,6 +37,7 @@ interface GameHudProps {
   onCancelStructurePlacement: () => void;
   onCancelBuildMode: () => void;
   onApplyScale: () => void;
+  onRoadFinish:(blended:boolean)=>void;
   onResizePath: (axis:"width"|"depth", step:number) => void;
   onCycleBuildGridMode: () => void;
   onSkipConstructionSite: (instanceId: string) => void;
@@ -54,6 +57,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleInventory,
   onToggleRanchBook,
   onEditTool,
+  onFeedBirds,
   onToggleBuildMenu,
   onToggleLandMap,
   onToggleModelViewer,
@@ -63,6 +67,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onCancelStructurePlacement,
   onCancelBuildMode,
   onApplyScale,
+  onRoadFinish,
   onResizePath,
   onCycleBuildGridMode,
   onSkipConstructionSite,
@@ -624,9 +629,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
 
               <div className="text-[11px] font-bold text-[#e6cca1] mt-0.5">
-                {hud.buildPlacement.canResize && (
+                {hud.buildPlacement.blended!==undefined && (
                   <div className="flex gap-2 flex-wrap items-center mb-1 text-[#ffda87]">
-                    {(['width','depth'] as const).map(axis => (
+                    {hud.buildPlacement.canResize && (['width','depth'] as const).map(axis => (
                       <div key={axis} className="flex items-center gap-1">
                         <button type="button" aria-label={'Decrease path '+axis} className="bg-[#67442a] rounded w-6 h-6 cursor-pointer" onClick={() => onResizePath(axis,-1)}>−</button>
                         <span className="capitalize">{axis} {hud.buildPlacement?.pathSize?.[axis] ?? 3} m</span>
@@ -634,7 +639,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </div>
                     ))}
                     {hud.buildPlacement.scaling && <button className="px-3 py-1 rounded-lg bg-[#397239] text-white disabled:opacity-50 cursor-pointer" type="button" disabled={!hud.buildPlacement.valid} onClick={onApplyScale}>Apply</button>}
-                    <span>Alt + wheel · Add Shift for depth</span>
+                    <div role="group" aria-label="Path finish" className="flex gap-1 rounded-lg bg-[#1d130c] p-1">
+                      {['Blended','Raised'].map((label,i)=>{
+                        const active=hud.buildPlacement?.blended===(i===0);
+                        return <button key={label} type="button" aria-pressed={active}
+                          className={'cursor-pointer rounded-md px-2 py-1 '+(active?'bg-[#ffda87] text-[#392414]':'text-[#fff7e7]')}
+                          onClick={()=>onRoadFinish(i===0)}>{label}</button>;
+                      })}
+                    </div>
                   </div>
                 )}
                 {hud.buildPlacement.scaling ? 'R rotates · Apply to confirm · Esc cancels' : hud.buildPlacement.buildId === 'farm_plot'
@@ -969,6 +981,11 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {!hud.driving && !hud.placement && !hud.selectedBuildingInfo && !hud.buildMenuOpen && !hud.buildPlacement && hud.buildToolMode === "none" && <div className="fixed right-3 bottom-3 max-[820px]:bottom-20 pointer-events-auto flex gap-2">
+          <button type="button" data-ui-interactive="true" data-testid="feed-birds" title="Scatter one wheat seed (J)" aria-label="Feed birds with one wheat seed"
+            className="storybook-panel rounded-xl h-10 px-2 text-xs font-bold cursor-pointer hover:bg-amber-100"
+            onClick={e=>{e.currentTarget.blur();onFeedBirds()}}>
+            <span className="max-[1050px]:hidden">Feed birds · </span>J
+          </button>
           <button
             type="button"
             tabIndex={-1}
@@ -1038,7 +1055,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           role="status"
           aria-live="polite"
           data-testid="hud-toast"
-          className={`storybook-panel fixed left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl font-['Fredoka'] text-[15px] font-semibold tracking-wide text-[#452d1b] whitespace-nowrap z-30 ${
+          className={`storybook-panel fixed left-1/2 -translate-x-1/2 px-4 py-2 rounded-xl font-sans text-[16px] font-bold leading-snug text-[#452d1b] w-max max-w-[min(90vw,34rem)] text-center text-balance z-30 ${
             hud.buildMenuOpen ? 'bottom-[388px]' : 'bottom-[134px]'
           }`}
         >
@@ -1378,7 +1395,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }`}
             >
               {hud.digIndicator.canDig
-                ? `Dig Ready · Depth ${hud.digIndicator.depth}/3`
+                ? `Hold to deepen · Drag to dig · ${depthLabel(hud.digIndicator.depth)}`
                 : hud.digIndicator.reason ?? 'Cannot dig here'}
             </div>
           )}

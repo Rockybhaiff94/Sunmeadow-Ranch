@@ -1,3 +1,4 @@
+import {ranchWater} from './water';
 import * as T from 'three'
 import {biome,road,river,width,water,BRIDGES,POI,RANCH_STOP,type Travel} from './regions'
 import {getTerrainHeight as ground} from './terrain'
@@ -144,9 +145,10 @@ export class Frontier {
  colliders:Collider[]=[]
  pin=new T.Group()
  snow:T.Points
+ private tide={value:0};
  water:T.Mesh
  last=''
- constructor(mats:MaterialLibrary){
+ constructor(mats:MaterialLibrary,private soil?:import('./soilSurface').SoilSurface){
   this.city=new City(mats);this.group.add(this.city.group,this.pin)
   const b=new Batch()
   const board=(x:number,z:number,text:string)=>{sign(this.group,x,z,text);b.add(cube,wood,x,ground(x,z)+1,z,.17,2,.17)}
@@ -185,8 +187,25 @@ export class Frontier {
   }
   for(const p of [RANCH_STOP,CITY_STOP])board(p.x,p.z,'Bellwater Express')
   b.flush(this.group)
-  this.water=new T.Mesh(new T.PlaneGeometry(2100,3000),new T.MeshStandardMaterial({color:0x51afc4,roughness:.28}))
-  this.water.rotation.x=-Math.PI/2;this.water.position.set(0,-.43,800);this.group.add(this.water)
+  // Only render water over its actual basins. A map-wide sheet flooded dry excavations.
+  const riverbed=new T.PlaneGeometry(2100,2,525,1);
+  const pos=riverbed.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i);
+    pos.setY(i,-river(x)+pos.getY(i)*(width(x)+3));
+  }
+  const waterMat=ranchWater(this.tide,'river');
+  const coastMat=ranchWater(this.tide,'coast'),lakeMat=ranchWater(this.tide,'lake');
+  mats.disposables.push(waterMat,coastMat,lakeMat);
+  this.water=new T.Mesh(riverbed,waterMat);
+  this.water.rotation.x=-Math.PI/2;
+  this.water.position.y=-.43;
+  const ocean=new T.Mesh(new T.PlaneGeometry(2100,444),coastMat);
+  ocean.position.y=-2078;
+  const lake=new T.Mesh(new T.CircleGeometry(35,48),lakeMat);
+  lake.position.set(134,-786,0);
+  this.water.add(ocean,lake);
+  this.group.add(this.water);
   const snow=new T.BufferGeometry();snow.setAttribute('position',new T.Float32BufferAttribute(Array.from({length:1200},()=>Math.random()*44-22),3))
   this.snow=new T.Points(snow,new T.PointsMaterial({size:.132,color:0xffffff}));this.group.add(this.snow)
   const tip=new T.Mesh(cone,new T.MeshBasicMaterial({color:0xffbe28}));tip.scale.set(.52,1,.52);tip.rotation.z=Math.PI;this.pin.add(tip)
@@ -200,7 +219,9 @@ export class Frontier {
    for(let a=i-n;a<=i+n;a++)for(let d=j-n;d<=j+n;d++){
     const k=a*1000+d;keep.add(k)
     let tile=this.tiles.get(k)
-    if(!tile){tile=chunk(a,d);this.group.add(tile.g);this.tiles.set(k,tile)}
+    if(!tile){tile=chunk(a,d);this.group.add(tile.g);this.tiles.set(k,tile)
+     for(const mesh of tile.g.children)if(mesh.userData.tile)this.soil?.attach(mesh as T.Mesh<T.PlaneGeometry>)
+    }
     const far=Math.hypot(a-i,d-j)>2.5
     for(const mesh of tile.g.children)if(mesh instanceof T.InstancedMesh && (mesh.geometry===rock||mesh.geometry===distantCrown)){
      mesh.geometry=far?distantCrown:rock
@@ -208,6 +229,7 @@ export class Frontier {
     if(Math.abs(a-i)<=1&&Math.abs(d-j)<=1)this.colliders.push(...tile.cols)
    }
    for(const [k,t] of this.tiles)if(!keep.has(k)){
+    for(const mesh of t.g.children)if(mesh.userData.tile)this.soil?.detach(mesh as T.Mesh<T.PlaneGeometry>)
     this.group.remove(t.g);t.g.traverse(o=>{if(o instanceof T.InstancedMesh)o.dispose();else if(o instanceof T.Mesh)o.geometry.dispose()});this.tiles.delete(k)
    }
    this.groundPlants=[]
@@ -218,7 +240,7 @@ export class Frontier {
   this.city.update(dt,x,z,night,state.life)
   this.snow.visible=biome(x,z).id==='snow'
   if(this.snow.visible){this.snow.position.set(x,ground(x,z),z);const pos=this.snow.geometry.attributes.position;for(let i=0;i<pos.count;i++){const y=pos.getY(i)-dt*2;pos.setY(i,y< -4?22:y)}pos.needsUpdate=true}
-  this.water.position.y=-.43+.045*sin(performance.now()*.0018)
+  this.tide.value+=dt;this.water.position.y=-.43+.024*sin(this.tide.value*1.8)
   const p=state.waypoint;this.pin.visible=!!p
   if(p)this.pin.position.set(p.x,ground(p.x,p.z)+2.5+.3*sin(performance.now()*.004),p.z)
  }

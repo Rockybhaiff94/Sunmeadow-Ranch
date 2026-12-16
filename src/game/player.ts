@@ -595,7 +595,8 @@ export class PlayerController {
     }
 
     // 4. Distance-driven stride phase (zero moonwalking or foot sliding!)
-    const strideLength = 2.45 + this.runWeight * 0.65;
+    const bodyScale=this.root.scale.y;
+    const strideLength = (2.45 + this.runWeight * 0.65)*bodyScale;
     if (actualDist > 0.0001) {
       this.stridePhase += (actualDist / strideLength) * Math.PI * 2;
       this.stepAccum += actualDist;
@@ -606,12 +607,13 @@ export class PlayerController {
     }
 
     // 5. Smooth blend weights (idle <-> walk <-> run, empty <-> carry)
-    const targetMoveWeight = Math.min(1, this.speed / (CONFIG.player.walkSpeed * 0.55));
+    const gaitSpeed=this.speed/bodyScale;
+    const targetMoveWeight = Math.min(1, gaitSpeed / (CONFIG.player.walkSpeed * 0.55));
     const targetRunWeight =
-      this.speed > CONFIG.player.walkSpeed * 0.9
+      gaitSpeed > CONFIG.player.walkSpeed * 0.9
         ? Math.min(
             1,
-            (this.speed - CONFIG.player.walkSpeed * 0.9) /
+            (gaitSpeed - CONFIG.player.walkSpeed * 0.9) /
               (CONFIG.player.runSpeed - CONFIG.player.walkSpeed * 0.9)
           )
         : 0;
@@ -685,8 +687,11 @@ export class PlayerController {
           targetRightArmX = -0.55 - thrust * 0.95;
           targetLeftArmX = -0.65 - thrust * 0.65;
           targetRightElbowX = -0.2 - thrust * 0.45;
-          toolTorsoPitchAdd = thrust * 0.38;
-          toolTorsoTwistAdd = u > 0.45 ? (u - 0.45) * 0.7 : -0.12;
+          toolTorsoPitchAdd = thrust * .48;
+          const toss=Math.sin(Math.max(0,(u-.45)/.55)*Math.PI);
+          targetRightElbowX-=.55*toss;
+          targetRightArmX-=.52*toss;
+          toolTorsoTwistAdd=.39*toss-.14*thrust;
         } else if (this.toolAnimStyle === 'chainsaw') {
           const buzz = Math.sin(u * Math.PI * 10) * 0.08;
           targetRightArmX = -1.05 + buzz;

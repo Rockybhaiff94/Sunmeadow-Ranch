@@ -6,7 +6,7 @@ type Service = 'fuel' | 'dealer' | 'animals' | 'supply';
 export interface CityBuilding {
   id: string; name: string; type: string; district: string; icon: string;
   x: number; z: number; doorX: number; doorZ: number; face: number;
-  hours: string; interiorId: null; service?: Service; movedToCity: boolean;
+  hours: string; interiorId: string|null; service?: Service; movedToCity: boolean;
   width: number; depth: number;
 }
 export const CITY_STOP = { x: 8, z: 323 };
@@ -31,7 +31,7 @@ function row(district:string, street:number, face:number, start:number, entries:
     const hours=['police','fire_station','clinic','fuel_station'].includes(id)?'24 hours':
       district==='Rosebank'?'08:00–18:00':district==='Market Street'?'07:00–20:00':'08:00–17:00';
     CITY_BUILDINGS.push({id,name,icon,district,type:id,x,z,face,width,depth,
-      doorX:x,doorZ:z+face*(depth/2+0.9),hours,service:services[id],movedToCity:!!services[id],interiorId:null});
+      doorX:x,doorZ:z+face*(depth/2+0.9),hours,service:services[id],movedToCity:!!services[id],interiorId:['Market Street','Motor Row','Willow Pens'].includes(district)?id:null});
   });
 }
 row('Motor Row',330,-1,-45,['tyres|Wheelwright Tyres|◎','garage|Hearth Garage|⚙','vehicle_dealer|Bell Motors|◆']);
@@ -63,7 +63,7 @@ const ink=0x453837, oak=0x935936, cream=0xffefc9, brass=0xe9a746, teal=0x306461;
 const coats=[0xad4433,0x548aa3,0xd78145,0x558670,0x905576,0x526188,0xc76c6b];
 const walls=[0xefd5a8,0xf4dcbb,0xdea37a,0xecd1bb,0xadc8b1,0xe1b894];
 const roofs=[0x9e4934,0x4b6674,0x53796c,0xb56146];
-type Traveller = { model:T.Group; route:'car'|'walk'|'bird'; start:number; x:number; z:number; speed:number; span:number; legs:T.Mesh[] };
+type Traveller = { model:T.Group; route:'car'|'walk'; start:number; x:number; z:number; speed:number; span:number; legs:T.Mesh[] };
 
 // Bake primitive models into spatial batches. Each prefab is authored in local, door-forward coordinates.
 class StreetKit {
@@ -380,7 +380,7 @@ export class City {
 
   private populate(){
     const m=this.mats;
-    for(let i=0;i<24;i++){
+    for(let i=0;i<18;i++){
       const model=new T.Group(),legs:T.Mesh[]=[];
       const add=(x:number,y:number,z:number,w:number,h:number,d:number,color:number)=>{
         const mesh=new T.Mesh(m.geo.box(w,h,d),m.getFlatMaterial(color));
@@ -404,7 +404,7 @@ export class City {
           }
           if(bus)for(let j=-3;j<=3;j++)add(s,1.76,j,.14,1.23,.12,brass);
         }
-      }else if(i<18){
+      }else{
         model.name='Resident';
         x=-112+((i-6)%4)*60;z=395.35+Math.floor((i-6)/4)*60;
         for(const s of [-1,1]){
@@ -414,9 +414,6 @@ export class City {
         add(0,1,0,.47,.64,.34,c);add(0,1.52,0,.41,.42,.39,i%2?0xdc9463:0x995b42);
         add(0,1.72,-.045,.46,.18,.44,i%3?ink:brass);
         if(i%2)add(0,1.72,.16,.56,.09,.32,brass);
-      }else{
-        route='bird';model.name='Square pigeon';x=-40;z=428+(i%3)*1.2;speed=.51;span=18;
-        add(0,.27,0,.26,.26,.4,0x839294);add(0,.5,.15,.2,.22,.21,teal);add(0,.48,.29,.09,.06,.11,brass);
       }
       this.group.add(model);
       this.crowd.push({model,legs,route,start:i*19.31,x,z,speed,span});
@@ -448,7 +445,7 @@ export class City {
         ob.position.set(lane,.05,at);ob.rotation.y=(dir<0?Math.PI:0)-turn;
       }else{
         const phase=(t.start+this.time*t.speed)%(t.span*2),dir=phase<t.span?1:-1;
-        ob.position.set(t.x+(dir>0?phase:2*t.span-phase),t.route==='bird'?.11+Math.abs(Math.sin(this.time*5+i))*.11:.1,t.z);
+        ob.position.set(t.x+(dir>0?phase:2*t.span-phase),.1,t.z);
         ob.rotation.y=dir*Math.PI/2;
         if(t.legs.length){
           t.legs[0].rotation.x=Math.sin(phase*5)*.42;t.legs[1].rotation.x=-t.legs[0].rotation.x;
