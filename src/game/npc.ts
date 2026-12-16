@@ -1,3 +1,4 @@
+import { Commute } from './commute';
 import type { PathGrid } from './pathGrid';
 import * as THREE from 'three';
 import { CONFIG, type Collider } from './config';
@@ -251,6 +252,7 @@ export class NpcAgent {
   }
 
   public isIndoors = false;
+  private commute=new Commute();
 
   public update(
     dt: number,
@@ -263,27 +265,13 @@ export class NpcAgent {
     this.idleTime += dt;
     let moving = false;
 
-    // At night villagers head back to the farmhouse porch and step indoors
-    if (isNight) {
-      const doorX = 0;
-      const doorZ = -4.2;
-      const distDoor = Math.hypot(doorX - this.x, doorZ - this.z);
-      if (this.isIndoors || distDoor < 2.2) {
-        this.isIndoors = true;
-        this.root.visible = false;
-        return;
-      }
-      this.targetX = doorX;
-      this.targetZ = doorZ;
-      this.pauseTimer = 0;
-    } else if (this.isIndoors) {
-      this.isIndoors = false;
-      this.root.visible = true;
-      this.x = this.homeX;
-      this.z = this.homeZ;
-      this.targetX = this.homeX;
-      this.targetZ = this.homeZ;
-      this.pauseTimer = 1.0;
+    if(this.commute.update(this.id,isNight,dt,this.root,this.leftLeg,this.rightLeg,paths)){
+      this.x=this.root.position.x;
+      this.z=this.root.position.z;
+      this.isIndoors=!this.root.visible;
+      this.targetX=this.homeX;
+      this.targetZ=this.homeZ;
+      return;
     }
 
     if(paths && !paths.contains(this.x,this.z)){

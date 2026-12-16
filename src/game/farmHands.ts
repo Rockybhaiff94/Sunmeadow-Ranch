@@ -1,3 +1,4 @@
+import { Commute } from './commute';
 import type { PathGrid } from './pathGrid';
 import { buildNpcBuilderRig } from './buildMeshes';
 import type { MaterialLibrary } from './materials';
@@ -40,6 +41,7 @@ export function tendPlot(job: FarmJob, plot: FarmPlotData, chest: SlotContainer)
 export class FarmHand {
   readonly rig: ReturnType<typeof buildNpcBuilderRig>;
   hired = false;
+  private commute=new Commute();
   private timer = 0;
   private phase = 0;
   private target: FarmPlotData | null = null;
@@ -54,6 +56,7 @@ export class FarmHand {
   }
   reset(hired: boolean) {
     this.hired = hired;
+    this.commute.reset();
     this.timer = this.travelTime = 0;
     this.target = null;
     this.rig.root.visible = false;
@@ -61,7 +64,8 @@ export class FarmHand {
   }
   update(dt: number, night: boolean, fields: FarmFieldManager, chest: SlotContainer, colliders: readonly Collider[], paths?:PathGrid) {
     const {root,leftLeg,rightLeg,leftArm,rightArm} = this.rig;
-    root.visible = this.hired && !night;
+    root.visible = this.hired;
+    if(this.hired && this.commute.update(this.job,night,dt,root,leftLeg,rightLeg,paths)){this.target=null;this.travelTime=0;return;}
     if (!root.visible) return;
     const p = root.position;
     this.timer -= dt;

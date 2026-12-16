@@ -5652,6 +5652,7 @@ export class RanchGame {
     const npcLabels: NpcLabelHud[] = [];
     if (this.mode === 'playing' && this.activeModal === null) {
       for (const npc of this.npcs) {
+        if(npc.isIndoors) continue;
         if (Math.hypot(npc.x - this.player.x, npc.z - this.player.z) < 18) {
           const scr = this.projectToScreen(npc.x, 2.25, npc.z);
           if (scr.visible) {
@@ -6596,6 +6597,7 @@ export class RanchGame {
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       npc.update(dt, animalColliders, this.player.x, this.player.z, light.isNight,this.trails.paths);
+      this.interactables.setEnabled(`npc-${npc.id}`,!npc.isIndoors);
       this.interactables.updatePosition(`npc-${npc.id}`, npc.x, 2.15, npc.z);
     }
 
