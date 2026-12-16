@@ -82,6 +82,36 @@ export class AudioEngine {
     return this.effectsGain;
   }
 
+  public birdCall(species:import('./birds').Species,distance:number){
+    const ctx=this.ctx;
+    if(!ctx || ctx.state!=='running' || !this.ambientGain || this.muted || distance>=16)return;
+    const gain=.12*(1-distance/16)**2;
+    const sparrow=species==='Sparrow',crow=species==='Crow';
+    for(let i=0;i<(sparrow?3:2);i++){
+      const t=ctx.currentTime+i*(sparrow?.19:crow?.51:.59);
+      const length=sparrow?.11:crow?.31:.46;
+      const env=ctx.createGain();
+      env.gain.setValueAtTime(.0001,t);
+      env.gain.linearRampToValueAtTime(gain,t+length*.18);
+      env.gain.exponentialRampToValueAtTime(.0001,t+length);
+      env.connect(this.ambientGain);
+      const osc=ctx.createOscillator();
+      osc.type=crow?'sawtooth':sparrow?'sine':'triangle';
+      const pitch=(sparrow?3150:crow?475:326)*(.94+Math.random()*.12);
+      osc.frequency.setValueAtTime(pitch,t);
+      osc.frequency.linearRampToValueAtTime(pitch*(sparrow?1.58:1.17),t+length*.34);
+      osc.frequency.exponentialRampToValueAtTime(pitch*.79,t+length);
+      if(crow){
+        const filter=ctx.createBiquadFilter();
+        filter.type='bandpass';filter.frequency.value=1300;filter.Q.value=.85;
+        const noise=ctx.createBufferSource();noise.buffer=this.ensureNoiseBuffer(ctx);
+        noise.connect(filter);noise.start(t);noise.stop(t+length);
+        osc.connect(filter);filter.connect(env);
+      }else osc.connect(env);
+      osc.start(t);osc.stop(t+length);
+    }
+  }
+
   private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.noiseBuffer) return this.noiseBuffer;
     const len = ctx.sampleRate * 2;
