@@ -151,8 +151,8 @@ export const PRIVACY_SECTIONS: PolicySection[] = [
     number: '2.1',
     title: 'Privacy principles',
     paragraphs: [
-      'Sunmeadow Ranch collects only the technical state required to keep your farm saved and allow optional friend visits. We do not sell personal records, build marketing profiles, load ad networks, or run third-party behavioral analytics.',
-      'Web fonts used by the game and this page are bundled with the application itself so loading pages does not send font telemetry to external servers.',
+      'Sunmeadow Ranch collects only the technical state required to keep your farm saved, allow optional friend visits, and count overall site reach. We do not sell personal records, build marketing profiles, load ad networks, or set third-party advertising trackers.',
+      'Hosted pages on sunmeadow-ranch.vercel.app use cookie-less Vercel Web Analytics with query strings stripped to measure aggregate pageviews, referrers, device categories, and countries. Web fonts are bundled directly with the application so page loads do not contact external font servers.',
     ],
   },
   {

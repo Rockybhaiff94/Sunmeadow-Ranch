@@ -1,6 +1,9 @@
 import {createRoot} from 'react-dom/client';
+import {initWebAnalytics} from './analytics';
 import {connectActivity} from './activity';
 import './index.css';
+
+initWebAnalytics();
 
 const root=document.getElementById('root')!;
 async function start(){

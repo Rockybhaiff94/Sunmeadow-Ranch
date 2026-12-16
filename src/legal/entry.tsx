@@ -1,8 +1,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { initWebAnalytics } from '../analytics';
 import type { LegalPageKind } from './content';
 import { LegalPage } from './LegalPage';
 import './legal.css';
+
+initWebAnalytics();
 
 const metaKind = document
   .querySelector('meta[name="sunmeadow-legal-page"]')
