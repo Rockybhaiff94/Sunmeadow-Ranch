@@ -439,7 +439,7 @@ export class RanchWorld {
   }
 
   /**
-   * Builds warm packed-earth paths with subtle wheel ruts across the homestead yard,
+   * Builds narrow packed-earth tracks with subtle wheel ruts across the homestead yard,
    * branching to the stalls, orchard, pond, and straight south to the Ranch Entrance Gate.
    */
   private buildDirtPathsAndRuts(): void {
@@ -448,46 +448,45 @@ export class RanchWorld {
     const { geo } = this.mats;
     const pathY = 0.022;
 
-    // Central farmhouse yard pad
-    const yardPad = new THREE.Mesh(geo.cylinder(4.6, 4.9, 0.02, 18), this.mats.dirtPath);
-    yardPad.position.set(0, pathY + 0.002, 2.2);
-    yardPad.receiveShadow = true;
-    pathGroup.add(yardPad);
+    // Narrow north-south track linking the cottage stepping stones and west branch to the main drive
+    const yardSpineLen = 3.8; // z: -2.6 to +1.2
+    const yardSpine = new THREE.Mesh(geo.box(1.6, 0.02, yardSpineLen), this.mats.dirtPath);
+    yardSpine.position.set(0, pathY, -0.7);
+    yardSpine.receiveShadow = true;
+    pathGroup.add(yardSpine);
 
-    // Main straight ranch drive from cottage front yard (+2) all the way to the Wooden Gate (+42.5)
-    const driveLen = RANCH_GATE_Z - 1.5;
-    const mainDrive = new THREE.Mesh(geo.box(4.2, 0.02, driveLen), this.mats.dirtPath);
-    mainDrive.position.set(0, pathY, 1.5 + driveLen * 0.5);
+    // Narrow main ranch drive from the yard junction (+1.2) south to the Wooden Gate (+42.5)
+    const driveStartZ = 1.2;
+    const driveEndZ = RANCH_GATE_Z + 0.6;
+    const driveLen = driveEndZ - driveStartZ;
+    const mainDrive = new THREE.Mesh(geo.box(2.8, 0.02, driveLen), this.mats.dirtPath);
+    mainDrive.position.set(0, pathY, driveStartZ + driveLen * 0.5);
     mainDrive.receiveShadow = true;
     pathGroup.add(mainDrive);
 
-    // Subtle wheel ruts along the main ranch drive
-    for (const rx of [-1.05, 1.05]) {
-      const rut = new THREE.Mesh(geo.box(0.46, 0.02, driveLen - 2), this.mats.roadRut);
-      rut.position.set(rx, pathY + 0.005, 2.5 + (driveLen - 2) * 0.5);
+    // Subtle twin wheel ruts along the main ranch drive
+    const rutStartZ = 3.0;
+    const rutLen = RANCH_GATE_Z - 0.3 - rutStartZ;
+    for (const rx of [-0.82, 0.82]) {
+      const rut = new THREE.Mesh(geo.box(0.36, 0.02, rutLen), this.mats.roadRut);
+      rut.position.set(rx, pathY + 0.005, rutStartZ + rutLen * 0.5);
       rut.receiveShadow = true;
       pathGroup.add(rut);
     }
 
-    // Welcoming widened apron inside the gate
-    const gateApron = new THREE.Mesh(geo.cylinder(5.2, 5.5, 0.02, 16), this.mats.dirtPath);
-    gateApron.position.set(0, pathY + 0.001, RANCH_GATE_Z - 4.2);
-    gateApron.receiveShadow = true;
-    pathGroup.add(gateApron);
-
-    // East branch to seed shop, well & pond
-    const eastPath = new THREE.Mesh(geo.box(10.5, 0.02, 2.2), this.mats.dirtPath);
-    eastPath.position.set(5.4, pathY, 1.8);
+    // East branch to seed shop, well & pond (flush with mainDrive east edge at x = 1.4)
+    const eastPath = new THREE.Mesh(geo.box(9.25, 0.02, 1.8), this.mats.dirtPath);
+    eastPath.position.set(6.025, pathY, 1.8);
     eastPath.receiveShadow = true;
     pathGroup.add(eastPath);
 
-    // West branch to animal market, building supply & sawmill
-    const westPath = new THREE.Mesh(geo.box(10.2, 0.02, 2.2), this.mats.dirtPath);
-    westPath.position.set(-5.8, pathY, -2.0);
+    // West branch to animal market, building supply & sawmill (flush with yardSpine west edge at x = -0.8)
+    const westPath = new THREE.Mesh(geo.box(10.1, 0.02, 1.8), this.mats.dirtPath);
+    westPath.position.set(-5.85, pathY, -2.0);
     westPath.receiveShadow = true;
     pathGroup.add(westPath);
 
-    // Stepping stones from cottage porch down to yard
+    // Stepping stones from cottage porch down to the yard track
     const stoneGeo = geo.cylinder(0.42, 0.48, 0.04, 7);
     for (let i = 0; i < 4; i++) {
       const st = this.addShadowedMesh(
