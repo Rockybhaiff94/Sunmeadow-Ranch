@@ -1,0 +1,6 @@
+# Sunmeadow Ranch Bot local Worker secrets (copy to bot/.dev.vars — never commit real values)
+DISCORD_APPLICATION_ID=1581619500502220974
+DISCORD_PUBLIC_KEY=replace_with_discord_app_ed25519_public_key_hex
+DISCORD_BOT_TOKEN=replace_with_discord_bot_token
+DISCORD_GUILD_ID=optional_test_guild_id_for_fast_command_registration
+DISCORD_BOOTSTRAP_ADMIN_IDS=comma_separated_discord_user_ids

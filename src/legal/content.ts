@@ -36,9 +36,9 @@ export const GLANCE_ROWS: GlanceRow[] = [
       'Farm state lives in your browser storage or an optional cloud save tied to a browser cookie hash or numeric Discord user ID.',
   },
   {
-    topic: 'No promotions',
+    topic: 'No real-money gambling',
     summary:
-      'No gambling, real-money wagering, paid loot boxes, ad trackers, or external asset promotions appear in the game.',
+      'Optional Discord bot mini-games use fictional in-game ranch coins only—no real-money wagering, paid loot boxes, crypto tokens, or cash-out features.',
   },
 ];
 
@@ -67,7 +67,7 @@ export const TERMS_SECTIONS: PolicySection[] = [
     title: 'No real-money value or promotions',
     paragraphs: [
       'In-game cash, crops, animals, vehicles, land plots, tools, and buildings are fictional simulation numbers. They have no real-world monetary value and cannot be exchanged, sold, cashed out, traded for cryptocurrency, or redeemed for money or physical goods.',
-      'Sunmeadow Ranch does not host or promote gambling, real-money betting, crypto tokens, NFTs, paid advertisements, or prize sweepstakes. Optional tips offered through the external Buy Me a Coffee link help support web hosting and never grant in-game items, advantages, or special status.',
+      'Optional entertainment activities offered through the official Sunmeadow Ranch Bot on Discord—including coin flip, dice, slots, roulette, blackjack, rock-paper-scissors, worker shifts, and the animal auction house—use only fictional non-redeemable ranch coins. Sunmeadow Ranch never hosts real-money wagering, cash withdrawals, crypto tokens, NFTs, prize sweepstakes, or paid advertisements. Optional tips through Buy Me a Coffee support hosting and never grant coins or advantages.',
     ],
   },
   {
@@ -143,6 +143,12 @@ export const DATA_RECORD_ROWS: DataRecordRow[] = [
       'Gzip-compressed JSON save in Cloudflare D1 keyed by numeric Discord ID or hashed browser cookie.',
     retention: 'Kept while the ranch remains active or until deletion is requested.',
   },
+  {
+    store: 'Official Discord Bot records',
+    purpose:
+      'Stores numeric Discord ID, Discord username/display name, Discord avatar hash, ranch coin wallet ledger, worker shifts, auction bids, and active session heartbeats for Sunmeadow Ranch Bot.',
+    retention: 'Activity session rows clear older history cleanly; transaction and auction logs persist for ranch economy integrity until deletion is requested.',
+  },
 ];
 
 export const PRIVACY_SECTIONS: PolicySection[] = [
@@ -170,6 +176,7 @@ export const PRIVACY_SECTIONS: PolicySection[] = [
     title: 'What game data is saved',
     paragraphs: [
       'Depending on where you play, Sunmeadow Ranch saves your farm progress either in your browser storage, in a first-party cookie-backed Cloudflare D1 save on sunmeadow-ranch.vercel.app, or under your numeric Discord ID when signed in inside Discord.',
+      'When you play while connected to Sunmeadow Ranch Bot, the backend records your Discord username, avatar hash, session start/heartbeat/end timestamps, level milestones, and server-verified coin, worker, mini-game, and auction events using only the minimal identify flow without storing Discord OAuth tokens.',
       'When Discord sign-in is unavailable, Sunmeadow Ranch enters temporary guest mode in device memory only and discards progress when the window closes.',
     ],
   },

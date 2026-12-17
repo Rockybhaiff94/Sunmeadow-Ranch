@@ -1,0 +1,36 @@
+{
+  "name": "sunmeadow-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true },
+    "traces": { "enabled": true }
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "vars": {
+    "DISCORD_APPLICATION_ID": "1581619500502220974",
+    "BOT_DISPLAY_NAME": "Sunmeadow Ranch Bot",
+    "GAME_PUBLIC_URL": "https://sunmeadow-ranch.vercel.app"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sunmeadow-ranch",
+      "database_id": "bd917068-7c91-4fa9-ba43-8eb75c015c56",
+      "migrations_dir": "../cloudflare/migrations"
+    }
+  ],
+  "services": [
+    {
+      "binding": "RANCH_SYNC",
+      "service": "sunmeadow-ranch",
+      "entrypoint": "RanchSyncService"
+    }
+  ]
+}

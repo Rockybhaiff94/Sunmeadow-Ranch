@@ -10,3 +10,5 @@ coverage/
 *.sqlite*
 .wrangler/
 .dev.vars*
+!.dev.vars.example
+!bot/.dev.vars.example

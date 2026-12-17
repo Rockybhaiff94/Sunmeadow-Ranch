@@ -1,7 +1,8 @@
 {
   "name": "sunmeadow-ranch",
-  "main": "cloudflare/worker.mjs",
-  "compatibility_date": "2026-06-01",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "observability": {
@@ -13,6 +14,12 @@
   "d1_databases": [{
     "binding": "DB",
     "database_name": "sunmeadow-ranch",
-    "database_id": "bd917068-7c91-4fa9-ba43-8eb75c015c56"
+    "database_id": "bd917068-7c91-4fa9-ba43-8eb75c015c56",
+    "migrations_dir": "cloudflare/migrations"
+  }],
+  "services": [{
+    "binding": "BOT_SERVICE",
+    "service": "sunmeadow-bot",
+    "entrypoint": "BotOutboxService"
   }]
 }

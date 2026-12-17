@@ -9,6 +9,23 @@ let visiting = false;
 let conflict = false;
 let sdk: import('@discord/embedded-app-sdk').DiscordSDK | undefined;
 let signInIssue='';
+let activitySessionId = '';
+let lastHeartbeatCoins = 0;
+let walletSeq = 0;
+let heartbeatTimer: number | undefined;
+let maintenanceNotice = '';
+export type RanchSyncPatch = {
+  serverCoins: number;
+  baseCoinsSent: number;
+  walletSeq: number;
+  appliedDeliveries: Array<{ id: string; kind: string; payload: Record<string, unknown> }>;
+  pendingDeliveryCount: number;
+};
+let onSyncPatch: ((patch: RanchSyncPatch) => void) | undefined;
+export const setRanchSyncHandler = (fn: ((patch: RanchSyncPatch) => void) | undefined) => {
+  onSyncPatch = fn;
+};
+export const maintenanceMessage = () => maintenanceNotice;
 export const activityIssue=()=>signInIssue;
 export const cloudWebsite=()=>['sunmeadow-ranch.vercel.app','sunmeadow-ranch.itsalex0ff.workers.dev'].includes(location.hostname);
 export const inActivity = () => profile !== undefined;
@@ -42,8 +59,34 @@ export async function flush(){
       while(dirty){
         dirty=false;
         notice('Saving…');
-        const result=await api('ranch','PUT',{revision,data:profile});
+        const rawSave = profile?.sunmeadow_ranch_save_v3;
+        let sentCoins = lastHeartbeatCoins;
+        if (rawSave) {
+          try {
+            const p = JSON.parse(rawSave) as { coins?: number };
+            if (typeof p.coins === 'number') sentCoins = Math.round(p.coins);
+          } catch { /* ignore */ }
+        }
+        const result=await api('ranch','PUT',{revision,baseWalletSeq:walletSeq,data:profile});
         revision=result.revision;
+        if (typeof result.serverCoins === 'number') {
+          lastHeartbeatCoins = result.serverCoins;
+          walletSeq = typeof result.walletSeq === 'number' ? result.walletSeq : walletSeq;
+          if (profile?.sunmeadow_ranch_save_v3) {
+            try {
+              const p = JSON.parse(profile.sunmeadow_ranch_save_v3) as Record<string, unknown>;
+              p.coins = result.serverCoins;
+              profile.sunmeadow_ranch_save_v3 = JSON.stringify(p);
+            } catch { /* ignore */ }
+          }
+          onSyncPatch?.({
+            serverCoins: result.serverCoins,
+            baseCoinsSent: sentCoins,
+            walletSeq,
+            appliedDeliveries: Array.isArray(result.appliedDeliveries) ? result.appliedDeliveries : [],
+            pendingDeliveryCount: Number(result.pendingDeliveryCount ?? 0),
+          });
+        }
       }
       notice('');
     }catch{
@@ -112,7 +155,10 @@ export async function openSession(clientId:string, sdk:Pick<import('@discord/emb
     session=result.session;
     conflict=false;
     revision=result.revision;
+    walletSeq=Number(result.walletSeq??0);
+    lastHeartbeatCoins=Number(result.serverCoins??0);
     profile=result.data;
+    startActivityHeartbeat();
     window.addEventListener('online',()=>void flush());
   }catch(error){
     profile??={};
@@ -136,6 +182,8 @@ export async function connectActivity(){
     if(!saved?.data || !Number.isSafeInteger(saved.revision)) throw Error('Save service unavailable');
     session='browser';
     revision=saved.revision;
+    walletSeq=Number(saved.walletSeq??0);
+    lastHeartbeatCoins=Number(saved.serverCoins??0);
     profile=saved.data;
     // Only bootstrap a new Vercel profile. Never replace an existing cloud ranch.
     if(revision===0 && location.hostname==='sunmeadow-ranch.vercel.app'){
@@ -146,6 +194,7 @@ export async function connectActivity(){
         }
       }catch{ /* Browser storage may be disabled. */ }
     }
+    startActivityHeartbeat();
     window.addEventListener('online',()=>void flush());
     return;
   }
@@ -179,4 +228,65 @@ export async function visit(code:string){
   visiting=true;
   profile={...profile,sunmeadow_ranch_save_v3:JSON.stringify(snapshot)};
   notice('Visiting · changes won’t save');
+}
+
+function sendEndKeepalive(){
+  if(!session || !activitySessionId) return;
+  const sid = activitySessionId;
+  activitySessionId = '';
+  try{
+    fetch('/api/activity/end',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-Ranch-Session':session==='browser'?'browser':session},
+      body:JSON.stringify({sessionId:sid}),
+      keepalive:true,
+    }).catch(()=>{});
+  }catch{ /* ignore unload fetch issues */ }
+}
+
+export function startActivityHeartbeat(){
+  if(!session || typeof window === 'undefined' || typeof window.setInterval !== 'function' || heartbeatTimer !== undefined) return;
+  void api('activity/start','POST',{clientVersion:'web'}).then(res=>{
+    if(res?.maintenance){
+      maintenanceNotice = String(res.reason || 'Maintenance in progress');
+      notice(maintenanceNotice);
+      return;
+    }
+    if(typeof res?.sessionId === 'string') activitySessionId = res.sessionId;
+  }).catch(()=>{ /* ignore transient startup errors */ });
+
+  heartbeatTimer = window.setInterval(()=>{
+    if(!session || !activitySessionId) return;
+    if(typeof document !== 'undefined' && document.hidden) return;
+    void api('activity/heartbeat','POST',{sessionId:activitySessionId}).then(res=>{
+      if(res && res.active === false){
+        void api('activity/start','POST',{clientVersion:'web'}).then(r=>{
+          if(typeof r?.sessionId === 'string') activitySessionId = r.sessionId;
+        }).catch(()=>{});
+      } else if(typeof res?.walletSeq === 'number' && res.walletSeq > walletSeq && !dirty && onSyncPatch){
+        const deltaPrev = lastHeartbeatCoins;
+        lastHeartbeatCoins = Number(res.serverCoins ?? deltaPrev);
+        walletSeq = res.walletSeq;
+        onSyncPatch({
+          serverCoins: lastHeartbeatCoins,
+          baseCoinsSent: deltaPrev,
+          walletSeq,
+          appliedDeliveries: [],
+          pendingDeliveryCount: Number(res.pendingDeliveryCount ?? 0),
+        });
+      }
+    }).catch(()=>{ /* retry on next tick */ });
+  }, 60_000);
+
+  window.addEventListener('pagehide', sendEndKeepalive);
+}
+
+export function reportActivityMilestone(milestoneKey:string,label:string,detail=''){
+  if(!session) return;
+  void api('activity/event','POST',{milestoneKey,label,detail}).catch(()=>{});
+}
+
+export async function createWebDiscordLinkCode(){
+  if(!session) throw Error('Cloud session required');
+  return api('link/create','POST') as Promise<{code:string;expiresAt:number}>;
 }

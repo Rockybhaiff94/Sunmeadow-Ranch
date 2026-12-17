@@ -1,7 +1,7 @@
 import { RanchBirds } from './birds';
 import {layerAt,depthLabel} from './soilLayers';
 import {SceneInk} from './sceneInk';
-import {inActivity,isVisiting,temporaryActivity} from '../activity';
+import {inActivity,isVisiting,temporaryActivity,setRanchSyncHandler,reportActivityMilestone,type RanchSyncPatch} from '../activity';
 import { SprintMeter } from './sprint';
 import {buildPrice,salvageCash,upgradePrice} from './buildPrices';
 import { SelectionOutline, pickEditable } from './selection';
@@ -586,6 +586,8 @@ export class RanchGame {
     );
     this.input.attach(this.renderer.domElement);
     this.applyAllSettings(this.settings, false);
+
+    setRanchSyncHandler((patch) => this.applyBotSyncPatch(patch));
 
     window.addEventListener('resize', this.onResize);
     window.addEventListener('beforeunload', this.onBeforeUnload);
@@ -1761,6 +1763,11 @@ export class RanchGame {
           timer: 4.0,
         };
       }
+      reportActivityMilestone(
+        `level_${res.newLevel}`,
+        `Reached Ranch Level ${res.newLevel}`,
+        `Earned ${this.progression.xp} total XP`
+      );
     }
   }
 
@@ -3950,6 +3957,94 @@ export class RanchGame {
       writeSaveToStorage(this.buildSaveData());
     }
   };
+
+  private applyBotSyncPatch(patch: RanchSyncPatch): void {
+    if (this.disposed || isVisiting()) return;
+    const localPendingDelta = this.coins - patch.baseCoinsSent;
+    const nextCoins = Math.max(0, Math.round(patch.serverCoins + localPendingDelta));
+    let changed = false;
+
+    if (nextCoins !== this.coins) {
+      const diff = nextCoins - this.coins;
+      this.coins = nextCoins;
+      if (diff > 0) this.audio.playCoinChime();
+      changed = true;
+    }
+
+    for (const deliv of patch.appliedDeliveries) {
+      const p = deliv.payload;
+      if (deliv.kind === 'farm_job' && (p.jobId === 'water' || p.jobId === 'harvest')) {
+        const jobId = p.jobId;
+        const hand = this.hands.find((h) => h.job === jobId);
+        if (hand && !hand.hired) {
+          hand.reset(true);
+          const workerLabel = FARM_JOBS.find((j) => j.id === jobId)?.name ?? jobId;
+          this.showToast(`${workerLabel} reported for duty via Discord!`, 'action');
+          changed = true;
+        }
+      } else if (deliv.kind === 'item' && typeof p.itemId === 'string') {
+        const itemId = p.itemId as ItemId;
+        const count = Math.max(1, Math.floor(Number(p.count ?? 1)));
+        if (ITEMS[itemId]) {
+          this.chest.addItem(itemId, count);
+          this.showToast(`Discord delivery: ${count}x ${ITEMS[itemId].name} placed in Chest.`, 'action');
+          changed = true;
+        }
+      } else if (deliv.kind === 'animal' && typeof p.species === 'string' && p.species in ANIMALS) {
+        const species = p.species as AnimalId;
+        const instanceId = typeof p.instanceId === 'string' ? p.instanceId : `bot-animal-${deliv.id}`;
+        if (!this.animalManager.animals.some((a) => a.instanceId === instanceId)) {
+          const spec = ANIMALS[species];
+          const matchingShelters =
+            spec.shelterType !== 'none'
+              ? this.structureManager.structures.filter(
+                  (s) => s.spec.category === 'shelter' && s.spec.shelterKind === spec.shelterType
+                )
+              : [];
+          let spawnX = this.world.animalMarketPos.x;
+          let spawnZ = this.world.animalMarketPos.z + 2.4;
+          let chosenShelterId: string | null = null;
+          if (matchingShelters.length > 0) {
+            const door = this.structureManager.getShelterDoorWorld(matchingShelters[0]);
+            spawnX = door.x;
+            spawnZ = door.z;
+            chosenShelterId = matchingShelters[0].instanceId;
+          } else if (this.structureManager.pastures.length > 0) {
+            spawnX = this.structureManager.pastures[0].centerX;
+            spawnZ = this.structureManager.pastures[0].centerZ;
+          }
+          const spot = this.findClearAnimalSpawn(spawnX, spawnZ, spec.collisionRadius);
+          this.animalManager.spawnAnimal(species, spot.x, spot.z, {
+            name: typeof p.name === 'string' ? p.name : undefined,
+            variant: typeof p.variant === 'number' ? p.variant : undefined,
+            ageDays: typeof p.ageDays === 'number' ? p.ageDays : 0,
+            forcedInstanceId: instanceId,
+            homeArea: {
+              x: spawnX,
+              z: spawnZ,
+              radius: 6.5,
+              shelterId: chosenShelterId,
+              enclosed: Boolean(chosenShelterId || species === 'dog'),
+            },
+          });
+          this.assignAnimalHomeAreas();
+          this.showToast(`Auction winner delivered to ranch: ${spec.name}!`, 'action');
+          changed = true;
+        }
+      }
+    }
+
+    if (patch.pendingDeliveryCount > 0) {
+      this.showToast(
+        `${patch.pendingDeliveryCount} Discord delivery awaiting shelter space on your ranch.`,
+        'info'
+      );
+    }
+
+    if (changed) {
+      this.emitHud();
+    }
+  }
 
   // --- Data-Driven World Spawner & Land Expansion API ---
 
@@ -6988,6 +7083,7 @@ export class RanchGame {
     window.removeEventListener('beforeunload', this.onBeforeUnload);
     window.removeEventListener('pagehide', this.onBeforeUnload);
     document.removeEventListener('visibilitychange',this.onActivityVisibility);
+    setRanchSyncHandler(undefined);
     this.audio.updateAmbience(false, 0);
     this.audio.updateEngine(false, 0, 0, 0, false);
     this.input.detach();
