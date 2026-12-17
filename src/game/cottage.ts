@@ -1,3 +1,4 @@
+import {fitOut} from './interiors';
 import * as T from 'three';
 import type { MaterialLibrary } from './materials';
 import { PlayerController } from './player';
@@ -128,14 +129,101 @@ export class CottageRoom {
   actor:PlayerController;
   walls:Collider[]=[];
   private shopShell:T.Group;
-  private display=new T.Group();
+  view:'overhead'|'first_person'|'third_person'='overhead';
+  get immersive(){return this.view !== 'overhead'}
+  private pitch = -.21;
+  private topYaw = Math.PI;
+  private topPitch = Math.PI/4;
+  private yaw=0;
+  private back=new T.Vector3();
+  private walkCam=new T.PerspectiveCamera(74,1,.025,40);
+  private sun=new T.DirectionalLight(0xffefd5,1.48);
+  private sky=new T.HemisphereLight(0xfff8e6,0xbb947a,1.7);
+  private lamp=new T.PointLight(0xffcd8b,4,8,1.6);
+  private enclosure=new T.Group();
+  toggleView(){
+    this.setView(this.view==='overhead'?'first_person':this.view==='first_person'?'third_person':'overhead');
+  }
+  private setView(view:CottageRoom['view']){
+    this.view=view;
+    this.actor.root.visible=view!=='first_person';
+    this.enclosure.visible=this.immersive && !!this.shop;
+    for(const floor of this.floors)floor.getObjectByName('Rear wall')!.visible=this.immersive;
+  }
+  private get heading(){return this.immersive ? this.yaw : this.topYaw}
+  walkCamDirection(x:number,z:number){return x*Math.sin(this.heading)+z*Math.cos(this.heading)}
+  turn(angle:number,vertical=0){
+    if(this.immersive){
+      this.yaw+=angle;
+      this.pitch=T.MathUtils.clamp(this.pitch-vertical,-1.35,1.28);
+    }else{
+      this.topYaw+=angle;
+      this.topPitch=T.MathUtils.clamp(this.topPitch+vertical,.62,1.49);
+    }
+  }
+  viewCamera(night:number){
+    this.sky.intensity=1.7-.86*night;
+    this.sun.intensity=1.38-1.15*night;
+    this.lamp.intensity=2.6+6*night;
+    if(!this.immersive){
+      const radius=15*Math.cos(this.topPitch);
+      this.camera.position.set(-radius*Math.sin(this.topYaw),1.39+15*Math.sin(this.topPitch),radius*Math.cos(this.topYaw));
+      this.camera.lookAt(0,1.39,0);
+      return this.camera;
+    }
+    const p=this.actor.root.position;
+    this.walkCam.position.set(p.x,p.y+(this.shop?1.31:1.05),p.z);
+    const third=this.view==='third_person';
+    const pitch=third ? T.MathUtils.clamp(this.pitch,-1.12,.55) : this.pitch;
+    this.walkCam.rotation.set(pitch,-this.yaw,0,'YXZ');
+    if(third){
+      // Pull the camera in before it crosses the room shell or the bevelled corners.
+      this.walkCam.position.y=p.y+.77;
+      const eye=this.walkCam.position;
+      const back=this.walkCam.getWorldDirection(this.back).negate();
+      let reach=1.96;
+      const limit=(gap:number,speed:number)=>{
+        if(speed>0) reach=Math.min(reach,Math.max(0,gap)/speed);
+      };
+      const w=this.shop?3.79:2.57,d=this.shop?2.72:2.04;
+      for(const side of [-1,1]){
+        limit(w-side*eye.x,side*back.x);
+        limit(d-side*eye.z,side*back.z);
+        if(!this.shop)limit(3.85+eye.z-side*eye.x,side*back.x-back.z);
+      }
+      limit(2.76-eye.y,back.y);
+      limit(eye.y-.1,-back.y);
+      eye.addScaledVector(back,reach);
+      this.actor.root.visible=reach>.49;
+    }
+    return this.walkCam;
+  }
+  worker?:import('./npc').NpcAgent;
+  speech='';
+  private talking=0;
+  talk(){
+    if(!this.worker)return;
+    this.speech=this.worker.talkTo(this.actor.x,this.actor.z);
+    this.talking=5;
+  }
+  hint(){
+    if(this.talking>0)return this.speech;
+    if(!this.worker || !this.shop)return '';
+    if(this.shop.id==='garage'&&this.atCounter())return 'Gus · Park within 14 m for repairs and wheels';
+    const service=this.shop.service || this.shop.id==='pet_shop' || ['town_hall','farm_supply'].includes(this.shop.id);
+    return this.shop.name+' · '+this.worker.name+' · '+this.worker.role+
+      (this.atCounter()?(service?' · E for service':' · E to talk'):' · Walk to the counter');
+  }
+  disposeSigns(){
+    this.shopShell.traverse(o=>{
+      if(o instanceof T.Mesh && o.userData.roomSign){o.material.map.dispose();o.material.dispose()}
+    });
+  }
   private shopWalls:Collider[];
   shop?:import('./city').CityBuilding;
   stairTime=0;
   constructor(private m:MaterialLibrary) {
-    this.shopShell=cottageShell(m,1,false,true);
-    this.shopShell.getObjectByName('Rear wall')!.visible=false;
-    this.shopShell.add(this.display);
+    this.shopShell=new T.Group();
     this.shopShell.visible=false;
     this.scene.add(this.shopShell);
     this.floors=[false,true].map(loft=>{
@@ -149,17 +237,37 @@ export class CottageRoom {
     this.actor=new PlayerController(m);
     this.actor.root.scale.setScalar(this.scale);
     this.scene.background=new T.Color(0x17131c);
-    const sun=new T.DirectionalLight(0xffe2b4,1.6);
-    sun.position.set(-3,7,-4);
-    this.scene.add(...this.floors,this.actor.root,new T.HemisphereLight(0xfff4dd,0xeca778,2),sun);
+    this.sun.position.set(-3,7,-4);
+    this.lamp.position.set(0,2.54,.6);
+    const panel=(x:number,y:number,z:number,w:number,h:number,d:number,c:number)=>{
+      const o=new T.Mesh(m.geo.box(w,h,d),m.getFlatMaterial(c));o.position.set(x,y,z);this.enclosure.add(o);
+    };
+    panel(0,1.52,-3,8,3.04,.14,0xf2ddb7);
+    panel(0,3.06,0,8,.12,6,0xffedd4);
+    for(const s of [-1,1]){
+      panel(s*2.4,1.67,-2.87,1.98,1.44,.09,0x5d3928);
+      panel(s*2.4,1.67,-2.81,1.8,1.28,.06,0x97c4cd);
+      panel(s*2.4,1.67,-2.75,.07,1.28,.07,0xffecc8);
+      panel(s*2.4,1.67,-2.75,1.8,.07,.07,0xffecc8);
+      panel(s*2.4,.94,-2.76,2.12,.12,.31,0x875332);
+    }
+    for(const s of [-1,1]){
+      panel(s*3.98,2.55,0,.16,1.02,6,0xf2ddb7);
+      panel(s*1.76,2.9,0,.13,.18,6,0x75482d);
+      panel(s*3.85,1.47,-.6,.08,1.24,1.75,0x654128);
+      panel(s*3.79,1.47,-.6,.04,1.08,1.59,0x9ac9cf);
+      panel(s*3.75,1.47,-.6,.05,1.08,.07,0xffebc7);
+      panel(s*3.75,1.47,-.6,.05,.07,1.59,0xffebc7);
+    }
+    this.enclosure.visible=false;
+    this.scene.add(...this.floors,this.actor.root,this.sky,this.sun,this.lamp,this.enclosure);
     this.camera.position.set(0,11,-11);
     this.camera.lookAt(0,1.39,0);
     for(const s of [-1,1]){
       this.walls.push({id:'side'+s,kind:'box',x:s*2.73*this.widthScale,z:0,halfW:.16,halfD:3},
         {id:'end'+s,kind:'box',x:0,z:s*2.17,halfW:3*this.widthScale,halfD:.1});
     }
-    this.shopWalls=[...this.walls,{kind:'box',id:'counter',x:0,z:-1.45,halfW:1.56,halfD:.37},
-      ...[-1,1].map(side=>({kind:'box' as const,id:'rack'+side,x:side*2.19,z:.26,halfW:.36,halfD:1.35}))];
+    this.shopWalls=[];
     this.walls.push({kind:'box',id:'stairs',x:-1.97*this.widthScale,z:-.25,halfW:.52*this.widthScale,halfD:1.08});
     this.loftWalls=[...this.walls,{kind:'box',id:'bed',x:1.76*this.widthScale,z:.84,halfW:.57*this.widthScale,halfD:1.07}];
   }
@@ -168,68 +276,23 @@ export class CottageRoom {
     this.floors[0].visible=!upper;
     this.floors[1].visible=upper;
   }
-  private stock(shop:import('./city').CityBuilding){
-    const m=this.m;
-    this.display.clear();
-    const box=(mat:T.Material,x:number,y:number,z:number,w:number,h:number,d:number)=>{
-      const part=new T.Mesh(m.geo.box(w,h,d),mat);
-      part.position.set(x,y,z);this.display.add(part);return part;
-    };
-    const motor=shop.district==='Motor Row',pet=shop.district==='Willow Pens';
-    const produce=['supermarket','grocer','food_store','farm_supply','florist'].includes(shop.id);
-    const green=m.shutterGreen,blue=m.awningBlue;
-    const accent=motor?blue:pet?m.tractorYellow:produce?green:m.barnRed;
-    const fruit=m.geo.sphere(.095),tyre=m.geo.torus(.24,.09,6,16);
-    box(m.woodMedium,0,.34,-1.45,3,.68,.65);
-    box(m.woodDark,0,.72,-1.45,3.12,.1,.74);
-    box(accent,0,.55,-1.12,3,.16,.03);
-    box(m.metalDark,1,.88,-1.45,.41,.23,.34);
-    box(m.barnTrim,1,1,-1.45,.34,.06,.24);
-    for(const side of [-1,1]){
-      const x=side*2.19;
-      for(const z of [-1,1.52])box(m.woodDark,x,.74,z,.56,1.48,.09);
-      for(let i=0;i<3;i++){
-        const y=.12+i*.49;
-        box(m.woodMedium,x,y,.26,.68,.09,2.63);
-        for(let j=0;j<4;j++){
-          const z=-.68+j*.62;
-          const mat=[accent,m.tractorYellow,m.barnTrim,m.barnRed,green][(i+j+shop.id.length)%5];
-          if(motor){
-            const wheel=new T.Mesh(tyre,m.metalDark);
-            wheel.rotation.y=Math.PI/2;wheel.scale.setScalar(.64);
-            wheel.position.set(x,y+.26,z);this.display.add(wheel);
-            box(mat,x,y+.26,z,.12,.19,.19);
-          }else if(produce){
-            box(m.agedPlank,x,y+.11,z,.58,.17,.56);
-            for(const a of [-1,1])for(const b of [-1,1]){
-              const item=new T.Mesh(fruit,mat);item.position.set(x+a*.12,y+.25,z+b*.12);
-              this.display.add(item);
-            }
-          }else{
-            box(mat,x,y+.22,z,.4,.36,.45);
-            box(m.barnTrim,x-side*.21,y+.21,z,.03,.13,.3);
-            if(pet)box(accent,x,y+.42,z,.29,.055,.42);
-          }
-        }
-      }
-    }
-    if(pet){
-      // Paw emblem on the counter
-      for(const [x,y,r] of [[0,.3,1.45],[-.19,.44,.65],[0,.51,.65],[.19,.44,.65]]){
-        const pad=new T.Mesh(fruit,m.barnTrim);pad.position.set(x,y,-1.09);pad.scale.setScalar(r);this.display.add(pad);
-      }
-    }
-  }
   enter(shop?:import('./city').CityBuilding){
+    this.setView("overhead");
+    this.topYaw=Math.PI;this.topPitch=Math.PI/4;this.pitch=-.21;
+    this.yaw=0;
     this.stairTime=0;
     this.floor(false);
     this.shop=shop;
     this.shopShell.visible=!!shop;
     this.floors[0].visible=!shop;
-    if(shop)this.stock(shop);
-    this.actor.setPosition(0,1.15,Math.PI);
+    this.disposeSigns();this.shopShell.clear();this.worker=undefined;this.talking=0;
+    if(shop){
+      const interior=fitOut(this.m,this.shopShell,shop);
+      this.worker=interior.worker;this.shopWalls=interior.walls;
+    }
+    this.actor.setPosition(0,shop?1.66:1.15,Math.PI);
   }
-  atCounter(){return !!this.shop && Math.abs(this.actor.x)<1.6 && this.actor.z<-.25}
+  atCounter(){return !!this.shop && !!this.worker && Math.abs(this.actor.x-this.worker.x)<1.43 && this.actor.z>-.48 && this.actor.z<.84}
   startStairs(z:number){
     if(this.shop || Math.abs(this.actor.x+1.97)>.5 ||
       !(this.upstairs ? z>0 && this.actor.z>=1.12 && this.actor.z<1.4 : z<0 && this.actor.z<=-1.6))return;
@@ -250,20 +313,39 @@ export class CottageRoom {
     this.stairTime=0;
     this.actor.setPosition(-1.97,this.upstairs?1.32:-1.66,this.upstairs?0:Math.PI);
   }
-  atDoor(){return !this.upstairs && Math.abs(this.actor.x)<.9 && this.actor.z>.88}
+  atBed(){
+    if (!this.upstairs || this.shop || this.stairTime) return false;
+    const bed = this.loftWalls.find(wall => wall.id === 'bed');
+    return !!bed && bed.kind === 'box' && Math.hypot(
+      Math.max(0, Math.abs(this.actor.x - bed.x) - bed.halfW),
+      Math.max(0, Math.abs(this.actor.z - bed.z) - bed.halfD)
+    ) <= .82;
+  }
+  atDoor(){return !this.upstairs && Math.abs(this.actor.x)<.9 && this.actor.z>(this.shop?2.12:.88)}
   step(dt:number,x:number,z:number,magnitude:number,sprint:boolean) {
     const len=Math.hypot(x,z)||1;
-    const stepped=this.actor.update(dt,-x/len,-z/len,magnitude*this.scale,sprint,this.shop?this.shopWalls:this.upstairs?this.loftWalls:this.walls,3000,true,
+    const c=Math.cos(this.heading),s=Math.sin(this.heading);
+    const dx=x*c-z*s,dz=x*s+z*c;
+    const stepped=this.actor.update(dt,dx/len,dz/len,magnitude*this.scale,sprint,this.shop?this.shopWalls:this.upstairs?this.loftWalls:this.walls,3000,true,
       CONFIG.player.radius*this.scale);
+    if(this.shop){
+      this.actor.root.position.set(this.actor.x,0,this.actor.z);
+      this.worker?.workCounter(dt,this.actor.x,this.actor.z);
+      this.talking=Math.max(0,this.talking-dt);
+      return stepped;
+    }
     const limit=3.95+this.actor.z;
     this.actor.x=T.MathUtils.clamp(this.actor.x,-limit,limit);
     this.actor.root.position.set(this.actor.x,0,this.actor.z);
     return stepped;
   }
   fit(aspect:number){
+    this.walkCam.aspect=aspect;this.walkCam.updateProjectionMatrix();
     // Fit both axes without clipping the front wall or the floor on narrow screens.
-    const h=Math.max(2.79,3.08/aspect);
-    Object.assign(this.camera,{left:-h*aspect,right:h*aspect,top:h,bottom:-h});
+    const h=this.shop?Math.max(3.65,4.54/aspect):Math.max(2.79,3.08/aspect);
+    const extent=this.shop?5:3.6;
+    const fit=h+Math.abs(Math.sin(this.topYaw)) * Math.max(0,extent-h,extent/aspect-h);
+    Object.assign(this.camera,{left:-fit*aspect,right:fit*aspect,top:fit,bottom:-fit});
     this.camera.updateProjectionMatrix();
   }
 }

@@ -56,6 +56,7 @@ import {
   sanitizeSettings,
   saveSettings,
   saveCameraMode,
+  formatKeyCode,
   type CameraViewMode,
   type GameSettings,
   type ModelQuality,
@@ -65,7 +66,7 @@ import { setGlobalOutlineStrength, syncOutlineFog } from './storybookStyle';
 import {
   InventorySystem,
   SlotContainer,
-  transferOrSwapSlots,
+  applyBagCommand, type BagCommand,
   type ContainerKind,
 } from './inventory';
 import { ITEMS, getForestryToolForItem, isSeedItem } from './items';
@@ -584,6 +585,8 @@ export class RanchGame {
       () => this.buildMenuOpen || this.selectedBuildingId !== null,
       () => this.cameraController.mode === 'first_person'
     );
+    this.input.isWalkingView = () => this.activeModal === 'cottage'
+      ? !!this.cottage?.immersive : this.cameraController.mode !== 'overhead';
     this.input.attach(this.renderer.domElement);
     this.applyAllSettings(this.settings, false);
 
@@ -967,12 +970,6 @@ export class RanchGame {
       onInteract:()=>this.enterRoom()
     });
     for(const d of CITY_BUILDINGS){
-      if (d.id === 'town_hall') {
-        this.interactables.register({id:'city-town_hall', type:'sign',x:d.doorX,z:d.doorZ,y:2.5,
-          radius:4,priority:3,label:'Town Hall · Farm workers',actionHint:'Press E to hire',enabled:true,
-          onInteract:()=>this.openModal('farm_jobs')});
-        continue;
-      }
       this.interactables.register({id:'city-'+d.id,type:'sign',x:d.doorX,z:d.doorZ,y:2.5,radius:3.3,priority:2,
         label:d.name,actionHint:d.interiorId?'Walk into the door':'Interior coming soon',enabled:true,
         onInteract:()=>d.interiorId?this.enterRoom(d):this.showToast('Interior coming soon','info')})
@@ -1939,12 +1936,63 @@ export class RanchGame {
     this.world.wildlifeSystem.setAmbientLifeLevel(s.graphics.ambientLife);
     this.world.forestry.setModelQuality(s.graphics.modelQuality);
     this.weather.setParticlesEnabled(s.graphics.particles);
-    this.cameraController.applySettings({...s.camera,mode:'overhead'}, false);
+    this.cameraController.applySettings(s.camera, false);
     this.audio.applySettings(s.audio);
     this.input.applySettings(s.controls, s.camera.pointerLockFirstPerson);
   }
 
   private fade?:HTMLDivElement;
+  private counterGoods(){
+    if(this.activeModal!=='cottage'||!this.cottage?.atCounter())return;
+    const id=this.cottage.shop?.id;
+    const goods:ItemId[]=id==='supermarket'?['crop_carrot','egg_normal','milk_normal','cheese']:
+      id==='farm_supply'?['hay']:[];
+    return goods.map(id=>({id,name:ITEMS[id].name,price:Math.ceil(ITEMS[id].sellPrice*1.5)}));
+  }
+  public buyCounterItem(id:ItemId){
+    const offer=this.counterGoods()?.find(g=>g.id===id);
+    if(!offer)return;
+    if(this.coins<offer.price){this.showToast('Not enough cash','info');return}
+    if(!this.inventory.addItem(id,1).addedCount){this.showToast('Backpack full','info');return}
+    this.addCoins(-offer.price);this.audio.playUiClick();this.emitHud();
+  }
+  private garageVehicle(){
+    if(this.activeModal!=='cottage'||this.cottage?.shop?.id!=='garage'||!this.cottage.atCounter())return;
+    const v=this.vehicleManager.findNearestVehicle(this.player.x,this.player.z,14);
+    return v&&!v.spec.isHorseDrawn?v:undefined;
+  }
+  private garageOptions(){
+    const v=this.garageVehicle();
+    if(v)return {name:v.spec.name,repair:Math.ceil((100-v.condition)*2),wheels:v.roadWheels};
+  }
+  public garageService(kind:'repair'|'wheels'){
+    const v=this.garageVehicle(),offer=this.garageOptions();
+    if(!v||!offer)return;
+    const cost=kind==='repair'?offer.repair:offer.wheels?0:120;
+    if(!cost)return;
+    if(this.coins<cost){this.showToast('Not enough cash','info');return}
+    if(kind==='repair')v.condition=100;else v.fitRoadWheels();
+    this.addCoins(-cost);this.emitHud();
+  }
+  public switchRoomView(){
+    if(this.activeModal!=='cottage'||!this.cottage)return;
+    this.cottage.toggleView();this.input.syncViewPointer();this.emitHud();
+  }
+  private resting = false;
+  private resumeRoom = false;
+  private sleepUntilMorning(){
+    this.transition('Sleeping until morning…', () => {
+      const minutes = this.dayNight.advanceToNextMorning();
+      this.world.digTerrain.update(0, minutes);
+      this.fields.stepAllPlots(.016, minutes, true, this.weather.isRaining);
+      this.applyDayNightLighting();
+      this.input.clearHeldState();
+      this.processMorningRollover();
+      if (this.dailySummary) this.resumeRoom = true;
+      else this.saveGame(true);
+      this.emitHud();
+    });
+  }
   private resumeShop=false;
   private transition(title:string,change:()=>void){
     if(this.fade)return;
@@ -1975,7 +2023,12 @@ export class RanchGame {
 
   public closeModal():void{
     if(this.activeModal==='cottage'){
+      this.resting = false;
       this.transition(this.cottage?.shop?'City streets':'Sunmeadow Ranch',()=>this.finishClose());
+    }else if(this.resumeRoom){
+      this.resumeRoom = false;
+      this.dailySummary = null;
+      this.openModal('cottage');
     }else if(this.resumeShop){
       this.resumeShop=false;
       this.openModal('cottage');
@@ -2038,63 +2091,20 @@ export class RanchGame {
     return this.inventory;
   }
 
-  public moveInventorySlot(
-    fromKind: ContainerKind,
-    fromIdx: number,
-    toKind: ContainerKind,
-    toIdx: number
-  ): void {
-    const srcContainer = this.getContainer(fromKind);
-    const dstContainer = this.getContainer(toKind);
-    const srcStack = srcContainer.getSlot(fromIdx);
-    if (!srcStack) return;
-
-    // Prevent shipping core tools
-    if (toKind === 'shipping' && ITEMS[srcStack.itemId].type === 'tool') {
-      this.showToast('Farming tools cannot be placed in the shipping box.', 'info');
-      return;
-    }
-
-    if (transferOrSwapSlots(srcContainer, fromIdx, dstContainer, toIdx)) {
+  public organize(cmd:BagCommand):string {
+    const open=this.activeModal;
+    if(open!=='inventory'&&open!=='chest'&&open!=='shipping'&&open!=='trailer')return 'Storage closed';
+    if(open==='trailer'&&!this.activeCargoVehicle)return 'Cargo unavailable';
+    const result=applyBagCommand(this.inventory,open,this.getContainer(open),cmd);
+    if(/^(Moved|Swapped|Stacked|Split off|Sorted)/.test(result)){
+      if(cmd.action!=='sort'&&cmd.to.kind==='shipping')this.tutorial.recordAction('ship');
+      if(open==='trailer')this.activeCargoVehicle?.syncCargoVisuals();
+      this.inventory.selectSlot(this.inventory.selectedSlot);
       this.audio.playUiClick();
-      if (toKind === 'shipping') {
-        this.tutorial.recordAction('ship');
-      }
-      if ((fromKind === 'trailer' || toKind === 'trailer') && this.activeCargoVehicle) {
-        this.activeCargoVehicle.syncCargoVisuals();
-      }
       this.syncHeldVisual();
       this.emitHud();
     }
-  }
-
-  public quickTransferSlot(fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind): void {
-    const src = this.getContainer(fromKind);
-    const dst = this.getContainer(toKind);
-    const stack = src.getSlot(fromIdx);
-    if (!stack) return;
-
-    if (toKind === 'shipping' && ITEMS[stack.itemId].type === 'tool') {
-      this.showToast('Farming tools cannot be shipped.', 'info');
-      return;
-    }
-
-    const res = dst.addItem(stack.itemId, stack.count);
-    if (res.addedCount > 0) {
-      src.removeAt(fromIdx, res.addedCount);
-      this.audio.playPickup();
-      if (toKind === 'shipping') {
-        this.tutorial.recordAction('ship');
-        this.showToast(`Placed ${ITEMS[stack.itemId].name} x${res.addedCount} in Shipping Box`, 'action');
-      }
-      if ((fromKind === 'trailer' || toKind === 'trailer') && this.activeCargoVehicle) {
-        this.activeCargoVehicle.syncCargoVisuals();
-      }
-      this.syncHeldVisual();
-      this.emitHud();
-    } else {
-      this.showToast('Target container is full!', 'info');
-    }
+    return result;
   }
 
   public selectSeedCrop(cropId: CropId): void {
@@ -5516,7 +5526,30 @@ export class RanchGame {
       return null;
     }
     const facing = this.player.getFacingVector();
-    return this.interactables.findNearest(this.player.x, this.player.z, facing.x, facing.z);
+    let target = this.interactables.findNearest(this.player.x, this.player.z, facing.x, facing.z);
+    let distance = target ? Math.hypot(target.x-this.player.x, target.z-this.player.z) : Infinity;
+    for (const site of this.construction.sites) {
+      const utility = site.def.isUtility;
+      if (site.status !== 'complete' || (utility !== 'workbench' && utility !== 'crafting_table')) continue;
+      const range = Math.max(site.def.size.width, site.def.size.depth) * .55 + 2.2;
+      const d = Math.hypot(site.x-this.player.x, site.z-this.player.z);
+      if (d >= range || d >= distance) continue;
+      distance = d;
+      const type = utility === 'workbench' ? 'sawmill' : 'stonecutter';
+      target = {
+        id: site.instanceId, type, label: site.def.name, x: site.x, z: site.z,
+        y: getTerrainHeight(site.x,site.z) + site.def.size.height + .35,
+        radius: range, enabled: true, priority: 2.32, actionHint: '',
+        onInteract: () => {
+          this.craftingStationKind = type;
+          this.openModal('crafting');
+        }
+      };
+    }
+    if (target && (target.type === 'sawmill' || target.type === 'stonecutter')) {
+      return {...target, actionHint: formatKeyCode(this.settings.controls.keybinds.interact) + ' · Use crafting station'};
+    }
+    return target;
   }
 
   private emitHud(): void {
@@ -5875,9 +5908,15 @@ export class RanchGame {
     this.onHudChange({
       mode: this.mode,
       activeModal: this.activeModal,
+      indoorView:this.cottage?.view,
+      counterGoods:this.counterGoods(),
+      garageOptions:this.garageOptions(),
+      animalStore:this.resumeShop&&this.activeModal==='animals'?(this.cottage?.shop?.id==='pet_shop'?'pets':'livestock'):undefined,
       roomHint:this.activeModal==='cottage'?(this.cottage?.shop?
-        this.cottage.shop.name+(this.cottage.atCounter() && this.cottage.shop.service?' · E for service':' · Walk to the door to leave'):
-        this.cottage?.upstairs?'Loft · Walk down the stairs':'Walk up the stairs or out the door'):undefined,
+        this.cottage.hint():
+        this.cottage?.atBed() ? cycle.timeText + ' · ' + formatKeyCode(this.settings.controls.keybinds.interact) +
+          (this.resting ? ' · Stop resting' : cycle.isNight ? ' · Sleep until morning' : ' · Rest (12× time)') :
+        this.cottage?.upstairs?'Loft · Walk to the bed or stairs':'Walk up the stairs or out the door'):undefined,
       farmJobs: this.hands.filter(h=>h.hired).map(h=>h.job),
       coins: this.coins,
       coinDelta: this.coinDelta,
@@ -6020,6 +6059,49 @@ export class RanchGame {
     if(this.fade)return;
     if(this.activeModal==='cottage' && this.cottage){
       const room=this.cottage;
+      if (events.toggleInventory && !room.stairTime) {
+        this.resting = false;
+        this.resumeRoom = true;
+        this.openModal('inventory');
+        return;
+      }
+      if (this.resting) {
+        this.input.update(dt);
+        if (events.closeActiveUi || events.interactE || this.input.getMovementIntent().magnitude > .005 || !room.atBed()) {
+          this.resting = false;
+          this.emitHud();
+          return;
+        }
+        const before = Math.floor(this.dayNight.totalMinutes);
+        const {dtGameMinutes, crossedSixAm} = this.dayNight.advance(dt * 12);
+        this.world.digTerrain.update(dt, dtGameMinutes);
+        this.weather.update(dt, dtGameMinutes, this.player.x, this.player.z);
+        this.fields.stepAllPlots(dt, dtGameMinutes, false, this.weather.isRaining);
+        this.applyDayNightLighting();
+        if (this.dayNight.getState().isNight) this.resting = false;
+        if (crossedSixAm) {
+          this.processMorningRollover();
+          if (this.dailySummary) {
+            this.resumeRoom = true;
+            this.resting = false;
+          }
+        }
+        if (!this.resting || Math.floor(this.dayNight.totalMinutes) !== before) this.emitHud();
+        return;
+      }
+      if (events.interactE && room.atBed()) {
+        if (this.dayNight.getState().isNight) this.sleepUntilMorning();
+        else {
+          this.resting = true;
+          this.input.clearHeldState();
+          this.emitHud();
+        }
+        return;
+      }
+      if(events.cycleCameraBack)this.switchRoomView();
+      const sensitivity = CONFIG.camera.mouseOrbitSensitivity * this.settings.camera.rotationSpeed;
+      room.turn(this.input.getCameraKeyOrbitDir()*dt*2.4 + events.orbitDx*sensitivity,
+        events.orbitDy*sensitivity*(this.settings.camera.invertY ? -1 : 1));
       if(events.closeActiveUi || (events.interactE && room.atDoor())){
         this.closeModal();
         return;
@@ -6033,8 +6115,13 @@ export class RanchGame {
         });
         return;
       }
-      const service=room.shop?.service;
-      if(events.interactE && room.atCounter() && service){
+      const shopId=room.shop?.id;
+      const service=room.shop?.service??(shopId==='town_hall'?'farm_jobs':shopId==='pet_shop'?'animals':
+        shopId==='farm_supply'?'shop':undefined);
+      if(events.interactE && room.atCounter()){
+        if(shopId==='garage'&&!this.garageVehicle()){this.showToast('Park a motor vehicle within 14 m of the garage door','info');return}
+        room.talk();this.audio.playTalk();this.emitHud();
+        if(!service)return;
         if(service==='fuel')this.refuelNearestVehicle();
         else {
           this.resumeShop=true;
@@ -6045,12 +6132,13 @@ export class RanchGame {
       this.input.update(dt);
       const intent=this.input.getMovementIntent();
       const run=this.sprint.step(dt,intent.magnitude>.005 && this.input.isShiftHeld());
-      const wasAtCounter=room.atCounter();
+      const previousHint=room.hint(),wasAtCounter=room.atCounter(),wasAtBed=room.atBed();
       if(room.step(dt,intent.x,intent.z,intent.magnitude,run)) this.audio.playFootstep(run);
-      if(wasAtCounter!==room.atCounter())this.emitHud();
+      if(wasAtBed!==room.atBed()||previousHint!==room.hint()||wasAtCounter!==room.atCounter())this.emitHud();
       if(intent.magnitude>.005){
-        if(room.atDoor() && room.actor.z>1.68 && intent.z<-.4)this.closeModal();
-        else room.startStairs(intent.z);
+        const forward=-room.walkCamDirection(intent.x,intent.z);
+        if(room.atDoor() && room.actor.z>(room.shop?2.48:1.68) && forward<-.4)this.closeModal();
+        else room.startStairs(forward);
       }
       return;
     }
@@ -6062,7 +6150,12 @@ export class RanchGame {
     if (events.toggleBuildMenu) this.toggleBuildMenu();
     if (events.toggleLandMap) this.toggleLandMap();
     if (events.toggleModelViewer) this.toggleModelViewer();
-    if (events.cycleCameraForward && this.drivingVehicle)this.travel.cab=!this.travel.cab;
+    if (this.drivingVehicle) {
+      if (events.cycleCameraForward || events.cycleCameraBack) this.travel.cab = !this.travel.cab;
+     } else if (events.cycleCameraBack) {
+      this.cycleCameraMode(-1);
+      this.input.syncViewPointer();
+    }
 
     if (events.cycleGridSnap && (this.construction.activeBuildId !== null || this.buildMenuOpen)) {
       this.cycleBuildGridMode();
@@ -6128,7 +6221,7 @@ export class RanchGame {
     }
     this.audio.region=area.id
     const lastTile = this.frontier.last;
-    this.frontier.update(dt,focus.x,focus.z,this.dayNight.getState().nightBlend,map)
+    this.frontier.update(dt,focus.x,focus.z,this.dayNight.getState().nightBlend,map,this.dayNight.totalMinutes)
     if (lastTile !== this.frontier.last) this.trails.invalidate();
     this.fog.far=Math.min(this.settings.graphics.drawDistance,map.range)*(area.id==='marsh'||area.id==='pine'?.68:1)
     this.fog.near=this.fog.far*.4
@@ -6157,25 +6250,24 @@ export class RanchGame {
       this.processMorningRollover();
     }
 
-    // 2. Placement rotation OR camera zoom & Ctrl+Wheel hotbar cycling
-    let cameraWheelDelta = 0;
+    // 2. F5 zoom is independent of placement and hotbar scrolling
+    const cameraWheelDelta = events.wheelDelta;
+    const placing = this.construction.activeBuildId !== null || this.structureManager.isPlacementActive();
     this.flashlight.visible = false;
-    if (events.wheelDelta !== 0) {
+    if (placing && events.slotWheelDelta !== 0) {
       if (this.construction.activeBuildId !== null) {
         if (this.input.isAltHeld() && this.construction.canResize) {
-          this.construction.resizePath(this.input.isShiftHeld() ? 'depth' : 'width', -events.wheelDelta);
+          this.construction.resizePath(this.input.isShiftHeld() ? 'depth' : 'width', -events.slotWheelDelta);
         } else this.construction.rotatePlacement(
-          events.wheelDelta > 0 ? 1 : -1,
+          events.slotWheelDelta > 0 ? 1 : -1,
           this.input.isAltOrCtrlHeld()
         );
         this.updateStage6PlacementCursor();
         this.emitHud();
       } else if (this.structureManager.isPlacementActive()) {
-        this.structureManager.rotatePlacementStep(events.wheelDelta);
+        this.structureManager.rotatePlacementStep(events.slotWheelDelta);
         this.updatePlacementPreviewFromCursor();
         this.emitHud();
-      } else {
-        cameraWheelDelta = events.wheelDelta;
       }
     }
     if (events.raiseLowerR && this.construction.activeBuildId !== null && !this.drivingVehicle) {
@@ -6186,7 +6278,7 @@ export class RanchGame {
       if(this.selectedBuildingId) this.rotateSelectedBuilding();
       else if(this.structureManager.activePlacement) this.structureManager.rotatePlacementStep(1);
     }
-    if (events.slotWheelDelta !== 0) {
+    if (!placing && events.slotWheelDelta !== 0) {
       this.inventory.cycleHotbarSlot(events.slotWheelDelta);
       this.syncHeldVisual();
       this.audio.playUiClick();
@@ -6653,13 +6745,10 @@ export class RanchGame {
               Math.hypot(s.x - this.player.x, s.z - this.player.z) <
                 Math.max(s.def.size.width, s.def.size.depth) * 0.55 + 2.2
           );
-          const target = this.interactables.findNearest(
-            this.player.x,
-            this.player.z,
-            facing.x,
-            facing.z
-          );
-          if (nearGate) {
+          const target = this.getNearestInteractable();
+          const greeting=!target&&this.frontier.city.greet(this.player.x,this.player.z);
+          if(greeting){this.audio.playTalk();this.showToast(greeting,'info')}
+          else if (nearGate) {
             const isOpen = this.structureManager.toggleGate(nearGate);
             this.audio.playGateCreak();
             this.assignAnimalHomeAreas();
@@ -6935,7 +7024,7 @@ export class RanchGame {
     }
 
     const cab=this.drivingVehicle&&this.travel.cab
-    const view=cab?'first_person':'overhead'
+    const view=this.drivingVehicle ? (cab ? 'first_person' : 'overhead') : this.settings.camera.mode
     if(this.cameraController.mode!==view)this.cameraController.setMode(view,true,this.mapFocus.yaw)
     if(this.drivingVehicle)this.player.root.visible=!cab&&this.drivingVehicle.spec.openCab
     if(this.drivingVehicle&&cab){
@@ -7023,7 +7112,7 @@ export class RanchGame {
   private renderFrame(): void {
     if(this.activeModal==='cottage' && this.cottage){
       this.cottage.fit(this.camera.aspect);
-      this.renderer.render(this.cottage.scene,this.cottage.camera);
+      this.renderer.render(this.cottage.scene,this.cottage.viewCamera(this.dayNight.getState().nightBlend));
       return;
     }
     if(inActivity() && performance.now()-this.shadowFrameMs>=32){
@@ -7075,6 +7164,7 @@ export class RanchGame {
   public dispose(): void {
     this.fade?.remove();
     this.fade=undefined;
+    this.cottage?.disposeSigns();
     this.birds.dispose();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);

@@ -309,7 +309,7 @@ export class ConstructionManager {
       }
       const outer = CONFIG.world.islandRadius + 1.5;
       const inner = Math.min(outer - 1.5, Math.max(4, playableRadius));
-      const geo = new THREE.RingGeometry(inner, outer, 48);
+      const geo = new THREE.RingGeometry(inner*Math.SQRT2, outer*Math.SQRT2, 4, 1, Math.PI/4);
       this.lockedRing = new THREE.Mesh(geo, this.lockedRingMat);
       this.lockedRing.rotation.x = -Math.PI / 2;
       this.lockedRing.position.y = 0.065;
@@ -457,11 +457,6 @@ export class ConstructionManager {
     ctx: PlacementContext,
     ignoreSiteId: string | null = null
   ): string | null {
-    const dist = Math.hypot(x, z);
-    const maxR = ctx.playableRadius - Math.max(def.size.width, def.size.depth) * 0.32;
-    if (dist > maxR) {
-      return 'Outside unlocked land — expand your ranch!';
-    }
     const onWater = ctx.isOnWater(x, z);
     if (onWater && !def.allowWater) {
       return 'Cannot build on water (use Timber Road Bridge)';
@@ -472,6 +467,9 @@ export class ConstructionManager {
     const halfW = (def.size.width * cos + def.size.depth * sin) * 0.48;
     const halfD = (def.size.width * sin + def.size.depth * cos) * 0.48;
 
+    if (Math.abs(x)+halfW > ctx.playableRadius || Math.abs(z)+halfD > ctx.playableRadius) {
+      return 'Outside unlocked land — expand your ranch!';
+    }
     const worldBlock = ctx.isBlockedByWorld(x, z, halfW, halfD);
     if (worldBlock) return worldBlock;
 

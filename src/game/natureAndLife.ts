@@ -946,7 +946,7 @@ export class StorybookForestSystem {
           ? borderR + 4 + rand() * 34
           : borderR + 34 + rand() * 98;
       const x = Math.cos(angle) * dist;
-      const z = Math.sin(angle) * dist;
+      const z = 8 + Math.sin(angle) * dist;
 
       if(dist>119)continue;
       // Leave clear corridor for the southern entrance gate & curving city road!

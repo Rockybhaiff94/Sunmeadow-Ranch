@@ -40,16 +40,10 @@ export function getCityRoadYaw(z: number): number {
 }
 
 /**
- * Organic non-circular ranch border radius at a given polar angle (atan2(z, x)) for a base radius.
- * Produces a cozy, natural woodland clearing shape (never a rigid circle!) with a welcoming southern entrance.
+ * Distance from the centre to an axis-aligned square edge along a ray.
  */
 export function getOrganicRanchRadius(angle: number, baseRadius: number): number {
-  const lobe1 = Math.sin(angle * 3 + 0.65) * 0.085;
-  const lobe2 = Math.cos(angle * 5 - 1.1) * 0.045;
-  const lobe3 = Math.sin(angle * 2 - 0.35) * 0.05;
-  // Slightly elongated east-west meadow + gentle curve near south gate
-  const shapeFactor = 1.0 + lobe1 + lobe2 + lobe3;
-  return baseRadius * shapeFactor;
+  return baseRadius / Math.max(Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle)));
 }
 
 /**
@@ -70,7 +64,10 @@ export function isOnCityRoadCorridor(x: number, z: number, extraMargin = 0): boo
  * - Far horizon (r > 135m) rises into soft storybook mountain silhouettes (+12m to +36m).
  */
 export function getTerrainHeight(x: number, z: number): number {
-  const dist = Math.hypot(x, z);
+  const radial = Math.hypot(x, z);
+  // Match the home parcel, then rejoin the regional heightmap outside the forest.
+  const edge = Math.max(Math.abs(x), Math.abs(z - 8));
+  const dist = radial >= 94 ? radial : edge + (radial - edge) * Math.max(0, (radial - 72) / 22);
 
   // Keep the main playable ranch clearing + city road smoothly flat for crisp farming & construction
   if (dist > 94) {
@@ -173,10 +170,7 @@ export function clampToOrganicRanch(
     }
   }
 
-  const angle = Math.atan2(pz, px);
-  const organicR = getOrganicRanchRadius(angle, basePlayableRadius);
-  const maxR = Math.max(4, organicR - actorRadius - skinWidth);
-  const distSq = px * px + pz * pz;
+  const maxR = Math.max(4, basePlayableRadius - actorRadius - skinWidth);
 
   // If gate is closed, also keep players north of the gate threshold
   if (!gateOpen && pz > RANCH_GATE_Z - 1.4 && Math.abs(px) < 6.5) {
@@ -185,16 +179,9 @@ export function clampToOrganicRanch(
     return pz > RANCH_GATE_Z - 1.4;
   }
 
-  if (distSq <= maxR * maxR) {
-    out.x = px;
-    out.z = pz;
-    return false;
-  }
-
-  const dist = Math.sqrt(distSq);
-  out.x = (px / dist) * maxR;
-  out.z = (pz / dist) * maxR;
-  return true;
+  out.x = Math.max(-maxR, Math.min(px, maxR));
+  out.z = Math.max(-maxR, Math.min(pz, maxR));
+  return px !== out.x || pz !== out.z;
 }
 
 /**
@@ -206,7 +193,7 @@ export function getBiomeAt(x: number, z: number): RanchBiome {
   if (Math.hypot(x - 19, z - 11) < 13) return 'pond_bank';
   if (x < -16 && z < -6 && Math.hypot(x, z) < 58) return 'orchard';
   if (x > 16 && z > -24 && z < 6 && Math.hypot(x, z) < 58) return 'flower_meadow';
-  if (Math.hypot(x, z) < 34) return 'homestead';
-  if (Math.hypot(x, z) < 76) return 'pasture';
+  if (Math.max(Math.abs(x),Math.abs(z-8)) < 36) return 'homestead';
+  if (Math.max(Math.abs(x),Math.abs(z-8)) < 76) return 'pasture';
   return 'forest_floor';
 }

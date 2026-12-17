@@ -210,7 +210,7 @@ export class Frontier {
   this.snow=new T.Points(snow,new T.PointsMaterial({size:.132,color:0xffffff}));this.group.add(this.snow)
   const tip=new T.Mesh(cone,new T.MeshBasicMaterial({color:0xffbe28}));tip.scale.set(.52,1,.52);tip.rotation.z=Math.PI;this.pin.add(tip)
  }
- update(dt:number,x:number,z:number,night:number,state:Travel){
+ update(dt:number,x:number,z:number,night:number,state:Travel,minutes=720){
   const i=Math.floor(x/64),j=Math.floor(z/64),n=Math.ceil(state.range/64)
   const key=[i,j,n].join(':')
   if(key!==this.last){
@@ -237,7 +237,7 @@ export class Frontier {
     if(mesh instanceof T.InstancedMesh && mesh.userData.groundPlant)this.groundPlants.push(mesh)
    if(Math.abs(z-450)<260)this.colliders.push(...this.city.colliders)
   }
-  this.city.update(dt,x,z,night,state.life)
+  this.city.update(dt,x,z,night,state.life,minutes)
   this.snow.visible=biome(x,z).id==='snow'
   if(this.snow.visible){this.snow.position.set(x,ground(x,z),z);const pos=this.snow.geometry.attributes.position;for(let i=0;i<pos.count;i++){const y=pos.getY(i)-dt*2;pos.setY(i,y< -4?22:y)}pos.needsUpdate=true}
   this.tide.value+=dt;this.water.position.y=-.43+.024*sin(this.tide.value*1.8)

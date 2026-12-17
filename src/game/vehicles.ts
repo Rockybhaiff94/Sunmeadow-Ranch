@@ -45,6 +45,8 @@ export interface SerializedVehicleData {
   attachmentId: AttachmentId | null;
   attachmentLowered: boolean;
   sprayerWater: number;
+  condition?: number;
+  roadWheels?: boolean;
   combineTank: Partial<Record<CropId, number>>;
   cargoSlots: (ItemStack | null)[];
   trailerCargoSlots: (ItemStack | null)[];
@@ -618,6 +620,15 @@ export class Vehicle {
   public attachmentVisual: AttachmentVisual | null = null;
   public trailerState: TrailerHingeState = { x: 0, z: 0, yaw: 0, wheelSpin: 0 };
 
+  condition=100;
+  roadWheels=false;
+  fitRoadWheels(){
+    if(this.roadWheels)return;
+    this.roadWheels=true;
+    for(const w of [...this.parts.frontSpinMeshes,...this.parts.rearSpinMeshes]){
+      w.scale.x*=1.15;
+    }
+  }
   public combineTank: Partial<Record<CropId, number>> = {};
   public parkedInGarage = false;
 
@@ -803,9 +814,12 @@ export class Vehicle {
     effectiveHeadlightsOn: boolean,
     gateOpen = false
   ): VehicleStepResult {
+    if(!this.spec.isHorseDrawn)this.condition=Math.max(0,this.condition-Math.abs(this.speed)*dt/100);
+    const performanceFactor=1-.2*(1-this.condition/100);
     const res = stepVehicleKinematics(
       this.kinematics,
-      this.spec,
+      this.condition===100&&!this.roadWheels?this.spec:{...this.spec,
+        acceleration:this.spec.acceleration*performanceFactor,braking:this.spec.braking*(this.roadWheels?1.18:1)},
       controls,
       dt,
       colliders,
@@ -928,6 +942,7 @@ export class Vehicle {
       attachmentId: this.attachmentId,
       attachmentLowered: this.attachmentLowered,
       sprayerWater: Number(this.sprayerWater.toFixed(1)),
+      condition:this.condition,roadWheels:this.roadWheels,
       combineTank: { ...this.combineTank },
       cargoSlots: this.cargo.cloneSlots(),
       trailerCargoSlots: this.trailerCargo.cloneSlots(),
@@ -1187,6 +1202,8 @@ export class VehicleManager {
       v.kinematics.fuel = Math.max(0, Math.min(v.spec.fuelTankSize, s.fuel));
       v.headlightsOn = Boolean(s.headlightsOn);
       v.sprayerWater = Math.max(0, Math.min(ATTACHMENTS.sprayer.tankCapacity, s.sprayerWater ?? 200));
+      v.condition=Math.max(0,Math.min(100,s.condition??100));
+      if(s.roadWheels)v.fitRoadWheels();
       v.combineTank = s.combineTank ? { ...s.combineTank } : {};
       if (Array.isArray(s.cargoSlots)) v.cargo.loadSlots(s.cargoSlots);
       if (Array.isArray(s.trailerCargoSlots)) v.trailerCargo.loadSlots(s.trailerCargoSlots);

@@ -184,6 +184,8 @@ export class TreeChoppingSystem {
     };
 
     // Place ~96 choppable trees across the outer 8 plots (r = 38..86), keeping south road clear
+    // Keep the seeded spacing decisions stable for saved tree IDs.
+    const sampled = Array.from(this.trees.values(), ({x,z})=>({x,z}));
     for (let i = 0; i < 96; i++) {
       const angle = (i / 96) * Math.PI * 2 + (rand() - 0.5) * 0.14;
       const dist = 38 + rand() * 44;
@@ -194,7 +196,7 @@ export class TreeChoppingSystem {
       if (Math.abs(x) < 9.5 && z > 32) continue;
       // Avoid crowding existing trees
       let tooClose = false;
-      for (const t of this.trees.values()) {
+      for (const t of sampled) {
         if (Math.hypot(t.x - x, t.z - z) < 5.6) {
           tooClose = true;
           break;
@@ -213,7 +215,9 @@ export class TreeChoppingSystem {
       }
       const size = sizePool[Math.floor(rand() * sizePool.length)];
       const scale = (size === 'small' ? 0.82 : size === 'large' ? 1.24 : 1.0) * (0.92 + rand() * 0.16);
-      this.spawnTree(`tree_belt_${idx++}`, species, size, x, z, scale, true, false);
+      sampled.push({x,z});
+      const stretch = Math.max(1, 39 / Math.max(Math.abs(x),Math.abs(z-6)));
+      this.spawnTree(`tree_belt_${idx++}`, species, size, x*stretch, 8+(z-6)*stretch, scale, true, false);
     }
 
     // Separate IDs keep the original orchard and timber belt stable in existing saves.

@@ -448,7 +448,7 @@ export class StructureManager {
       valid=false;
       reason='Choose clear land outside city streets and water';
     }
-    if (Math.hypot(sx, sz) + halfSpan > playableRadius - 0.6) {
+    if (Math.max(Math.abs(sx), Math.abs(sz)) + halfSpan > playableRadius - 0.6) {
       valid = false;
       reason = 'Outside unlocked land zone';
     }

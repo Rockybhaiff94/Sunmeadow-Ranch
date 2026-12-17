@@ -185,7 +185,22 @@ export class NpcAgent {
     }
 
     // Hair tuft
-    const hair = new THREE.Mesh(geo.box(0.42, 0.2, 0.24), hairMat);
+    const hair = new THREE.Mesh(geo.dodecahedron(.25,1), hairMat);
+    hair.scale.set(1.02,.68,.76);
+    for(const side of [-1,1]){
+      const ear=new THREE.Mesh(geo.dodecahedron(.053,1),skinMat);
+      ear.position.set(side*.222,.227,.018);this.headPivot.add(ear);
+      const lock=new THREE.Mesh(geo.dodecahedron(.086,1),hairMat);
+      lock.scale.set(.72,spec.accessory==='glasses'?1.75:1.14,1.3);
+      lock.position.set(side*.193,.321,-.022);this.headPivot.add(lock);
+    }
+    for(let j=-2;j<=2;j++){
+      const tuft=new THREE.Mesh(geo.dodecahedron(.088,1),hairMat);
+      tuft.position.set(j*.078,.414-.012*Math.abs(j),.106-.017*j*j);
+      tuft.scale.set(1.09,.91+.13*Math.sin(j+spec.skinIndex),1.06);this.headPivot.add(tuft);
+    }
+    const smile=new THREE.Mesh(geo.box(.073,.013,.012),eyeMat);
+    smile.position.set(0,.157,.219);this.headPivot.add(smile);
     hair.position.set(0, 0.27, -0.13);
     this.headPivot.add(hair);
 
@@ -241,6 +256,31 @@ export class NpcAgent {
     const dist = (0.35 + this.rand() * 0.65) * this.wanderRadius;
     this.targetX = this.homeX + Math.cos(angle) * dist;
     this.targetZ = this.homeZ + Math.sin(angle) * dist;
+  }
+
+  public streetPose(dt:number,x:number,z:number,yaw:number,moving:boolean){
+    this.x=x;this.z=z;this.root.position.set(x,.074,z);this.root.rotation.y=yaw;
+    this.idleTime+=dt;
+    const swing=moving?Math.sin(this.idleTime*9)*.52:0;
+    this.leftLeg.rotation.x=swing;this.rightLeg.rotation.x=-swing;
+    this.leftArm.rotation.x=-swing*.7;this.rightArm.rotation.x=swing*.7;
+    this.bodyGroup.position.y=Math.abs(swing)*.07;
+    this.headPivot.rotation.y=moving?0:.43*Math.sin(this.idleTime*1.3);
+    this.eyesGroup.scale.y=Math.sin(this.idleTime*2)>.994?.12:1;
+  }
+
+  public workCounter(dt:number,px:number,pz:number){
+    this.idleTime+=dt;
+    this.talkFreezeTimer=Math.max(0,this.talkFreezeTimer-dt);
+    const talking=this.talkFreezeTimer>0;
+    this.root.rotation.y=Math.PI;
+    this.headPivot.rotation.y=dampScalar(this.headPivot.rotation.y,
+      Math.max(-.68,Math.min(.68,Math.atan2(this.x-px,Math.max(.01,this.z-pz)))),7,dt);
+    this.headPivot.rotation.x=-.27 + (talking ? .08*Math.sin(this.idleTime*6) : .05*Math.sin(this.idleTime*2));
+    this.rightArm.rotation.x=talking?-1.8+.4*Math.sin(this.idleTime*8):-.45+.21*Math.sin(this.idleTime*3);
+    this.leftArm.rotation.x=-.52-.13*Math.cos(this.idleTime*2.7);
+    this.bodyGroup.position.y=.012*Math.sin(this.idleTime*3);
+    this.eyesGroup.scale.y=Math.sin(this.idleTime*2)>.994?.12:1;
   }
 
   public talkTo(playerX: number, playerZ: number): string {

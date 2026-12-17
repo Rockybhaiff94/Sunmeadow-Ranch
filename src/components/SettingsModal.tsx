@@ -352,7 +352,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <ToggleRow
                   label="Mouse Drag Joystick"
-                  description="Hold Right Mouse Button & drag to steer. Off by default."
+                  description="Hold Shift and right-drag to steer. Right-drag alone orbits the top view."
                   checked={settings.controls.mouseDragJoystick}
                   testId="toggle-mouse-joystick"
                   onChange={(v) => setControl('mouseDragJoystick', v)}

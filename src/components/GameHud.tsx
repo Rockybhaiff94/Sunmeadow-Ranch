@@ -1476,7 +1476,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="absolute top-0.5 left-1 text-[9.5px] font-extrabold text-[#8a613b] leading-none tabular-nums">
                   {idx + 1}
                 </span>
-                {slot && <ItemIcon kind={slot.itemId} className="w-[60%] h-[60%] mt-0.5" />}
+                {slot && <ItemIcon key={slot.itemId+slot.count} kind={slot.itemId} className="pack-collected w-[60%] h-[60%] mt-0.5" />}
                 {slot && slot.count > 1 && (
                   <span className="absolute bottom-0.5 right-1 px-1 rounded bg-[#6b482e] text-[#fffaf0] text-[9.5px] font-extrabold leading-tight tabular-nums">
                     {slot.count}

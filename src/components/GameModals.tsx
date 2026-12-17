@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { CONFIG, type CropId, type HudSnapshot, type ItemId, type ItemStack } from '../game/config';
+import { CONFIG, type CropId, type HudSnapshot, type ItemId } from '../game/config';
 import {
   ANIMAL_IDS,
   ANIMALS,
@@ -27,7 +27,8 @@ import {
   type AnimalId,
   type StructureTypeId,
 } from '../game/animalLogic';
-import type { ContainerKind } from '../game/inventory';
+import {Backpack} from './Backpack';
+import type { BagCommand } from '../game/inventory';
 import { CROP_IDS, CROPS } from '../game/crops';
 import { ITEMS } from '../game/items';
 import {
@@ -61,8 +62,8 @@ interface GameModalsProps {
   hud: HudSnapshot;
   onClose: () => void;
   onHireFarmHand: (id: FarmJob) => void;
-  onMoveSlot: (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind, toIdx: number) => void;
-  onQuickTransfer: (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind) => void;
+  organize:(cmd:BagCommand)=>string;
+  equip:(slot:number)=>void;
   onSelectSeedCrop: (cropId: CropId) => void;
   onBuySeed: (cropId: CropId, quantity: number) => void;
   onConfirmLandBuy: () => void;
@@ -70,6 +71,9 @@ interface GameModalsProps {
   onSellVehicle: (instanceId: string) => void;
   onBuyAttachment: (attachmentId: AttachmentId) => void;
   onBuyJerryCan: () => void;
+  onCounterItem:(id:ItemId)=>void;
+  onRoomView:()=>void;
+  onService:(kind:'repair'|'wheels')=>void;
   onBuildGarage: () => void;
   onBuyAnimal: (species: AnimalId,variant?:number) => void;
   onSellAnimal: (instanceId: string) => void;
@@ -83,99 +87,11 @@ interface GameModalsProps {
   onCraftRecipe: (recipeId: string) => void;
 }
 
-interface DragPayload {
-  kind: ContainerKind;
-  index: number;
-}
-
-interface SlotCellProps {
-  kind: ContainerKind;
-  index: number;
-  stack: ItemStack | null;
-  badgeText?: string;
-  highlighted?: boolean;
-  onHoverStack: (stack: ItemStack | null) => void;
-  onDragStartSlot: (payload: DragPayload) => void;
-  onDropOnSlot: (targetKind: ContainerKind, targetIndex: number) => void;
-  onQuickAction?: () => void;
-}
-
-const SlotCell: React.FC<SlotCellProps> = ({
-  kind,
-  index,
-  stack,
-  badgeText,
-  highlighted = false,
-  onHoverStack,
-  onDragStartSlot,
-  onDropOnSlot,
-  onQuickAction,
-}) => {
-  const [dragOver, setDragOver] = useState(false);
-  const def = stack ? ITEMS[stack.itemId] : null;
-
-  return (
-    <button
-      type="button"
-      data-ui-interactive="true"
-      data-testid={`slot-${kind}-${index}`}
-      draggable={Boolean(stack)}
-      onDragStart={(e) => {
-        if (!stack) return;
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', `${kind}:${index}`);
-        onDragStartSlot({ kind, index });
-      }}
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        if (!dragOver) setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOver(false);
-        onDropOnSlot(kind, index);
-      }}
-      onMouseEnter={() => onHoverStack(stack)}
-      onFocus={() => onHoverStack(stack)}
-      onClick={(e) => {
-        e.currentTarget.blur();
-        if (onQuickAction && stack) {
-          onQuickAction();
-        }
-      }}
-      aria-label={def && stack ? `${def.name} x${stack.count}` : `Empty ${kind} slot ${index + 1}`}
-      title={def && stack ? `${def.name} (${stack.count}) — ${def.description}` : 'Empty slot'}
-      className={`relative w-[54px] h-[54px] rounded-xl border-2 flex items-center justify-center transition-colors cursor-pointer ${
-        dragOver
-          ? 'border-[#7ee081] bg-[#466335]'
-          : highlighted
-            ? 'border-[#f7c948] bg-[#523721]'
-            : 'border-[#7a583a] bg-[#3a2618] hover:bg-[#49301e]'
-      }`}
-    >
-      {badgeText && (
-        <span className="absolute top-0.5 left-1.5 text-[10px] font-extrabold text-[#e6c484]/75 leading-none tabular-nums">
-          {badgeText}
-        </span>
-      )}
-      {stack && <ItemIcon kind={stack.itemId} className="w-8 h-8" />}
-      {stack && stack.count > 1 && (
-        <span className="absolute bottom-0.5 right-1 px-1 rounded bg-[#1d120a]/90 text-[#fff6df] text-[10px] font-extrabold leading-tight tabular-nums">
-          {stack.count}
-        </span>
-      )}
-    </button>
-  );
-};
-
 export const GameModals: React.FC<GameModalsProps> = ({
   onHireFarmHand,
   hud,
   onClose,
-  onMoveSlot,
-  onQuickTransfer,
+  organize,equip,
   onSelectSeedCrop,
   onBuySeed,
   onConfirmLandBuy,
@@ -183,7 +99,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSellVehicle,
   onBuyAttachment,
   onBuyJerryCan,
-  onBuildGarage,
+  onCounterItem,onService,onRoomView,onBuildGarage,
   onBuyAnimal,
   onSellAnimal,
   onStartStructurePlacement,
@@ -195,20 +111,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onBuyBuildingSupply,
   onCraftRecipe,
 }) => {
-  const [dragging, setDragging] = useState<DragPayload | null>(null);
-  const [inspected, setInspected] = useState<ItemStack | null>(null);
   const [dealerTab, setDealerTab] = useState<'vehicles' | 'attachments' | 'fleet'>('vehicles');
   const [selection,setSelection]=useState<Record<string,number>>({});
   const [pig,setPig]=useState(0);
   const [sheep,setSheep]=useState(0);
   const [cattle,setCattle]=useState(0);
+  const availableAnimals=ANIMAL_IDS.filter(s=>!hud.animalStore||(s==='dog')===(hud.animalStore==='pets'));
   const [animalTab, setAnimalTab] = useState<'livestock' | 'buildings' | 'supplies'>('livestock');
   const [craftTab, setCraftTab] = useState<'all' | 'sawmill' | 'stonecutter'>('all');
   const [renameDraft, setRenameDraft] = useState('');
 
   useEffect(() => {
-    setDragging(null);
-    setInspected(null);
     if (hud.activeModal === 'rename_animal') {
       setRenameDraft(hud.activeRenameAnimalName);
     } else if (hud.activeModal === 'crafting') {
@@ -216,44 +129,33 @@ export const GameModals: React.FC<GameModalsProps> = ({
     }
   }, [hud.activeModal, hud.activeRenameAnimalId, hud.activeRenameAnimalName, hud.craftingStationKind]);
 
+  useEffect(()=>{if(hud.activeModal==='animals')setAnimalTab('livestock')},[hud.activeModal,hud.animalStore]);
   if (hud.mode !== 'playing' || !hud.activeModal) return null;
   if (hud.activeModal === 'cottage') return (
-    <div className="fixed right-2 top-2 z-40 flex gap-2">
-      <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">{hud.roomHint}</span>
+    <div className="fixed left-2 right-2 top-2 z-40 flex justify-center items-start gap-2">
+      {!!hud.counterGoods?.length&&<div className="fixed bottom-10 max-w-[95vw] flex flex-wrap justify-center gap-2 storybook-panel rounded-xl text-sm font-bold p-2 text-[#553821]" data-ui-interactive="true">
+        {hud.counterGoods.map(g=><button key={g.id} className="p-2 rounded-lg bg-[#f3dfbb] hover:brightness-105" onClick={()=>onCounterItem(g.id)}>{g.name} · ${g.price}</button>)}
+      </div>}
+      {hud.garageOptions&&<div className="fixed bottom-12 storybook-panel rounded-xl p-3 flex gap-3 font-bold text-[#553821]" data-ui-interactive="true">
+        {hud.garageOptions.name}
+        <button disabled={!hud.garageOptions.repair} onClick={()=>onService('repair')}>{hud.garageOptions.repair?'Repair $'+hud.garageOptions.repair:'Fully serviced'}</button>
+        <button disabled={hud.garageOptions.wheels} onClick={()=>onService('wheels')}>{hud.garageOptions.wheels?'Road wheels installed':'Road wheels $120 · +18% braking'}</button>
+      </div>}
+      <button data-ui-interactive="true" className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]" onClick={onRoomView}>{hud.indoorView==='first_person'?'First person · F5':hud.indoorView==='third_person'?'Third person · F5':'Top view · F5'}</button>
+      <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">{hud.indoorView==='overhead'?'Right-drag to turn · ':'Mouse to look · '}{hud.roomHint}</span>
       <button data-ui-interactive="true" title="Walk with WASD or arrows. Walk into the door to leave."
-        className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821] hover:brightness-110" onClick={onClose}>Exit · Esc</button>
+        className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821] hover:brightness-110 shrink-0" onClick={onClose}>Exit · Esc</button>
     </div>
   );
 
-  const handleDrop = (targetKind: ContainerKind, targetIndex: number) => {
-    if (!dragging) return;
-    onMoveSlot(dragging.kind, dragging.index, targetKind, targetIndex);
-    setDragging(null);
-  };
-
-  // Compute owned seed counts for the seed selector
-  const ownedSeeds: { cropId: CropId; count: number }[] = [];
-  for (const cropId of CROP_IDS) {
-    const seedId = CROPS[cropId].seedItemId;
-    let total = 0;
-    for (const s of hud.slots) {
-      if (s && s.itemId === seedId) total += s.count;
-    }
-    if (total > 0) ownedSeeds.push({ cropId, count: total });
+  const kind=hud.activeModal;
+  if(kind==='inventory'||kind==='chest'||kind==='shipping'||kind==='trailer'){
+    return <Backpack key={kind} kind={kind} hud={hud} organize={organize} equip={equip} seed={onSelectSeedCrop} close={onClose}/>;
   }
-
-  // Compute pending value in Shipping Box
-  let pendingShipValue = 0;
-  for (const s of hud.shippingSlots) {
-    if (s) pendingShipValue += ITEMS[s.itemId].sellPrice * s.count;
-  }
-
-  const inspectedDef = inspected ? ITEMS[inspected.itemId] : null;
 
   return (
     <div
       role="dialog"
-      aria-label={hud.activeModal === "inventory" ? "Ranch Backpack" : undefined}
       aria-modal="true"
       data-ui-interactive="true"
       data-testid={`modal-${hud.activeModal}`}
@@ -281,304 +183,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
           <button className="font-bold py-2 w-full rounded-xl bg-[#754f30] text-white" onClick={onClose}>Done</button>
         </section>
       )}
-      {/* 1. INVENTORY MODAL (9 Hotbar + 27 Backpack = 36 slots) */}
-      {hud.activeModal === 'inventory' && (
-        <div onDragEnd={() => setDragging(null)} className="ranch-pack w-full max-w-[530px] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
-          <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[#e6c484]/25">
-            <div className="flex items-center gap-2.5">
-              <Package className="w-5 h-5 text-[#f7c948]" />
-              <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df]">
-                Ranch Backpack
-              </h2>
-              <span className="hidden sm:inline text-xs font-bold text-[#d7ba8c]">Drag & drop to organize</span>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Inventory"
-              className="w-9 h-9 rounded-xl border border-[#e6c484]/40 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Seed Selector Strip */}
-          {ownedSeeds.length > 0 && (
-            <div className="mb-3 p-2.5 rounded-2xl bg-[#24170e] border border-[#e6c484]/25 flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#e6c484]">
-                Active Seed Type
-              </span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {ownedSeeds.map(({ cropId, count }) => {
-                  const active = hud.selectedSeedId === cropId;
-                  return (
-                    <button
-                      key={cropId}
-                      type="button"
-                      onClick={() => onSelectSeedCrop(cropId)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[#f7c948] bg-[#5a3d22] text-[#fff6df]'
-                          : 'border-[#7a583a] bg-[#382517] hover:bg-[#49301e] text-[#e8d5b5]'
-                      }`}
-                    >
-                      <ItemIcon kind={CROPS[cropId].seedItemId} className="w-4 h-4" />
-                      <span>{CROPS[cropId].name}</span>
-                      <span className="text-[#f7c948] tabular-nums">x{count}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Backpack (27 slots: indices 9..35) */}
-          <div className="mb-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484] mb-1.5">
-              Backpack (27 Slots)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.slots.slice(9, 36).map((stack, offset) => (
-                <SlotCell
-                  key={offset + 9}
-                  kind="inventory"
-                  index={offset + 9}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Hotbar (9 slots: indices 0..8) */}
-          <div className="mb-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#f7c948] mb-1.5">
-              Hotbar (Keys 1–9)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.slots.slice(0, 9).map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="inventory"
-                  index={idx}
-                  stack={stack}
-                  badgeText={String(idx + 1)}
-                  highlighted={idx === hud.selectedSlot}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Item Inspector Footer */}
-          <div className="h-[66px] overflow-auto px-3.5 py-2 rounded-xl bg-[#22160d] border border-[#e6c484]/25 flex items-center justify-between gap-3">
-            {inspectedDef && inspected ? (
-              <>
-                <div className="flex items-center gap-2.5">
-                  <ItemIcon kind={inspected.itemId} className="w-7 h-7 shrink-0" />
-                  <div>
-                    <div className="text-sm font-bold text-[#fff6df] leading-tight">
-                      {inspectedDef.name}{' '}
-                      <span className="text-xs font-semibold text-[#d7ba8c]">x{inspected.count}</span>
-                    </div>
-                    <div className="text-xs text-[#cbb593]">{inspectedDef.description}</div>
-                  </div>
-                </div>
-                {inspectedDef.sellPrice > 0 && (
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#f7c948] shrink-0">
-                    <CashIcon className="w-4 h-4 text-[10px]" />
-                    <span>{inspectedDef.sellPrice} each</span>
-                  </div>
-                )}
-              </>
-            ) : (
-              <span className="text-xs text-[#bfa783]">
-                Hover any item to inspect · Drag between slots to rearrange · Press I or Esc to close
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 2. STORAGE CHEST MODAL (18 Chest + 36 Player) */}
-      {hud.activeModal === 'chest' && (
-        <div className="w-full max-w-[600px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
-          <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[#e6c484]/25">
-            <div className="flex items-center gap-2.5">
-              <Package className="w-5 h-5 text-[#f7c948]" />
-              <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df]">
-                Storage Chest
-              </h2>
-              <span className="text-xs font-bold text-[#d7ba8c]">Click or drag to transfer</span>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Storage Chest"
-              className="w-9 h-9 rounded-xl border border-[#e6c484]/40 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          <div className="mb-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#f7c948] mb-1.5">
-              Chest Storage (18 Slots)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.chestSlots.map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="chest"
-                  index={idx}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('chest', idx, 'inventory')}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="mb-2">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484] mb-1.5">
-              Your Inventory (Click item to store)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5 mb-2">
-              {hud.slots.slice(0, 9).map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="inventory"
-                  index={idx}
-                  stack={stack}
-                  badgeText={String(idx + 1)}
-                  highlighted={idx === hud.selectedSlot}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', idx, 'chest')}
-                />
-              ))}
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.slots.slice(9, 36).map((stack, offset) => (
-                <SlotCell
-                  key={offset + 9}
-                  kind="inventory"
-                  index={offset + 9}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', offset + 9, 'chest')}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 3. SHIPPING BOX MODAL (18 Shipping + 36 Player) */}
-      {hud.activeModal === 'shipping' && (
-        <div className="w-full max-w-[600px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
-          <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[#e6c484]/25">
-            <div>
-              <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df] leading-tight">
-                Wooden Shipping Box
-              </h2>
-              <p className="text-xs text-[#d7ba8c] font-semibold">
-                Items inside are sold automatically every morning at 6:00 AM.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="px-3 py-1.5 rounded-xl bg-[#22160d] border border-[#f7c948]/55 flex items-center gap-1.5">
-                <CashIcon className="w-5 h-5 text-[11px]" />
-                <div className="leading-none">
-                  <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#e6c484]">
-                    Pending
-                  </div>
-                  <div
-                    data-testid="shipping-pending-total"
-                    className="font-['Fredoka'] text-base font-bold text-[#ffe38e] tabular-nums"
-                  >
-                    {pendingShipValue}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close Shipping Box"
-                className="w-9 h-9 rounded-xl border border-[#e6c484]/40 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="mb-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#f7c948] mb-1.5">
-              Queued for Morning Sale (Click to take back)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.shippingSlots.map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="shipping"
-                  index={idx}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('shipping', idx, 'inventory')}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484] mb-1.5">
-              Your Inventory (Click crops or drag up to ship)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5 mb-2">
-              {hud.slots.slice(0, 9).map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="inventory"
-                  index={idx}
-                  stack={stack}
-                  badgeText={String(idx + 1)}
-                  highlighted={idx === hud.selectedSlot}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', idx, 'shipping')}
-                />
-              ))}
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.slots.slice(9, 36).map((stack, offset) => (
-                <SlotCell
-                  key={offset + 9}
-                  kind="inventory"
-                  index={offset + 9}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', offset + 9, 'shipping')}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 4. SEED SHOP MODAL */}
       {hud.activeModal === 'shop' && (
         <div className="w-full max-w-[660px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
@@ -1145,88 +749,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
       )}
 
       {/* 8. VEHICLE / TRAILER CARGO INVENTORY MODAL */}
-      {hud.activeModal === 'trailer' && (
-        <div className="w-full max-w-[600px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.72)]">
-          <div className="flex items-center justify-between mb-3 pb-2.5 border-b border-[#e6c484]/25">
-            <div className="flex items-center gap-2.5">
-              <Truck className="w-5 h-5 text-[#f7c948]" />
-              <div>
-                <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df] leading-none">
-                  {hud.trailerModalTitle}
-                </h2>
-                <span className="text-xs font-bold text-[#d7ba8c]">
-                  Click or drag crops and supplies to load/unload
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Vehicle Cargo"
-              className="w-9 h-9 rounded-xl border border-[#e6c484]/40 bg-[#462f1e] hover:bg-[#5c3e27] flex items-center justify-center text-[#fff5df] cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          <div className="mb-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#f7c948] mb-1.5">
-              Vehicle Cargo ({hud.trailerSlots.length} Slots — Click to take)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.trailerSlots.map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="trailer"
-                  index={idx}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('trailer', idx, 'inventory')}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#e6c484] mb-1.5">
-              Your Inventory (Click item to load)
-            </div>
-            <div className="grid grid-cols-9 gap-1.5 mb-2">
-              {hud.slots.slice(0, 9).map((stack, idx) => (
-                <SlotCell
-                  key={idx}
-                  kind="inventory"
-                  index={idx}
-                  stack={stack}
-                  badgeText={String(idx + 1)}
-                  highlighted={idx === hud.selectedSlot}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', idx, 'trailer')}
-                />
-              ))}
-            </div>
-            <div className="grid grid-cols-9 gap-1.5">
-              {hud.slots.slice(9, 36).map((stack, offset) => (
-                <SlotCell
-                  key={offset + 9}
-                  kind="inventory"
-                  index={offset + 9}
-                  stack={stack}
-                  onHoverStack={setInspected}
-                  onDragStartSlot={setDragging}
-                  onDropOnSlot={handleDrop}
-                  onQuickAction={() => onQuickTransfer('inventory', offset + 9, 'trailer')}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 9. STAGE 5: ANIMAL MARKET MODAL (Livestock, Buildings & Pens, Feed & Care) */}
       {hud.activeModal === 'animals' && (
         <div className="w-full max-w-[760px] rounded-3xl border-2 border-[#e6c484] bg-[#2d1e13] text-[#fff6e5] p-5 shadow-[0_22px_54px_rgba(12,6,2,0.75)]">
@@ -1235,10 +757,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
               <Heart className="w-6 h-6 text-[#f7c948]" />
               <div>
                 <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df] leading-none">
-                  Sunmeadow Animal Market
+                  {hud.animalStore==='pets'?'Paws & Whiskers':hud.animalStore==='livestock'?'Livestock Mart':'Sunmeadow Animal Market'}
                 </h2>
                 <p className="text-xs text-[#d7ba8c] font-semibold mt-0.5">
-                  Level {hud.level} Rancher · Livestock, Shelters, Pens &amp; Feed
+                  Level {hud.level} Rancher · {hud.animalStore==='pets'?'Companions':'Livestock'} &amp; care
                 </p>
               </div>
             </div>
@@ -1263,7 +785,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           {/* Animal Market Navigation Tabs */}
           <div className="flex items-center gap-2 mb-3.5 flex-wrap">
             {[
-              { id: 'livestock' as const, label: `Livestock (${ANIMAL_IDS.length})` },
+              { id: 'livestock' as const, label: `${hud.animalStore==='pets'?'Pets':'Livestock'} (${availableAnimals.length})` },
               { id: 'buildings' as const, label: 'Buildings & Pens' },
               { id: 'supplies' as const, label: 'Feed & Care' },
             ].map((t) => (
@@ -1286,7 +808,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           {/* TAB 1: LIVESTOCK */}
           {animalTab === 'livestock' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1">
-              {ANIMAL_IDS.map((species) => {
+              {availableAnimals.map((species) => {
                 const spec = ANIMALS[species];
                 const chosen=selection[species]??0;
                 const male=chosen>=3&&species!=='dog';

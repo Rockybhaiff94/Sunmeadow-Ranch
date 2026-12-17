@@ -29,8 +29,8 @@ export type KeybindAction =
   | 'inventory'
   | 'ranchBook'
   | 'landMap'
-  | 'cameraRotLeft'
-  | 'cameraRotRight'
+
+
   | 'cameraCycle'
   | 'cameraCycleBack'
   | 'modelViewer'
@@ -53,8 +53,8 @@ export const KEYBIND_LIST: readonly KeybindMeta[] = [
   { action: 'moveLeft', label: 'Move Left / Steer Left', group: 'Movement', defaultCode: 'KeyA' },
   { action: 'moveRight', label: 'Move Right / Steer Right', group: 'Movement', defaultCode: 'KeyD' },
   { action: 'run', label: 'Sprint / Boost', group: 'Movement', defaultCode: 'ShiftLeft' },
-  { action: 'cameraRotLeft', label: 'Rotate Camera Left', group: 'Camera', defaultCode: 'KeyZ' },
-  { action: 'cameraRotRight', label: 'Rotate Camera Right', group: 'Camera', defaultCode: 'KeyC' },
+
+
   { action: 'cameraCycle', label: 'Next Camera View', group: 'Camera', defaultCode: 'F4' },
   { action: 'cameraCycleBack', label: 'Previous Camera View', group: 'Camera', defaultCode: 'F5' },
   { action: 'interact', label: 'Interact / Gate / Pet', group: 'Actions', defaultCode: 'KeyE' },
@@ -341,7 +341,7 @@ export function sanitizeSettings(raw: unknown): GameSettings {
         keybinds[item.action] = candidate;
       }
     }
-    // Migrate v7 drop=KeyZ to KeyX so Z/C camera rotation stays conflict-free
+    // Migrate v7 drop=KeyZ to KeyX
     if ((p.version ?? 7) < 8 && keybinds.drop === 'KeyZ') {
       keybinds.drop = 'KeyX';
     }

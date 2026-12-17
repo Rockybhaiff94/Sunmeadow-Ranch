@@ -1396,9 +1396,9 @@ export class RanchWorld {
     // Keep the charming berry bushes, flower bushes, ferns, and driveway lamp posts here!
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * Math.PI * 2;
-      const baseR = getOrganicRanchRadius(angle, 45.0);
+      const baseR = getOrganicRanchRadius(angle, 38);
       const bx = Math.cos(angle) * baseR;
-      const bz = Math.sin(angle) * baseR;
+      const bz = 8 + Math.sin(angle) * baseR;
       if (bz > RANCH_GATE_Z - 7 && Math.abs(bx) < 10.5) continue;
       const bush =
         i % 3 === 0

@@ -523,6 +523,10 @@ export interface HudSnapshot {
   mode: GameMode;
   activeModal: ActiveModal;
   roomHint?: string;
+  counterGoods?:{id:ItemId,name:string,price:number}[];
+  indoorView?:'overhead'|'first_person'|'third_person';
+  garageOptions?:{name:string,repair:number,wheels:boolean};
+  animalStore?:'pets'|'livestock';
   farmJobs: import('./farmHands').FarmJob[];
   coins: number;
   coinDelta: number;

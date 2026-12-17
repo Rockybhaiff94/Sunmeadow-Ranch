@@ -196,15 +196,16 @@ test('36-slot inventory starter kit, stacking, drag-and-drop swap/merge, and dro
   assert.equal(inv.getSlot(4)?.itemId, 'axe');
   assert.equal(inv.getSlot(5)?.itemId, 'pickaxe');
 
+  assert.equal(inv.getSlot(6)?.itemId, 'shovel');
   // Stack merging & drag-and-drop transfer between containers
   const chest = new SlotContainer(18);
   inv.addItem('crop_wheat', 4);
   inv.addItem('crop_wheat', 3);
-  assert.equal(inv.getSlot(6)?.count, 7);
+  assert.equal(inv.getSlot(7)?.count, 7);
 
   // Move crop_wheat stack into chest slot 0
-  assert.equal(transferOrSwapSlots(inv, 6, chest, 0), true);
-  assert.equal(inv.getSlot(6), null);
+  assert.equal(transferOrSwapSlots(inv, 7, chest, 0), true);
+  assert.equal(inv.getSlot(7), null);
   assert.equal(chest.getSlot(0)?.count, 7);
 
   // Drop 1 seed from selected slot 3

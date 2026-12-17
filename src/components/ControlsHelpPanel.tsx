@@ -26,20 +26,20 @@ export const ControlsHelpPanel: React.FC<ControlsHelpPanelProps> = ({
         : 'Use tool (Hoe/Shovel/Axe/Pick) & care',
     },
     ...(controls.mouseDragJoystick
-      ? [{ keyLabel: 'Hold RMB + Drag', desc: 'Optional drag joystick movement' }]
+      ? [{ keyLabel: 'Shift + RMB drag', desc: 'Optional drag joystick movement' }]
       : []),
     {
-      keyLabel: 'V',desc:'Switch driving view',
+      keyLabel: 'F5',desc:'Cycle view · Hold + wheel to zoom',
     },
     {
-      keyLabel: `${formatKeyCode(kb.cameraRotLeft)}/${formatKeyCode(kb.cameraRotRight)} · MMB / Alt+Drag`,
-      desc: 'Orbit camera 360° smoothly',
+      keyLabel: `Mouse / RMB drag`,
+      desc: 'Free look / Orbit top view',
     },
     { keyLabel: formatKeyCode(kb.landMap), desc: 'World atlas and ranch land' },
     { keyLabel: formatKeyCode(kb.buildMenu), desc: 'Build · Farm plots, fences and roads' },
-    { keyLabel: `${formatKeyCode(kb.interact)} (or 2×${formatKeyCode(kb.interact)})`, desc: 'Shops / Gates / Villagers / Pet' },
+    { keyLabel: `${formatKeyCode(kb.interact)} (or 2×${formatKeyCode(kb.interact)})`, desc: 'Use stations / Shops / Talk' },
     {
-      keyLabel: `${formatKeyCode(kb.ranchBook)} / ${formatKeyCode(kb.inventory)}`,
+      keyLabel: `${formatKeyCode(kb.ranchBook)} / ${formatKeyCode(kb.inventory)} or Tab`,
       desc: 'Ranch Book / 36-slot backpack',
     },
     { keyLabel: `${formatKeyCode(kb.vehicle)} / Hold ${formatKeyCode(kb.vehicle)}`, desc: 'Flashlight / Hold 0.6s to board or exit' },
@@ -51,7 +51,7 @@ export const ControlsHelpPanel: React.FC<ControlsHelpPanelProps> = ({
       keyLabel: `${formatKeyCode(kb.horn)} / ${formatKeyCode(kb.attach)} / ${formatKeyCode(kb.raiseLower)}`,
       desc: 'Horn / Hitch / Lift attachment',
     },
-    { keyLabel: '1–9 / Wheel', desc: 'Select hotbar / Zoom camera' },
+    { keyLabel: '1–9 / Wheel', desc: 'Select hotbar slot' },
     { keyLabel: 'F3 / F6 / `', desc: 'Debug / 3D Model Viewer / Console' },
   ];
 

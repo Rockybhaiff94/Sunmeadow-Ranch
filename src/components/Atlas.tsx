@@ -1,7 +1,7 @@
 import {useRef,useState,useEffect,type ReactNode} from 'react'
 import {WORLD_REGIONS as regions,POI,BRIDGES,biome,road,river,width,RANCH_STOP,type Marker,type Point} from '../game/regions'
 import {getCityRoadCenterX} from '../game/terrain'
-import {CITY_BUILDINGS as buildings,CITY_STREETS,CITY_STOP} from '../game/city'
+import {category,CITY_BUILDINGS as buildings,CITY_STREETS,CITY_STOP} from '../game/city'
 import type {RanchGame} from '../game/game'
 import './atlas.css'
 const highway=Array.from({length:65},(_,i)=>{const z=43+i*4;return [z<98?getCityRoadCenterX(z):road(z),z]})
@@ -12,7 +12,7 @@ const highwayPath=path(highway),riverPath=path(channel)+'Z'
 const symbols:Record<string,string>={Fishing:'≈',Home:'⌂',Bridge:'═',Landmark:'★',Resource:'✿',Vehicle:'▰',Shop:'◆',Fuel:'F',Dealer:'D',Pet:'♞',Bank:'$',Transit:'B',Civic:'▥'}
 const sites:Marker[]=[{x:0,z:-4,name:'Sunmeadow Ranch',kind:'Home',description:'Farmhouse & fields'},...BRIDGES,
  ...[RANCH_STOP,CITY_STOP].map((p,i)=>({...p,name:i?'Bellwater station':'Ranch stop',kind:'Transit',description:'Bellwater Express · Visit town to unlock'})),
- ...buildings.map(b=>({x:b.doorX,z:b.doorZ,name:b.name,description:b.district+' · '+b.hours+' · Interior coming soon',kind:b.id==='bank'?'Bank':b.id==='pet_shop'?'Pet':b.service==='fuel'?'Fuel':b.service==='dealer'?'Dealer':b.district==='Market Street'||b.service?'Shop':'Civic'}))]
+ ...buildings.map(b=>({x:b.doorX,z:b.doorZ,name:b.name,description:category(b.id)+' · '+b.district+' · '+b.hours+' · Walk inside',kind:b.id==='bank'?'Bank':b.id==='pet_shop'?'Pet':b.service==='fuel'?'Fuel':b.service==='dealer'?'Dealer':b.district==='Market Street'||b.service?'Shop':'Civic'}))]
 import {world,city,units,moveView} from './atlasView'
 export function MapOptions({game}:{game:RanchGame}){
  const s=game.travel

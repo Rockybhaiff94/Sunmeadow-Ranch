@@ -79,6 +79,7 @@ export class CameraController {
   private blendDuration: number = CONFIG.camera.transitionDurationSec;
   private blendFromPos = new THREE.Vector3();
   private blendFromLook = new THREE.Vector3();
+  private firstPersonZoom = 0;
   private blendFromFov: number = CONFIG.camera.overheadFov;
   private currentLookAt = new THREE.Vector3(0, 1.1, 2.5);
 
@@ -357,6 +358,8 @@ export class CameraController {
           CONFIG.camera.thirdPersonMinDistance,
           CONFIG.camera.thirdPersonMaxDistance
         );
+      } else {
+        this.firstPersonZoom = THREE.MathUtils.clamp(this.firstPersonZoom + ctx.wheelDelta * 4 * zoomMult, -35, 20);
       }
     }
 
@@ -468,7 +471,7 @@ export class CameraController {
       );
     } else {
       // First-person view at eye height
-      targetFov = THREE.MathUtils.clamp(this.settings.fov + 8, 55, 90);
+      targetFov = THREE.MathUtils.clamp(this.settings.fov + 8 + this.firstPersonZoom, 30, 95);
       if (ctx.targetSpeed > 0.35 && !ctx.isDriving) {
         this.walkBobPhase += dt * (ctx.targetSpeed * 1.65);
       }

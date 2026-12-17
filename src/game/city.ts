@@ -1,3 +1,4 @@
+import {NpcAgent} from './npc';
 import * as T from 'three';
 import type { MaterialLibrary } from './materials';
 import type { Collider } from './config';
@@ -31,7 +32,7 @@ function row(district:string, street:number, face:number, start:number, entries:
     const hours=['police','fire_station','clinic','fuel_station'].includes(id)?'24 hours':
       district==='Rosebank'?'08:00–18:00':district==='Market Street'?'07:00–20:00':'08:00–17:00';
     CITY_BUILDINGS.push({id,name,icon,district,type:id,x,z,face,width,depth,
-      doorX:x,doorZ:z+face*(depth/2+0.9),hours,service:services[id],movedToCity:!!services[id],interiorId:['Market Street','Motor Row','Willow Pens'].includes(district)?id:null});
+      doorX:x,doorZ:z+face*(depth/2+0.9),hours,service:services[id],movedToCity:!!services[id],interiorId:id});
   });
 }
 row('Motor Row',330,-1,-45,['tyres|Wheelwright Tyres|◎','garage|Hearth Garage|⚙','vehicle_dealer|Bell Motors|◆']);
@@ -59,11 +60,41 @@ row('Leisure',450,-1,75,['playground|Willow Park|♣']);
 row('Quayside',560,1,-45,['harbour|Boat House|⚓']);
 row('Quayside',560,1,15,['station|Cart Station|♞']);
 
+row('Market Street',450,1,75,['burger_shop|Briar Burgers|★']);
+
 const ink=0x453837, oak=0x935936, cream=0xffefc9, brass=0xe9a746, teal=0x306461;
+// Retain each original street address so other buildings and saved positions stay put.
+export const mergers:Record<string,string>={
+  tyres:'garage',tractor_dealer:'vehicle_dealer',feed_store:'farm_supply',
+  grocer:'supermarket',butcher:'supermarket',food_store:'supermarket',general_store:'supermarket',
+  cafe:'restaurant',pizza:'restaurant',burger_shop:'restaurant',ice_cream:'bakery',
+  lumber_yard:'sawmill',freight:'warehouse'
+};
+export function category(id:string){
+  const groups:Record<string,string[]>={
+    'Motoring':['garage','vehicle_dealer','fuel_station'],
+    'Animals & farming':['pet_shop','animal_market','vet','farm_supply','grain_mill'],
+    'Food':['supermarket','restaurant','bakery'],
+    'Retail':['hardware','bookshop','clothing','florist'],
+    'Homes':['villa','bungalow','apartments','cottage'],
+    'Industry':['sawmill','warehouse','recycling'],
+    'Travel':['station','harbour'],
+    'Leisure':['cinema','campsite','sports_field','playground','community_hall']
+  };
+  return Object.keys(groups).find(group=>groups[group].includes(id))??'Public services';
+}
+export const greens=CITY_BUILDINGS.filter(b=>mergers[b.id]);
+const gardens=[...greens,{x:-15,z:495,face:1},{x:45,z:525,face:-1},{x:45,z:545,face:1}];
+const namesById:Record<string,string>={garage:'Hearth Garage & Tyres',vehicle_dealer:'Bell Motors & Tractors',
+  supermarket:'Fresh Basket Market',restaurant:'Riverside Diner',bakery:'Bakery & Scoops',
+  farm_supply:'Seed & Feed',sawmill:'Pine Mill & Timber',warehouse:'Freight Warehouse'};
+for(const b of CITY_BUILDINGS)b.name=namesById[b.id]??b.name;
+for(const b of greens)CITY_BUILDINGS.splice(CITY_BUILDINGS.indexOf(b),1);
+
 const coats=[0xad4433,0x548aa3,0xd78145,0x558670,0x905576,0x526188,0xc76c6b];
 const walls=[0xefd5a8,0xf4dcbb,0xdea37a,0xecd1bb,0xadc8b1,0xe1b894];
 const roofs=[0x9e4934,0x4b6674,0x53796c,0xb56146];
-type Traveller = { model:T.Group; route:'car'|'walk'; start:number; x:number; z:number; speed:number; span:number; legs:T.Mesh[] };
+type Traveller = { model:T.Group; start:number; x:number; z:number; speed:number; span:number };
 
 // Bake primitive models into spatial batches. Each prefab is authored in local, door-forward coordinates.
 class StreetKit {
@@ -162,14 +193,18 @@ class StreetKit {
   }
 }
 
+export function facade(i:number){
+  return {accent:coats[i%coats.length],roof:roofs[Math.floor(i/2)%4],wall:walls[i%walls.length]};
+}
+
 function building(k:StreetKit,b:CityBuilding,i:number) {
   const {id,width:w,depth:d}=b;
   const h=id==='apartments'?9.6:id==='town_hall'||id==='cinema'?7:i%3===0?5.8:4.5;
-  const accent=coats[i%coats.length],roof=roofs[Math.floor(i/2)%4],front=d/2;
+  const {accent,roof,wall}=facade(i),front=d/2;
   const glass=k.mats.windowGlow;
   k.at(b.x,b.z,b.face);
   k.solid(0,0,w,d,id);
-  k.box(0,h/2,0,w,h,d,walls[i%walls.length]);
+  k.box(0,h/2,0,w,h,d,wall);
   k.box(0,.21,0,w+.14,.42,d+.12,0x987f6a);
   k.box(0,h-.15,0,w+.37,.32,d+.36,cream);
   if(i%3===1||id==='clock_tower'){
@@ -270,6 +305,19 @@ function building(k:StreetKit,b:CityBuilding,i:number) {
 }
 
 function civic(k:StreetKit){
+  k.at();
+  for(const [i,g] of gardens.entries()){
+    const {x,z}=g;
+    k.box(x,.023,z,11,.065,8,0x89ae54);
+    k.box(x,.062,z,2,.032,8,0xdcb875);
+    for(const s of [-1,1]){
+      k.tree(x+4*s,z-2*g.face,.79+(i%3)*.1);
+      k.box(x+3*s,.49,z+g.face,2,.23,.82,oak);
+      k.box(x+3*s,.77,z+g.face*.66,2,.69,.15,oak);
+      k.solid(x+3*s,z+g.face,2,.95);
+      for(let j=0;j<5;j++)k.fruit(x+s*(1.8+j*.52),.24,z+g.face*3,.18,j%2?brass:coats[i%7]);
+    }
+  }
   const lamp=k.mats.lanternGlow;
   k.at();
   for(const r of CITY_STREETS)k.box(r.x,.008,r.z,r.w,.056,r.d,0x807d79);
@@ -380,16 +428,15 @@ export class City {
 
   private populate(){
     const m=this.mats;
-    for(let i=0;i<18;i++){
-      const model=new T.Group(),legs:T.Mesh[]=[];
+    // One vehicle per road prevents passing through slower traffic on a shared lane.
+    for(let i=0;i<routes.length;i++){
+      const model=new T.Group();
       const add=(x:number,y:number,z:number,w:number,h:number,d:number,color:number)=>{
         const mesh=new T.Mesh(m.geo.box(w,h,d),m.getFlatMaterial(color));
         mesh.position.set(x,y,z);mesh.castShadow=true;model.add(mesh);return mesh;
       };
       const c=coats[i%coats.length];
-      let route:Traveller['route']='walk',x=-52+(i%4)*60,z=395.5+Math.floor(i/4)*60,speed=1.2+(i%3)*.15,span=43;
-      if(i<6){
-        route='car';x=routes[i%5]+2;z=338;speed=6+i*.54;span=211;
+      const x=routes[i]+2,z=335,speed=i===2?5.7:6+i*.54,span=219;
         const bus=i===2,van=i===1||i===4,l=bus?8:van?5:4;
         model.name=bus?'Bellwater Bus':van?'Parcel van':'Town car';
         add(0,.85,0,2.08,.98,l,c);
@@ -404,31 +451,58 @@ export class City {
           }
           if(bus)for(let j=-3;j<=3;j++)add(s,1.76,j,.14,1.23,.12,brass);
         }
-      }else{
-        model.name='Resident';
-        x=-112+((i-6)%4)*60;z=395.35+Math.floor((i-6)/4)*60;
-        for(const s of [-1,1]){
-          legs.push(add(.116*s,.39,0,.178,.67,.22,0x414867));
-          add(.292*s,1,0,.12,.54,.21,c);
-        }
-        add(0,1,0,.47,.64,.34,c);add(0,1.52,0,.41,.42,.39,i%2?0xdc9463:0x995b42);
-        add(0,1.72,-.045,.46,.18,.44,i%3?ink:brass);
-        if(i%2)add(0,1.72,.16,.56,.09,.32,brass);
-      }
+
       this.group.add(model);
-      this.crowd.push({model,legs,route,start:i*19.31,x,z,speed,span});
+      this.crowd.push({model,start:i*93.31,x,z,speed,span});
     }
   }
 
-  update(dt:number,x:number,z:number,night:number,life:number){
+  private residents:{actor:NpcAgent;activity:string;wait:number}[]=[];
+  private populateResidents(){
+    const names='Lena Kai Otis Nia Hugo Asha Mae Noel Mila Ben Iris Kian Leo Tess Avery Arun Gia Quinn Finn Nova Nico Mei June Luis Nora Jae Milo Eli Bea Eva Tom Zoya Uma Max Mira Ezra'.split(' ');
+    for(const [i,name] of names.entries()){
+      const role=['Gardener','Courier','Student','Painter','Carpenter','Baker','Reader','Musician'][i%8];
+      const actor=new NpcAgent({id:'resident-'+i,name,role,homeX:0,homeZ:0,wanderRadius:0,
+        accessory:(['glasses','cap','sun_hat','bandana'] as const)[Math.floor(i/3)%4],
+        skinIndex:i%4,hatColor:coats[(i+3)%7],hairColor:[ink,oak,brass,0x803426,0xada89a][i%5],
+        shirtColor:coats[i%7],hasApron:role==='Baker',lines:['Hello!']},this.mats,i+131);
+      actor.root.scale.set(.88+(i%5)*.056,role==='Student'?.81:.91+(i%4)*.043,.97);
+      this.group.add(actor.root);this.residents.push({actor,activity:'',wait:0});
+    }
+  }
+
+  greet(x:number,z:number){
+    if(!this.group.visible)return;
+    const r=this.residents.find(({actor:a})=>a.root.visible&&Math.hypot(a.x-x,a.z-z)<2.75);
+    if(!r)return;
+    r.wait=3;
+    return r.actor.name+' · '+r.actor.role+' — '+r.activity;
+  }
+
+  private streetLife(dt:number,x:number,z:number,life:number,minutes:number){
+    if(!life)return this.residents.forEach(r=>r.actor.root.visible=false);
+    if(!this.residents.length)this.populateResidents();
+    for(const [i,r] of this.residents.entries()){
+      const a=r.actor;
+      if(i>=(life===1?25:36)){a.root.visible=false;continue}
+      const point=dailyRoute(i,minutes);
+      r.wait=Math.max(0,r.wait-dt);
+      if(r.wait>0){a.streetPose(dt,a.x,a.z,Math.atan2(x-a.x,z-a.z),false);continue}
+      r.activity=point.activity;
+      a.root.visible=point.awake&&Math.hypot(point.x-x,point.z-z)<65;
+      if(a.root.visible)a.streetPose(dt,point.x,point.z,point.yaw,point.walking);
+    }
+  }
+
+  update(dt:number,x:number,z:number,night:number,life:number,minutes=720){
     this.group.visible=Math.abs(x)<340&&Math.abs(z-450)<340;
     if(!this.group.visible)return;
     this.time+=dt;
+    this.streetLife(dt,x,z,life,minutes);
     for(let i=0;i<this.crowd.length;i++){
       const t=this.crowd[i],ob=t.model;
-      ob.visible=life>0&&(life>1||i%2===0)&&(night<.75||t.route==='car'||i%3===0);
+      ob.visible=life>0&&(life>1||i%2===0)&&(night<.75||i===2);
       if(!ob.visible)continue;
-      if(t.route==='car'){
         // Each zebra crossing includes a yielding interval before the stop line.
         const bend=2*Math.PI,half=t.span+bend;
         const phase=t.start%(half*2),dir=phase<half?1:-1;
@@ -438,19 +512,42 @@ export class City {
         const at=t.z+(dir>0?Math.min(t.span,progress):Math.max(0,t.span-progress))+dir*2*Math.sin(turn);
         let wait=false;
         for(const a of avenues){
-          const distance=(a+6-at)*dir;
+          const distance=(a-at)*dir;
           if(distance>5&&distance<9&&(this.time+a)%8<3)wait=true;
         }
+        if(this.residents.some(({actor:a})=>a.root.visible && Math.abs(a.x-lane)<1.65 &&
+          (a.z-at)*dir>0 && (a.z-at)*dir<7))wait=true;
         if(!wait&&!(Math.abs(lane-x)<2.3&&(z-at)*dir>0&&(z-at)*dir<7))t.start+=dt*t.speed;
         ob.position.set(lane,.05,at);ob.rotation.y=(dir<0?Math.PI:0)-turn;
-      }else{
-        const phase=(t.start+this.time*t.speed)%(t.span*2),dir=phase<t.span?1:-1;
-        ob.position.set(t.x+(dir>0?phase:2*t.span-phase),.1,t.z);
-        ob.rotation.y=dir*Math.PI/2;
-        if(t.legs.length){
-          t.legs[0].rotation.x=Math.sin(phase*5)*.42;t.legs[1].rotation.x=-t.legs[0].rotation.x;
-        }
-      }
+
     }
   }
+}
+
+// Each person has a local shopping street, staggered hours and a midday green.
+// Evaluate the clock directly so crossing a map boundary never resets a routine.
+export function dailyRoute(i:number,minutes:number){
+  const green=gardens[i%gardens.length],face=green.face;
+  const street=green.z+face*15;
+  const lane=street-face*(5.03+(i%3)*.18);
+  const shops=CITY_BUILDINGS.filter(b=>b.z===green.z&&b.face===face);
+  const shop=shops[i%shops.length];
+  const work=shop?.x??green.x+15;
+  const start=340+(i*31)%156,clock=(minutes%1440)-start;
+  const home=work>0?111-i%4:-111+i%4;
+  const other=shops[(i+1)%shops.length]?.x??home;
+  const stroll=green.x+(Math.floor(i/gardens.length)-1)*.63;
+  const route:[number,number,number,string][]=[
+    [0,home,lane,'Off to start my day.'],[155,work,lane,'I’m heading to '+(shop?.name??'the square')+'.'],
+    [225,work,lane,'I’m picking up a few things.'],[340,stroll,lane,'Time for a walk.'],
+    [355,stroll,green.z,'I’m taking a break in the garden.'],[432,stroll,green.z,'The flowers are lovely today.'],
+    [450,stroll,lane,'Back to town for me.'],[600,other,lane,'One more errand before dinner.'],
+    [676,other,lane,'Just enjoying the afternoon.'],[852,home,lane,'I’m heading home.']
+  ];
+  let k=1;
+  while(k<route.length-1&&clock>route[k][0])k++;
+  const [t,ax,az]=route[k-1],[end,bx,bz,activity]=route[k];
+  const f=Math.max(0,Math.min(1,(clock-t)/(end-t)));
+  return {x:ax+(bx-ax)*f,z:az+(bz-az)*f,walking:ax!==bx||az!==bz,
+    yaw:Math.atan2(bx-ax,bz-az),activity,awake:clock>=0&&clock<=852};
 }

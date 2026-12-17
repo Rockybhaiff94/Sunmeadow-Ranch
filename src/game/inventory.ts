@@ -284,3 +284,80 @@ export class InventorySystem extends SlotContainer {
     return this.removeAt(this.selectedSlot, 1);
   }
 }
+export type SortOrder = 'name'|'category'|'quantity'|'value';
+export type SlotRef = {kind:ContainerKind,index:number};
+export type BagCommand =
+  | {action:'sort',kind:ContainerKind,order:SortOrder}
+  | {action:'move'|'half'|'quick',from:SlotRef,expected:ItemStack,to:SlotRef};
+export const categories:Record<string,string>={
+  tool:'Tools',seed:'Seeds',crop:'Crops',product:'Animal products',material:'Materials',
+  resource:'Resources',feed:'Feed',fuel:'Fuel',medicine:'Medicine',attachment:'Attachments'
+};
+const productGroups:Partial<Record<ItemId,string>>={
+  cheese:'Food', bacon:'Food', crate:'Supplies', bucket:'Supplies',
+  birds_nest:'Finds', old_bottle:'Finds', fossil:'Finds'
+};
+export const categoryOf=(id:ItemId)=>productGroups[id]??categories[ITEMS[id].type]??ITEMS[id].type;
+
+// Compact a copy first. Never reorder the player's shortcut keys.
+export function sortStorage(container:SlotContainer,start:number,order:SortOrder){
+  const packed=new SlotContainer(container.length-start);
+  for(const stack of container.slots.slice(start)){
+    if(stack && packed.addItem(stack.itemId,stack.count).remainder)return false;
+  }
+  packed.slots.sort((a,b)=>{
+    if(!a||!b)return Number(!a)-Number(!b);
+    const first=ITEMS[a.itemId],second=ITEMS[b.itemId];
+    const diff=order==='quantity'?b.count-a.count:order==='value'?second.sellPrice-first.sellPrice:
+      order==='category'?categoryOf(a.itemId).localeCompare(categoryOf(b.itemId)):0;
+    return diff||first.name.localeCompare(second.name)||b.count-a.count;
+  });
+  packed.slots.forEach((s,i)=>container.setSlot(i+start,s));
+  return true;
+}
+
+// Commands resolve against live containers. The UI never removes an item on pointer down.
+export function applyBagCommand(bag:InventorySystem,open:ContainerKind,other:SlotContainer,cmd:BagCommand){
+  const resolve=(kind:ContainerKind)=>kind==='inventory'?bag:kind===open?other:null;
+  if(cmd.action==='sort'){
+    const container=resolve(cmd.kind);
+    return container&&sortStorage(container,container===bag?bag.hotbarSize:0,cmd.order)?'Sorted & stacked':'Cannot sort';
+  }
+  const src=resolve(cmd.from.kind),dst=resolve(cmd.to.kind);
+  const i=cmd.from.index,j=cmd.to.index;
+  if(!src||!dst||!Number.isInteger(i))return 'Move cancelled';
+  const stack=src.getSlot(i);
+  if(!stack||stack.itemId!==cmd.expected.itemId||stack.count!==cmd.expected.count)return 'Selection changed';
+  if(cmd.to.kind==='shipping'&&ITEMS[stack.itemId].type==='tool')return 'Tools cannot be shipped';
+  if(cmd.action==='quick'){
+    if(src===dst && src!==bag)return 'Move cancelled';
+    const start=src===dst&&i<bag.hotbarSize?bag.hotbarSize:0;
+    const end=src===dst&&i>=bag.hotbarSize?bag.hotbarSize:dst.length;
+    let remaining=stack.count;
+    for(const fillEmpty of [false,true]){
+      for(let k=start;k<end&&remaining;k++){
+        const target=dst.getSlot(k);
+        if(fillEmpty?!!target:target?.itemId!==stack.itemId)continue;
+        const n=Math.min(remaining,ITEMS[stack.itemId].stackSize-(target?.count??0));
+        if(n>0){dst.setSlot(k,{...stack,count:(target?.count??0)+n});remaining-=n}
+      }
+    }
+    const moved=stack.count-remaining;
+    if(!moved)return 'No room in destination';
+    src.removeAt(i,moved);
+    return remaining?'Moved '+moved+' · destination full':'Moved '+moved;
+  }
+  if(!Number.isInteger(j)||j<0||j>=dst.length||(src===dst&&i===j))return 'Move cancelled';
+  const target=dst.getSlot(j);
+  if(cmd.from.kind==='shipping'&&target&&ITEMS[target.itemId].type==='tool')return 'Tools cannot be shipped';
+  if(cmd.action==='half'){
+    if(stack.count<2||(target&&target.itemId!==stack.itemId))return 'Choose an empty or matching slot';
+    const n=Math.min(Math.floor(stack.count/2),ITEMS[stack.itemId].stackSize-(target?.count??0));
+    if(!n)return 'Stack full';
+    dst.setSlot(j,{...stack,count:(target?.count??0)+n});
+    src.removeAt(i,n);
+    return 'Split off '+n;
+  }
+  if(target?.itemId===stack.itemId&&target.count>=ITEMS[stack.itemId].stackSize)return 'Stack full';
+  return transferOrSwapSlots(src,i,dst,j)?!target?'Moved':target.itemId===stack.itemId?'Stacked':'Swapped':'Move cancelled';
+}

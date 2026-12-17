@@ -32,7 +32,7 @@ test('Stream tiles, check doors, bus arrivals, city service counters and route c
   assert.equal(f.tiles.size,49)
  }
  f.update(.016,0,450,1,s)
- assert.equal(new Set(CITY_BUILDINGS.map(d=>d.id)).size,51)
+ assert.equal(new Set(CITY_BUILDINGS.map(d=>d.id)).size,39)
  for(const b of CITY_BUILDINGS){
   check(b.doorX,b.doorZ,.58)
   if(b.service)check(b.doorX+3.4,b.doorZ+b.face*3.4,.58)

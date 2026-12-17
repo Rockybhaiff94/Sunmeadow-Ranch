@@ -2,7 +2,7 @@ import {Atlas,Navigator,MapOptions} from './components/Atlas'
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONFIG, type BuildToolMode, type CropId, type HudSnapshot, type ItemId } from './game/config';
 import type { AnimalId, StructureTypeId } from './game/animalLogic';
-import type { ContainerKind } from './game/inventory';
+import type { BagCommand } from './game/inventory';
 import type { AttachmentId, VehicleId } from './game/vehiclePhysics';
 import { RanchGame } from './game/game';
 import type { LandPlotId } from './game/landManager';
@@ -237,19 +237,7 @@ export default function App() {
     gameRef.current?.closeModal();
   }, []);
 
-  const handleMoveSlot = useCallback(
-    (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind, toIdx: number) => {
-      gameRef.current?.moveInventorySlot(fromKind, fromIdx, toKind, toIdx);
-    },
-    []
-  );
-
-  const handleQuickTransfer = useCallback(
-    (fromKind: ContainerKind, fromIdx: number, toKind: ContainerKind) => {
-      gameRef.current?.quickTransferSlot(fromKind, fromIdx, toKind);
-    },
-    []
-  );
+  const organize=useCallback((cmd:BagCommand)=>gameRef.current?.organize(cmd)??'Storage closed',[]);
 
   const handleBuySeed = useCallback((cropId: CropId, quantity: number) => {
     gameRef.current?.buySeed(cropId, quantity);
@@ -542,8 +530,8 @@ export default function App() {
         onHireFarmHand={id => gameRef.current?.hireFarmHand(id)}
         hud={hud}
         onClose={handleCloseModal}
-        onMoveSlot={handleMoveSlot}
-        onQuickTransfer={handleQuickTransfer}
+        organize={organize}
+        equip={handleSelectSlot}
         onSelectSeedCrop={handleSelectSeedCrop}
         onBuySeed={handleBuySeed}
         onConfirmLandBuy={handleConfirmLandBuy}
@@ -551,6 +539,9 @@ export default function App() {
         onSellVehicle={handleSellVehicle}
         onBuyAttachment={handleBuyAttachment}
         onBuyJerryCan={handleBuyJerryCan}
+        onCounterItem={id=>gameRef.current?.buyCounterItem(id)}
+        onRoomView={()=>gameRef.current?.switchRoomView()}
+        onService={kind=>gameRef.current?.garageService(kind)}
         onBuildGarage={handleBuildGarage}
         onBuyAnimal={handleBuyAnimal}
         onSellAnimal={handleSellAnimal}
