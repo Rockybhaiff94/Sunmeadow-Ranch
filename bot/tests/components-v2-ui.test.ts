@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handleWorkerFetch } from '../src/workerHttp';
+import { DiscordApiClient } from '../src/discordApi';
 import { handleInteraction } from '../src/router';
 import { createAuctionListing } from '../src/services/auctions';
 import { executeConfirmedAdminAction, requestSensitiveConfirmation } from '../src/services/admin';
+import { syncSlashCommandsIfNeeded } from '../src/services/commandSync';
 import { InteractionType, type BotEnv, type DiscordInteraction } from '../src/types';
 import { assertV2ResponseShape, createTestDb } from './d1TestHarness';
 
@@ -12,7 +14,7 @@ function makeEnv(db: ReturnType<typeof createTestDb>, pubHex = '0'.repeat(64)): 
     DB: db,
     DISCORD_APPLICATION_ID: '1581619500502220974',
     DISCORD_PUBLIC_KEY: pubHex,
-    DISCORD_BOT_TOKEN: 'test-token',
+    DISCORD_BOT_TOKEN: '',
     DISCORD_BOOTSTRAP_ADMIN_IDS: '900000000000000001',
   };
 }
@@ -32,8 +34,14 @@ test('End-to-end HTTP Worker Ed25519 endpoint + PING + Components V2 compliance 
   // Health endpoint exposes no secrets
   const healthRes = await handleWorkerFetch(new Request('https://bot.example/health'), env, ctx);
   assert.equal(healthRes.status, 200);
-  const healthJson = (await healthRes.json()) as { ok: boolean; bot: string };
+  const healthJson = (await healthRes.json()) as {
+    ok: boolean;
+    bot: string;
+    configured: { publicKey: boolean; botToken: boolean; bootstrapAdmins: boolean };
+  };
   assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.configured.publicKey, true);
+  assert.equal(healthJson.configured.botToken, false);
 
   // Unsigned request rejected 401
   const badRes = await handleWorkerFetch(
@@ -138,6 +146,54 @@ test('End-to-end HTTP Worker Ed25519 endpoint + PING + Components V2 compliance 
     nowMs: nowSec * 1000 + 1200,
   });
   assert.equal(replay.ok, false);
+
+  db.close();
+});
+
+test('Automatic slash command registration caches schema hash and preserves Activity Entry Point commands', async () => {
+  const db = createTestDb(true);
+  let putCalls = 0;
+  let lastPutBody: Array<{ name: string; type?: number }> = [];
+  const api = new DiscordApiClient({
+    botToken: 'mock-token',
+    applicationId: '1581619500502220974',
+    fetchImpl: async (url, init) => {
+      if (init?.method === 'GET' && url.endsWith('/commands')) {
+        return new Response(
+          JSON.stringify([{ id: 'ep1', type: 4, name: 'launch', description: 'Launch Sunmeadow Ranch', handler: 2 }]),
+          { status: 200 }
+        );
+      }
+      if (init?.method === 'PUT' && url.includes('/commands')) {
+        putCalls += 1;
+        const list = JSON.parse(String(init.body ?? '[]')) as Array<{ name: string; type?: number }>;
+        lastPutBody = list;
+        return new Response(JSON.stringify(list.map((c, idx) => ({ id: String(idx + 1), name: c.name, type: c.type }))), {
+          status: 200,
+        });
+      }
+      if (url.endsWith('/users/@me')) {
+        return new Response(JSON.stringify({ id: '1581619500502220974', username: 'Sunmeadow Ranch Bot' }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith('/users/@me/guilds')) {
+        return new Response(JSON.stringify([{ id: '1' }]), { status: 200 });
+      }
+      return new Response('[]', { status: 200 });
+    },
+  });
+
+  const first = await syncSlashCommandsIfNeeded(db, api, { nowMs: 1_760_800_000_000 });
+  assert.equal(first.synced, true);
+  assert.equal(first.state?.count, 12);
+  assert.equal(lastPutBody.some((c) => c.type === 4 && c.name === 'launch'), true);
+  assert.equal(first.state?.guildCount, 1);
+  assert.equal(putCalls, 1);
+
+  const second = await syncSlashCommandsIfNeeded(db, api, { nowMs: 1_760_800_010_000 });
+  assert.equal(second.synced, false);
+  assert.equal(putCalls, 1);
 
   db.close();
 });

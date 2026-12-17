@@ -205,6 +205,6 @@ export const SLASH_COMMANDS = [
     description: 'Open the Sunmeadow Ranch Bot Administrator Dashboard',
     type: 1,
     default_member_permissions: '8',
-    dm_permission: false,
+    contexts: [0, 1],
   },
 ] as const;

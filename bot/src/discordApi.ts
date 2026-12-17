@@ -48,6 +48,10 @@ export class DiscordApiClient {
     this.sleepFn = opts.sleepFn ?? sleep;
   }
 
+  public get appId(): string {
+    return this.applicationId;
+  }
+
   public async request<T = unknown>(
     method: string,
     path: string,

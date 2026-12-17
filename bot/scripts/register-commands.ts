@@ -55,9 +55,33 @@ async function main() {
   }
 
   const client = new DiscordApiClient({ applicationId: appId, botToken });
-  const result = guildId
-    ? await client.bulkOverwriteGuildCommands(guildId, [...SLASH_COMMANDS])
-    : await client.bulkOverwriteGlobalCommands([...SLASH_COMMANDS]);
+  let payload: unknown[] = [...SLASH_COMMANDS];
+  if (!guildId) {
+    const existingGlobal = await client
+      .request<Array<{ id: string; type?: number; name: string; [k: string]: unknown }>>(
+        'GET',
+        `/applications/${appId}/commands`
+      )
+      .catch(() => []);
+    const entryPoints = existingGlobal.filter((c) => c && c.type === 4);
+    if (entryPoints.length > 0) payload = [...entryPoints, ...SLASH_COMMANDS];
+  }
+  let result: unknown[];
+  try {
+    result = guildId
+      ? await client.bulkOverwriteGuildCommands(guildId, payload)
+      : await client.bulkOverwriteGlobalCommands(payload);
+  } catch (err) {
+    const bodyText = err && typeof err === 'object' && 'body' in err ? String((err as { body: unknown }).body) : '';
+    if (!guildId && bodyText.includes('50240')) {
+      result = [];
+      for (const cmd of SLASH_COMMANDS) {
+        result.push(await client.request('POST', `/applications/${appId}/commands`, cmd));
+      }
+    } else {
+      throw err;
+    }
+  }
 
   console.log(
     `Registered ${result.length} commands to ${guildId ? `guild ${guildId}` : 'global Discord application'}.`

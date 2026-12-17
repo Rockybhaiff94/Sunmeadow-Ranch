@@ -83,7 +83,7 @@ export async function getGamblingConfig(db: D1Like): Promise<GamblingConfig> {
 
 export async function updateConfigKey<T>(
   db: D1Like,
-  key: 'channels' | 'features' | 'gambling',
+  key: 'channels' | 'features' | 'gambling' | 'commands_sync',
   value: T,
   updatedBy: string,
   nowMs = Date.now()
