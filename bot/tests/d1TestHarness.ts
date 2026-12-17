@@ -158,6 +158,7 @@ export function createTestDb(withAllMigrations = true): TestD1Database {
       '0000_base.sql',
       '0001_bot_core.sql',
       '0002_workers_gambling_auctions.sql',
+      '0003_audit_and_servers.sql',
     ]);
   }
   return db;

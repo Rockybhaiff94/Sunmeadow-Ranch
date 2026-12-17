@@ -5,9 +5,11 @@ import { handleInteraction } from './router';
 import { consumeRateLimit, verifyDiscordSignature } from './security';
 import { flushLogOutbox, sweepInactiveSessions } from './services/activityLogger';
 import { settleDueAuctions } from './services/auctions';
+import { recordGuildFromInteraction, syncKnownGuilds, updateFixedStatusPanel } from './services/audit';
 import { getCommandSyncState, syncSlashCommandsIfNeeded } from './services/commandSync';
 import { processWorkerCronTick } from './services/workers';
-import { InteractionCallbackType, InteractionType, type BotEnv, type DiscordInteraction } from './types';
+import { executeDeferredAuditPatch, prepareDeferredAudit } from './router';
+import { InteractionCallbackType, InteractionType, MessageFlags, type BotEnv, type DiscordInteraction } from './types';
 
 export function makeApiClient(env: BotEnv): DiscordApiClient | null {
   if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_APPLICATION_ID) return null;
@@ -20,9 +22,16 @@ export function makeApiClient(env: BotEnv): DiscordApiClient | null {
 export async function runMaintenanceCron(env: BotEnv, nowMs = Date.now()): Promise<void> {
   const api = makeApiClient(env);
   await syncSlashCommandsIfNeeded(env.DB, api, { guildId: env.DISCORD_GUILD_ID, nowMs });
+  const guildSync = await syncKnownGuilds(env.DB, api, nowMs).catch(() => ({
+    discordPingMs: null,
+    activeGuildCount: 0,
+    added: 0,
+    removed: 0,
+  }));
   await sweepInactiveSessions(env.DB, nowMs);
   await processWorkerCronTick(env.DB, nowMs);
   await settleDueAuctions(env.DB, api, nowMs);
+  await updateFixedStatusPanel(env.DB, api, { discordPingMs: guildSync.discordPingMs, nowMs }).catch(() => {});
   await flushLogOutbox(env.DB, api, nowMs, 25);
 
   await env.DB.batch([
@@ -111,8 +120,38 @@ export async function handleWorkerFetch(
     return Response.json({ type: InteractionCallbackType.PONG });
   }
 
+  if (
+    interaction.type === InteractionType.APPLICATION_COMMAND &&
+    interaction.data?.name === 'audit'
+  ) {
+    const prep = await prepareDeferredAudit(env.DB, env, interaction, Date.now());
+    if (!prep.ok) {
+      return Response.json(prep.errorReply);
+    }
+    const work = executeDeferredAuditPatch(
+      env.DB,
+      env,
+      interaction,
+      prep.adminDiscordId,
+      api,
+      Date.now()
+    ).then(() => flushLogOutbox(env.DB, api, Date.now(), 15).catch(() => {}));
+    if (ctx) ctx.waitUntil(work);
+    else await work;
+
+    return Response.json({
+      type: InteractionCallbackType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
+      data: { flags: MessageFlags.EPHEMERAL },
+    });
+  }
+
   const reply = await handleInteraction(env.DB, env, interaction, api, Date.now());
-  const flushWork = flushLogOutbox(env.DB, api, Date.now(), 15).catch(() => {});
+  const flushWork = (async () => {
+    if (interaction.guild_id) {
+      await recordGuildFromInteraction(env.DB, api, interaction.guild_id, Date.now()).catch(() => {});
+    }
+    await flushLogOutbox(env.DB, api, Date.now(), 15).catch(() => {});
+  })();
   if (ctx) ctx.waitUntil(flushWork);
   else await flushWork;
 

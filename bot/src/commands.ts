@@ -207,4 +207,11 @@ export const SLASH_COMMANDS = [
     default_member_permissions: '8',
     contexts: [0, 1],
   },
+  {
+    name: 'audit',
+    description: 'Auto-create the 5 audit logging & live game status channels in this server (Admin)',
+    type: 1,
+    default_member_permissions: '8',
+    contexts: [0],
+  },
 ] as const;

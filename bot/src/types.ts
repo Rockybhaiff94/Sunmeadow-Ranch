@@ -254,9 +254,20 @@ export type LogCategory =
   | 'accounts'
   | 'auctions'
   | 'errors'
-  | 'admin';
+  | 'admin'
+  | 'servers'
+  | 'commands';
 
 export type ChannelConfig = Record<LogCategory, string | null>;
+
+export interface StatusPanelConfig {
+  guildId: string | null;
+  channelId: string | null;
+  messageId: string | null;
+  lastUpdatedAt: number;
+  lastDiscordPingMs: number | null;
+  lastDbPingMs: number | null;
+}
 
 export interface FeatureConfig {
   maintenance: boolean;

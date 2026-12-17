@@ -171,12 +171,18 @@ export async function startActivitySession(db: D1Like, input: ActivityStartInput
   }
 
   const sessionId = crypto.randomUUID();
-  const profile = await db
-    .prepare('SELECT username, global_name, avatar_hash, last_active_at, level FROM player_profiles WHERE owner = ?')
-    .bind(canonicalOwner)
-    .first<{ username: string; global_name: string | null; avatar_hash: string | null; last_active_at: number; level: number }>();
+  const [profile, prevSessionRow] = await Promise.all([
+    db
+      .prepare('SELECT username, global_name, avatar_hash, last_active_at, level FROM player_profiles WHERE owner = ?')
+      .bind(canonicalOwner)
+      .first<{ username: string; global_name: string | null; avatar_hash: string | null; last_active_at: number; level: number }>(),
+    db
+      .prepare('SELECT 1 AS has_prior FROM activity_sessions WHERE owner = ? LIMIT 1')
+      .bind(canonicalOwner)
+      .first<{ has_prior: number }>(),
+  ]);
 
-  const isReturning = !init.firstRegistration && profile ? input.now - profile.last_active_at >= 5 * 60_000 : false;
+  const isReturning = Boolean(prevSessionRow);
   const dayKey = utcDayKey(input.now);
   const monthKey = utcMonthKey(input.now);
 

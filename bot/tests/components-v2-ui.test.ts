@@ -186,7 +186,7 @@ test('Automatic slash command registration caches schema hash and preserves Acti
 
   const first = await syncSlashCommandsIfNeeded(db, api, { nowMs: 1_760_800_000_000 });
   assert.equal(first.synced, true);
-  assert.equal(first.state?.count, 12);
+  assert.equal(first.state?.count, 13);
   assert.equal(lastPutBody.some((c) => c.type === 4 && c.name === 'launch'), true);
   assert.equal(first.state?.guildCount, 1);
   assert.equal(putCalls, 1);

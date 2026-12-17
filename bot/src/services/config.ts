@@ -6,6 +6,7 @@ import type {
   GamblingConfig,
   GamblingGameId,
   LogCategory,
+  StatusPanelConfig,
 } from '../types';
 
 export const DEFAULT_CHANNELS: ChannelConfig = {
@@ -17,6 +18,17 @@ export const DEFAULT_CHANNELS: ChannelConfig = {
   auctions: null,
   errors: null,
   admin: null,
+  servers: null,
+  commands: null,
+};
+
+export const DEFAULT_STATUS_PANEL: StatusPanelConfig = {
+  guildId: null,
+  channelId: null,
+  messageId: null,
+  lastUpdatedAt: 0,
+  lastDiscordPingMs: null,
+  lastDbPingMs: null,
 };
 
 export const DEFAULT_FEATURES: FeatureConfig = {
@@ -81,9 +93,13 @@ export async function getGamblingConfig(db: D1Like): Promise<GamblingConfig> {
   };
 }
 
+export async function getStatusPanelConfig(db: D1Like): Promise<StatusPanelConfig> {
+  return readConfigJson<StatusPanelConfig>(db, 'status_panel', { ...DEFAULT_STATUS_PANEL });
+}
+
 export async function updateConfigKey<T>(
   db: D1Like,
-  key: 'channels' | 'features' | 'gambling' | 'commands_sync',
+  key: 'channels' | 'features' | 'gambling' | 'commands_sync' | 'status_panel',
   value: T,
   updatedBy: string,
   nowMs = Date.now()

@@ -35,7 +35,11 @@ import {
   placeAuctionBid,
   settleDueAuctions,
 } from './services/auctions';
-import { getGamblingConfig } from './services/config';
+import { getGamblingConfig, enqueueLogOutbox, getStatusPanelConfig, updateConfigKey } from './services/config';
+import {
+  buildLiveStatusSnapshot,
+  runGuildAuditSetup,
+} from './services/audit';
 import {
   claimDailyBonus,
   getLeaderboard,
@@ -99,7 +103,9 @@ import {
   errorNoticeV2,
   text,
   v2InteractionReply,
+  v2MessagePayload,
 } from './ui/v2';
+import { renderServerStatusV2 } from './ui/logsUi';
 import { renderWorkersV2 } from './ui/workersUi';
 
 function readSubcommand(options: DiscordInteractionOption[] | undefined): {
@@ -244,6 +250,10 @@ async function routeCommand(
 ) {
   const name = interaction.data?.name ?? '';
 
+  if (name === 'audit') {
+    return await executeAuditCommand(db, env, interaction, api, nowMs);
+  }
+
   if (name === 'admin') {
     const perm = await checkAdminPermission(db, env, interaction);
     if (!perm.authorized) {
@@ -263,6 +273,24 @@ async function routeCommand(
   }
 
   const { owner, profile, wallet } = await syncDiscordUserProfile(db, user, env, nowMs);
+
+  const subInfo = readSubcommand(interaction.data?.options);
+  const cmdLabel = subInfo.sub ? `/${name} ${subInfo.sub}` : `/${name}`;
+  await enqueueLogOutbox(db, {
+    category: 'commands',
+    dedupeKey: `cmd:${interaction.id}`,
+    payload: {
+      command: cmdLabel,
+      owner,
+      discordId: user.id,
+      username: profile.username,
+      avatarHash: profile.avatar_hash,
+      guildId: interaction.guild_id ?? null,
+      summary: `Ran ${cmdLabel} in ${interaction.guild_id ? 'server' : 'DM'}`,
+      timestamp: nowMs,
+    },
+    nowMs,
+  }).catch(() => {});
 
   if (name === 'profile') {
     const pendingCnt = await countPendingDeliveries(db, owner);
@@ -442,6 +470,33 @@ async function routeComponent(
   const values = interaction.data?.values ?? [];
   const parts = customId.split(':');
   const ns = parts[0];
+
+  if (ns === 'sts') {
+    const rl = await consumeRateLimit(db, 'sts_refresh', 2, 10_000, nowMs);
+    if (!rl.allowed) {
+      return v2InteractionReply(
+        errorNoticeV2('Status Cooldown', `Status was just refreshed. Try again in **${rl.retryAfterSec}s**.`),
+        { ephemeral: true }
+      );
+    }
+    const panel = await getStatusPanelConfig(db);
+    const snap = await buildLiveStatusSnapshot(db, panel.lastDiscordPingMs ?? null, nowMs);
+    await updateConfigKey(
+      db,
+      'status_panel',
+      {
+        ...panel,
+        lastUpdatedAt: nowMs,
+        lastDbPingMs: snap.dbPingMs,
+      },
+      user.id,
+      nowMs
+    );
+    return {
+      type: InteractionCallbackType.UPDATE_MESSAGE,
+      data: renderServerStatusV2(snap),
+    };
+  }
 
   if (ns === 'adm') {
     const perm = await checkAdminPermission(db, env, interaction);
@@ -1018,4 +1073,151 @@ async function routeModal(
   }
 
   return v2InteractionReply(errorNoticeV2('Unknown Form', 'Submitted form could not be matched.'), { ephemeral: true });
+}
+
+export async function prepareDeferredAudit(
+  db: D1Like,
+  env: BotEnv,
+  interaction: DiscordInteraction,
+  nowMs = Date.now()
+): Promise<
+  | { ok: true; adminDiscordId: string }
+  | { ok: false; errorReply: Record<string, unknown> }
+> {
+  const user = extractDiscordUser(interaction);
+  if (!user) {
+    return {
+      ok: false,
+      errorReply: v2InteractionReply(errorNoticeV2('Authentication Error', 'Missing Discord user identity.'), {
+        ephemeral: true,
+      }),
+    };
+  }
+  const freshNonce = await claimInteractionNonce(db, interaction.id, user.id, nowMs);
+  if (!freshNonce) {
+    return {
+      ok: false,
+      errorReply: v2InteractionReply(
+        errorNoticeV2('Duplicate Interaction Ignored', 'That interaction was already processed safely.'),
+        { ephemeral: true }
+      ),
+    };
+  }
+  const rl = await consumeRateLimit(db, `audit:${user.id}`, 3, 60_000, nowMs);
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      errorReply: v2InteractionReply(
+        errorNoticeV2('Rate Limit', `Please wait **${rl.retryAfterSec}s** before re-running \`/audit\`.`),
+        { ephemeral: true }
+      ),
+    };
+  }
+  const perm = await checkAdminPermission(db, env, interaction);
+  if (!perm.authorized || !perm.discordId) {
+    return {
+      ok: false,
+      errorReply: v2InteractionReply(
+        errorNoticeV2(
+          'Administrator Permission Required',
+          'Only authorized bot/server administrators can run `/audit`.'
+        ),
+        { ephemeral: true }
+      ),
+    };
+  }
+  if (!interaction.guild_id) {
+    return {
+      ok: false,
+      errorReply: v2InteractionReply(
+        errorNoticeV2('Server Required', 'Run `/audit` inside the Discord server where you want logging channels created.'),
+        { ephemeral: true }
+      ),
+    };
+  }
+  return { ok: true, adminDiscordId: perm.discordId };
+}
+
+function buildAuditReplyData(res: Awaited<ReturnType<typeof runGuildAuditSetup>>) {
+  if (!res.ok) {
+    return v2MessagePayload(errorNoticeV2('Audit Setup Failed', res.message), { ephemeral: true });
+  }
+  return v2MessagePayload(
+    [
+      container(
+        [
+          text(
+            [
+              '### 🛡️ Sunmeadow Ranch Audit Channels Configured',
+              `Created **${res.createdCount}** channel(s), reused **${res.reusedCount}** existing channel(s) inside <#${res.categoryId}>.`,
+            ].join('\n')
+          ),
+          text(
+            [
+              `• **Newcomers (First Joins):** <#${res.channels.newcomers}>`,
+              `• **Player Activity (Returns & Exits):** <#${res.channels.sessions}>`,
+              `• **Auctions & User Actions:** <#${res.channels.actions}>`,
+              `• **Bot Servers (Added/Removed):** <#${res.channels.servers}>`,
+              `• **Live Game Status Panel (Fixed):** <#${res.channels.status}>`,
+            ].join('\n')
+          ),
+          text(
+            'All future newcomers ("New user joined"), returning sessions, auctions, command actions, server additions, and live status refreshes are automatically routed using **Discord Components V2**.'
+          ),
+        ],
+        { accentColor: RANCH_COLORS.meadow }
+      ),
+    ],
+    { ephemeral: true }
+  );
+}
+
+export async function executeDeferredAuditPatch(
+  db: D1Like,
+  _env: BotEnv,
+  interaction: DiscordInteraction,
+  adminDiscordId: string,
+  api: DiscordApiClient | null,
+  nowMs = Date.now()
+): Promise<void> {
+  const res = await runGuildAuditSetup(db, api, {
+    guildId: interaction.guild_id!,
+    adminDiscordId,
+    nowMs,
+  });
+  const data = buildAuditReplyData(res);
+  if (api) {
+    await api.editOriginalResponse(interaction.token, data).catch(() => {});
+  }
+}
+
+async function executeAuditCommand(
+  db: D1Like,
+  env: BotEnv,
+  interaction: DiscordInteraction,
+  api: DiscordApiClient | null,
+  nowMs: number
+) {
+  const perm = await checkAdminPermission(db, env, interaction);
+  if (!perm.authorized || !perm.discordId) {
+    return v2InteractionReply(
+      errorNoticeV2('Administrator Permission Required', 'Only authorized bot/server administrators can run `/audit`.'),
+      { ephemeral: true }
+    );
+  }
+  if (!interaction.guild_id) {
+    return v2InteractionReply(
+      errorNoticeV2('Server Required', 'Run `/audit` inside a Discord server where channels can be created.'),
+      { ephemeral: true }
+    );
+  }
+  const res = await runGuildAuditSetup(db, api, {
+    guildId: interaction.guild_id,
+    adminDiscordId: perm.discordId,
+    nowMs,
+  });
+  return {
+    type: InteractionCallbackType.CHANNEL_MESSAGE_WITH_SOURCE,
+    data: buildAuditReplyData(res),
+  };
 }

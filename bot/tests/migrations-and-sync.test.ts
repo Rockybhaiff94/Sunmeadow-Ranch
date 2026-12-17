@@ -36,7 +36,11 @@ test('Test 10: Safe additive migration over existing legacy ranches + clean roll
     .run();
 
   // Apply additive bot migrations
-  applyMigrationFiles(db, ['0001_bot_core.sql', '0002_workers_gambling_auctions.sql']);
+  applyMigrationFiles(db, [
+    '0001_bot_core.sql',
+    '0002_workers_gambling_auctions.sql',
+    '0003_audit_and_servers.sql',
+  ]);
 
   const init = await ensurePlayerInitialized(db, {
     owner: 'discord:990011223344556677',
@@ -55,8 +59,8 @@ test('Test 10: Safe additive migration over existing legacy ranches + clean roll
     .first<{ level: number; xp: number; animal_count: number }>();
   assert.deepEqual(prof, { level: 4, xp: 520, animal_count: 1 });
 
-  // Rollback 0002 and 0001 leaves original ranches table and gzipped save completely intact
-  applyMigrationFiles(db, ['rollback/0002_down.sql', 'rollback/0001_down.sql']);
+  // Rollback 0003, 0002 and 0001 leaves original ranches table and gzipped save completely intact
+  applyMigrationFiles(db, ['rollback/0003_down.sql', 'rollback/0002_down.sql', 'rollback/0001_down.sql']);
   const preserved = await db
     .prepare('SELECT revision, data FROM ranches WHERE owner = ?')
     .bind('discord:990011223344556677')
