@@ -16,7 +16,6 @@ import {
   findKeybindConflicts,
   formatKeyCode,
   type AmbientLifeLevel,
-  type CameraViewMode,
   type GameSettings,
   type KeybindAction,
   type LanguageCode,
@@ -310,17 +309,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              <SliderRow
-                label="Field of View (Third / First Person)"
-                valueText={`${Math.round(settings.camera.fov)}°`}
-                min={50}
-                max={90}
-                step={1}
-                value={settings.camera.fov}
-                testId="slider-camera-fov"
-                onChange={(v) => setCamera('fov', v)}
-              />
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <ToggleRow
                   label="Invert Vertical Look (Y)"
@@ -328,20 +316,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   checked={settings.camera.invertY}
                   testId="toggle-camera-invert-y"
                   onChange={(v) => setCamera('invertY', v)}
-                />
-                <ToggleRow
-                  label="First-Person Walking Bob"
-                  description="Gentle head and tool sway while walking in First-Person."
-                  checked={settings.camera.headBob}
-                  testId="toggle-camera-headbob"
-                  onChange={(v) => setCamera('headBob', v)}
-                />
-                <ToggleRow
-                  label="First-Person Pointer Lock"
-                  description="Click canvas to lock mouse look in First-Person (Esc releases)."
-                  checked={settings.camera.pointerLockFirstPerson}
-                  testId="toggle-camera-fp-lock"
-                  onChange={(v) => setCamera('pointerLockFirstPerson', v)}
                 />
               </div>
             </div>

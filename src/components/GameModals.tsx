@@ -72,7 +72,6 @@ interface GameModalsProps {
   onBuyAttachment: (attachmentId: AttachmentId) => void;
   onBuyJerryCan: () => void;
   onCounterItem:(id:ItemId)=>void;
-  onRoomView:()=>void;
   onService:(kind:'repair'|'wheels')=>void;
   onBuildGarage: () => void;
   onBuyAnimal: (species: AnimalId,variant?:number) => void;
@@ -99,7 +98,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSellVehicle,
   onBuyAttachment,
   onBuyJerryCan,
-  onCounterItem,onService,onRoomView,onBuildGarage,
+  onCounterItem,onService,onBuildGarage,
   onBuyAnimal,
   onSellAnimal,
   onStartStructurePlacement,
@@ -141,7 +140,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
         <button disabled={!hud.garageOptions.repair} onClick={()=>onService('repair')}>{hud.garageOptions.repair?'Repair $'+hud.garageOptions.repair:'Fully serviced'}</button>
         <button disabled={hud.garageOptions.wheels} onClick={()=>onService('wheels')}>{hud.garageOptions.wheels?'Road wheels installed':'Road wheels $120 · +18% braking'}</button>
       </div>}
-      <button data-ui-interactive="true" className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]" onClick={onRoomView}>{hud.indoorView==='first_person'?'First person · F5':hud.indoorView==='third_person'?'Third person · F5':'Top view · F5'}</button>
       <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">{hud.indoorView==='overhead'?'Right-drag to turn · ':'Mouse to look · '}{hud.roomHint}</span>
       <button data-ui-interactive="true" title="Walk with WASD or arrows. Walk into the door to leave."
         className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821] hover:brightness-110 shrink-0" onClick={onClose}>Exit · Esc</button>

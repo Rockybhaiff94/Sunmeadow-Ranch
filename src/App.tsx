@@ -8,7 +8,6 @@ import { RanchGame } from './game/game';
 import type { LandPlotId } from './game/landManager';
 import {
   DEFAULT_SETTINGS,
-  type CameraViewMode,
   type GameSettings,
   type ModelQuality,
   type QualityPreset,
@@ -415,14 +414,6 @@ export default function App() {
   }, []);
 
   // Stage 8: Camera, Lantern, Land Plots & 3D Model Viewer callbacks
-  const handleSetCameraMode = useCallback((mode: CameraViewMode) => {
-    gameRef.current?.setCameraMode(mode);
-  }, []);
-
-  const handleCycleCameraMode = useCallback((dir: 1 | -1) => {
-    gameRef.current?.cycleCameraMode(dir);
-  }, []);
-
   const handleToggleLantern = useCallback(() => {
     gameRef.current?.toggleLantern();
   }, []);
@@ -479,8 +470,6 @@ export default function App() {
         onToggleBuildMenu={handleToggleBuildMenu}
         onToggleLandMap={handleToggleLandMap}
         onToggleModelViewer={handleToggleModelViewer}
-        onSetCameraMode={handleSetCameraMode}
-        onCycleCameraMode={handleCycleCameraMode}
         onToggleLantern={handleToggleLantern}
         onCancelStructurePlacement={handleCancelStructurePlacement}
         onCancelBuildMode={handleCancelBuildMode}
@@ -540,7 +529,6 @@ export default function App() {
         onBuyAttachment={handleBuyAttachment}
         onBuyJerryCan={handleBuyJerryCan}
         onCounterItem={id=>gameRef.current?.buyCounterItem(id)}
-        onRoomView={()=>gameRef.current?.switchRoomView()}
         onService={kind=>gameRef.current?.garageService(kind)}
         onBuildGarage={handleBuildGarage}
         onBuyAnimal={handleBuyAnimal}

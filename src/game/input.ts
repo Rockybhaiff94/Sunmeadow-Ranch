@@ -35,8 +35,6 @@ export interface InputFrameEvents {
   toggleRanchBook: boolean;
   toggleLandMap: boolean;
   toggleModelViewer: boolean;
-  cycleCameraForward: boolean;
-  cycleCameraBack: boolean;
   rightClickCancel: boolean;
   dismissTutorial: boolean;
   closeActiveUi: boolean;
@@ -51,7 +49,7 @@ export interface InputFrameEvents {
  * Central InputManager for Sunmeadow Ranch (Stage 8: 3 Camera Views, Orbiting, Touch & Keybinds).
  * - Walking views follow mouse deltas. Overhead uses right drag.
  * - Middle-mouse drag, Alt + drag, and 2-finger touch drag rotate the camera smoothly.
- * - M opens Land Map, N toggles Mute, F5 cycles views or modifies wheel zoom, F6 opens Model Viewer.
+ * - M opens Land Map, N toggles Mute, Alt + wheel zooms, F6 opens Model Viewer.
  * - X drops held item during normal play, or cycles Grid Snap during Build placement.
  */
 export class InputManager {
@@ -125,8 +123,6 @@ export class InputManager {
     toggleRanchBook: false,
     toggleLandMap: false,
     toggleModelViewer: false,
-    cycleCameraForward: false,
-    cycleCameraBack: false,
     rightClickCancel: false,
     dismissTutorial: false,
     closeActiveUi: false,
@@ -275,11 +271,8 @@ export class InputManager {
     }
   };
 
-  private f5Held = false;
-  private f5Scrolled = false;
 
   public clearHeldState(): void {
-    this.f5Held = this.f5Scrolled = false;
     this.keysDown.clear();
     this.stick.active = false;
     this.stick.x = 0;
@@ -440,8 +433,6 @@ export class InputManager {
     this.pending.toggleRanchBook = false;
     this.pending.toggleLandMap = false;
     this.pending.toggleModelViewer = false;
-    this.pending.cycleCameraForward = false;
-    this.pending.cycleCameraBack = false;
     this.pending.rightClickCancel = false;
     this.pending.dismissTutorial = false;
     this.pending.closeActiveUi = false;
@@ -468,10 +459,7 @@ export class InputManager {
     const kb = this.controls.keybinds;
     if (code === 'F5' && this.isPlayingQuery() && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      if (!e.repeat && (this.isGameplayActive() || this.insideCottage()) && document.body.dataset.rebinding !== 'true') {
-        this.f5Held = true;
-        this.f5Scrolled = false;
-      }
+      // Suppress accidental browser reloads while playing.
       return;
     }
     if (this.insideCottage()) {
@@ -602,7 +590,6 @@ export class InputManager {
 
     if (!this.isPlayingQuery()) return;
 
-    if(code==='KeyV'&&!e.repeat){this.pending.cycleCameraForward=true;return}
 
     if (
       code === 'ArrowUp' ||
@@ -651,11 +638,6 @@ export class InputManager {
   private onKeyUp = (e: KeyboardEvent): void => {
     const code = e.code;
     this.keysDown.delete(code);
-    if (code === 'F5' && this.f5Held) {
-      if (!this.f5Scrolled && (this.isGameplayActive() || this.insideCottage())) this.pending.cycleCameraBack = true;
-      this.f5Held = this.f5Scrolled = false;
-      return;
-    }
 
     if (code === this.controls.keybinds.vehicle && this.fHeld) {
       if (!this.fLongTriggered && this.isGameplayActive()) {
@@ -828,15 +810,15 @@ export class InputManager {
   };
 
   private onWheel = (e: WheelEvent): void => {
-    if (!this.isGameplayActive()) return;
+    if (!this.isGameplayActive() && !this.insideCottage()) return;
     if (!(e.target instanceof Element && e.target.closest('[aria-label="Inventory Hotbar"]')) && this.isTargetUiElement(e.target)) return;
     e.preventDefault();
-    const rawDir = Math.sign(e.deltaY || (e.altKey ? e.deltaX : 0));
+    const zoom = e.altKey || this.isAltHeld();
+    const rawDir = Math.sign(e.deltaY || (zoom || e.shiftKey ? e.deltaX : 0));
     if (rawDir !== 0) {
-      if (this.f5Held) {
-        this.f5Scrolled = true;
+      if (zoom) {
         this.pending.wheelDelta += this.controls.invertCameraZoom ? -rawDir : rawDir;
-      } else {
+      } else if (!this.insideCottage()) {
         this.pending.slotWheelDelta += rawDir;
       }
     }

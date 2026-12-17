@@ -5,10 +5,9 @@ import {InputManager} from './input';
 import {RanchGame} from './game';
 import {DayNightCycle} from './timeCycle';
 import {CottageRoom} from './cottage';
-import {CameraController} from './cameraController';
 import {DEFAULT_SETTINGS} from './settings';
 
-test('wheel selects, F5 tap changes view, F5 wheel only zooms, blur cancels',t=>{
+test('wheel selects slots, Alt zooms indoors and outdoors, old camera keys stay inactive',t=>{
   const input:any=new InputManager(()=>true,()=>false,()=>false);
   const fake={document:{body:{dataset:{}}},HTMLElement:class {},Element:class {}};
   for(const [key,value] of Object.entries(fake)){
@@ -25,18 +24,42 @@ test('wheel selects, F5 tap changes view, F5 wheel only zooms, blur cancels',t=>
   wheel();
   assert.equal(input.consumeEvents().slotWheelDelta,-1);
   press();wheel();release();
-  const zoom=input.consumeEvents();
-  assert.equal(zoom.wheelDelta,-1);
-  assert.equal(zoom.slotWheelDelta,0);
-  assert.equal(zoom.cycleCameraBack,false);
-  press();input.clearHeldState();release();
-  assert.equal(input.consumeEvents().cycleCameraBack,false);
-  const controller=Object.assign(Object.create(CameraController.prototype),{mode:'overhead',setMode(mode:string){this.mode=mode}});
-  for(const mode of ['first_person','third_person','overhead']){
+  const ordinary=input.consumeEvents();
+  assert.equal(ordinary.slotWheelDelta,-1);
+  assert.equal(ordinary.wheelDelta,0);
+  for(const inside of [false,true]){
+    input.insideCottage=()=>inside;
     press();release();
-    assert.ok(input.consumeEvents().cycleCameraBack);
-    assert.equal(controller.cycleMode(-1),mode);
+    input.onKeyDown(key('KeyV'));
+    input.onKeyUp(key('KeyV'));
+    input.onWheel({altKey:true,deltaY:-100,preventDefault(){}});
+    const zoom=input.consumeEvents();
+    assert.equal(zoom.wheelDelta,-1);
+    assert.equal(zoom.slotWheelDelta,0);
+    assert.ok(!zoom.cycleCameraBack && !zoom.cycleCameraForward);
+    input.onWheel({altKey:true,deltaY:0,deltaX:100,preventDefault(){}});
+    assert.equal(input.consumeEvents().wheelDelta,1);
   }
+  input.insideCottage=()=>false;
+  input.onKeyDown(key('AltLeft'));
+  wheel();
+  assert.equal(input.consumeEvents().wheelDelta,-1);
+  input.clearHeldState();
+  wheel();
+  assert.equal(input.consumeEvents().slotWheelDelta,-1);
+});
+
+test('indoor zoom follows the farmer and returns to the full room',()=>{
+  const room=Object.assign(Object.create(CottageRoom.prototype),{
+    camera:new THREE.OrthographicCamera(-5,5,4,-4,.1,60),view:'overhead',topPitch:Math.PI/4,topYaw:0,
+    actor:{root:{position:new THREE.Vector3(2,0,1)}},sky:{},sun:{},lamp:{}
+  });
+  room.zoomBy(-100);
+  assert.equal(room.viewCamera(0).zoom,2.5);
+  assert.ok(room.camera.position.x>0);
+  room.zoomBy(100);
+  assert.equal(room.viewCamera(0).zoom,1);
+  assert.equal(Math.abs(room.camera.position.x),0);
 });
 
 test('loft proximity, rest interruption, dusk stop and one morning rollover',()=>{
@@ -143,7 +166,7 @@ test('free mouse look and overhead right-drag indoors and outdoors',t=>{
     }
     if(indoors){
       input.onKeyDown({code:'KeyV'});
-      assert.equal(input.consumeEvents().cycleCameraForward,false);
+      assert.ok(!input.consumeEvents().cycleCameraForward);
     }
   }
 });

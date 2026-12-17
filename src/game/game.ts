@@ -55,9 +55,7 @@ import {
   recommendQualityFromFps,
   sanitizeSettings,
   saveSettings,
-  saveCameraMode,
   formatKeyCode,
-  type CameraViewMode,
   type GameSettings,
   type ModelQuality,
   type QualityPreset,
@@ -1936,7 +1934,8 @@ export class RanchGame {
     this.world.wildlifeSystem.setAmbientLifeLevel(s.graphics.ambientLife);
     this.world.forestry.setModelQuality(s.graphics.modelQuality);
     this.weather.setParticlesEnabled(s.graphics.particles);
-    this.cameraController.applySettings(s.camera, false);
+    // Ignore legacy view preferences while immersive cameras are hidden.
+    this.cameraController.applySettings({...s.camera, mode:'overhead'}, false);
     this.audio.applySettings(s.audio);
     this.input.applySettings(s.controls, s.camera.pointerLockFirstPerson);
   }
@@ -1973,10 +1972,6 @@ export class RanchGame {
     if(this.coins<cost){this.showToast('Not enough cash','info');return}
     if(kind==='repair')v.condition=100;else v.fitRoadWheels();
     this.addCoins(-cost);this.emitHud();
-  }
-  public switchRoomView(){
-    if(this.activeModal!=='cottage'||!this.cottage)return;
-    this.cottage.toggleView();this.input.syncViewPointer();this.emitHud();
   }
   private resting = false;
   private resumeRoom = false;
@@ -4721,34 +4716,6 @@ export class RanchGame {
 
   // --- Stage 8 Public UI Controls (Camera, Lantern, Land Map, Model Viewer, Quality) ---
 
-  public setCameraMode(mode: CameraViewMode): void {
-    this.cameraController.setMode(mode, true, this.player.yaw);
-    saveCameraMode(mode);
-    this.settings = {
-      ...this.settings,
-      camera: { ...this.settings.camera, mode },
-    };
-    saveSettings(this.settings);
-    this.player.setFirstPersonHidden(mode === 'first_person' && !this.drivingVehicle);
-    this.input.applySettings(this.settings.controls, this.settings.camera.pointerLockFirstPerson);
-    this.audio.playUiClick();
-    this.emitHud();
-  }
-
-  public cycleCameraMode(dir: 1 | -1): void {
-    const next = this.cameraController.cycleMode(dir, this.player.yaw);
-    saveCameraMode(next);
-    this.settings = {
-      ...this.settings,
-      camera: { ...this.settings.camera, mode: next },
-    };
-    saveSettings(this.settings);
-    this.player.setFirstPersonHidden(next === 'first_person' && !this.drivingVehicle);
-    this.input.applySettings(this.settings.controls, this.settings.camera.pointerLockFirstPerson);
-    this.audio.playUiClick();
-    this.emitHud();
-  }
-
   public toggleLantern(): void {
     this.lanternOn = !this.lanternOn;
     this.player.setLanternOn(this.lanternOn);
@@ -6098,7 +6065,7 @@ export class RanchGame {
         }
         return;
       }
-      if(events.cycleCameraBack)this.switchRoomView();
+      if(events.wheelDelta)room.zoomBy(events.wheelDelta * this.settings.camera.zoomSpeed);
       const sensitivity = CONFIG.camera.mouseOrbitSensitivity * this.settings.camera.rotationSpeed;
       room.turn(this.input.getCameraKeyOrbitDir()*dt*2.4 + events.orbitDx*sensitivity,
         events.orbitDy*sensitivity*(this.settings.camera.invertY ? -1 : 1));
@@ -6150,13 +6117,6 @@ export class RanchGame {
     if (events.toggleBuildMenu) this.toggleBuildMenu();
     if (events.toggleLandMap) this.toggleLandMap();
     if (events.toggleModelViewer) this.toggleModelViewer();
-    if (this.drivingVehicle) {
-      if (events.cycleCameraForward || events.cycleCameraBack) this.travel.cab = !this.travel.cab;
-     } else if (events.cycleCameraBack) {
-      this.cycleCameraMode(-1);
-      this.input.syncViewPointer();
-    }
-
     if (events.cycleGridSnap && (this.construction.activeBuildId !== null || this.buildMenuOpen)) {
       this.cycleBuildGridMode();
     }
@@ -6250,13 +6210,13 @@ export class RanchGame {
       this.processMorningRollover();
     }
 
-    // 2. F5 zoom is independent of placement and hotbar scrolling
+    // 2. Alt + wheel zoom is independent of placement and hotbar scrolling
     const cameraWheelDelta = events.wheelDelta;
     const placing = this.construction.activeBuildId !== null || this.structureManager.isPlacementActive();
     this.flashlight.visible = false;
     if (placing && events.slotWheelDelta !== 0) {
       if (this.construction.activeBuildId !== null) {
-        if (this.input.isAltHeld() && this.construction.canResize) {
+        if (this.input.isControlHeld() && this.construction.canResize) {
           this.construction.resizePath(this.input.isShiftHeld() ? 'depth' : 'width', -events.slotWheelDelta);
         } else this.construction.rotatePlacement(
           events.slotWheelDelta > 0 ? 1 : -1,
@@ -7023,23 +6983,16 @@ export class RanchGame {
       this.saveGame(true);
     }
 
-    const cab=this.drivingVehicle&&this.travel.cab
-    const view=this.drivingVehicle ? (cab ? 'first_person' : 'overhead') : this.settings.camera.mode
-    if(this.cameraController.mode!==view)this.cameraController.setMode(view,true,this.mapFocus.yaw)
-    if(this.drivingVehicle)this.player.root.visible=!cab&&this.drivingVehicle.spec.openCab
-    if(this.drivingVehicle&&cab){
-      const v=this.drivingVehicle,seat=v.spec.seatOffset
-      v.localToWorld(seat.x,seat.y,seat.z,this._vehVecA)
-    }
+    if(this.drivingVehicle)this.player.root.visible=this.drivingVehicle.spec.openCab;
     // 8. Update CameraController ONCE per frame immediately AFTER player/vehicle position is finalized
     const animState = this.player.getToolAnimState();
     const heldStack = this.inventory.getSelectedStack();
     this.cameraController.update({
       dt,
       elapsed: this.elapsedSimSec,
-      targetX: cab?this._vehVecA.x:focusTargetX,
-      targetY: cab?this._vehVecA.y+(this.drivingVehicle?.spec.id==='tree_cutter_machine'?.08:.72)-2.05:getTerrainHeight(focusTargetX, focusTargetZ),
-      targetZ: cab?this._vehVecA.z:focusTargetZ,
+      targetX: focusTargetX,
+      targetY: getTerrainHeight(focusTargetX, focusTargetZ),
+      targetZ: focusTargetZ,
       targetVelX: focusVelX,
       targetVelZ: focusVelZ,
       targetYaw: this.drivingVehicle ? this.drivingVehicle.yaw : this.player.yaw,
@@ -7053,6 +7006,7 @@ export class RanchGame {
       orbitDy: events.orbitDy,
       orbitKeyDir: this.input.getCameraKeyOrbitDir(),
       obstacleMeshes: [this.world.group, this.construction.root, this.structureManager.group],
+      cityWalls: this.frontier.city.group.visible ? this.frontier.city.cameraWalls : undefined,
       groundHeightAt: getTerrainHeight,
       heldItem: heldStack ? heldStack.itemId : null,
       toolAnimProgress: animState.progress,

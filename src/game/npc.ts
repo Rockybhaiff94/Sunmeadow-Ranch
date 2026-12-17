@@ -52,6 +52,7 @@ export class NpcAgent {
   private walkPhase = 0;
   private idleTime = 0;
   private headTurnY = 0;
+  private readonly idleOffset:number;
   private blinkTimer = 1.9;
 
   private readonly bodyGroup = new THREE.Group();
@@ -80,6 +81,7 @@ export class NpcAgent {
     this.targetZ = spec.homeZ;
     this.seed = 400 + seedOffset * 97;
     this.pauseTimer = 1.2 + seedOffset * 0.7;
+    this.idleOffset=seedOffset*2.39996;
     this.blinkTimer = 1.5 + seedOffset * 1.1;
 
     this.root.name = `npc-${spec.id}`;
@@ -159,6 +161,10 @@ export class NpcAgent {
     this.headPivot.position.set(0, 1.3, 0);
     this.bodyGroup.add(this.headPivot);
 
+    const neck = new THREE.Mesh(geo.cylinder(.108, .122, .19, 9), skinMat);
+    neck.position.y = -.018;
+    this.headPivot.add(neck);
+
     const head = new THREE.Mesh(geo.dodecahedron(0.245, 1), skinMat);
     head.position.y = 0.24;
     head.castShadow = true;
@@ -173,7 +179,7 @@ export class NpcAgent {
       eye.scale.set(0.85, 1.15, 0.5);
       eye.position.set(ex, 0, 0);
       this.eyesGroup.add(eye);
-      const shine = new THREE.Mesh(geo.box(0.016, 0.016, 0.015), mats.awningWhite);
+      const shine = new THREE.Mesh(geo.sphere(.008, 6, 4), mats.awningWhite);
       shine.position.set(ex + 0.01, 0.014, 0.012);
       this.eyesGroup.add(shine);
     }
@@ -199,8 +205,10 @@ export class NpcAgent {
       tuft.position.set(j*.078,.414-.012*Math.abs(j),.106-.017*j*j);
       tuft.scale.set(1.09,.91+.13*Math.sin(j+spec.skinIndex),1.06);this.headPivot.add(tuft);
     }
-    const smile=new THREE.Mesh(geo.box(.073,.013,.012),eyeMat);
-    smile.position.set(0,.157,.219);this.headPivot.add(smile);
+    const smile=new THREE.Mesh(geo.custom('resident-smile',()=>new THREE.TubeGeometry(
+      new THREE.QuadraticBezierCurve3(new THREE.Vector3(-.038,.009,-.002),
+        new THREE.Vector3(0,-.009,.012),new THREE.Vector3(.038,.009,-.002)),5,.007,5,false)),eyeMat);
+    smile.position.set(0,.159,.229);this.headPivot.add(smile);
     hair.position.set(0, 0.27, -0.13);
     this.headPivot.add(hair);
 
@@ -225,8 +233,12 @@ export class NpcAgent {
       knot.position.set(0, 0.39, -0.26);
       this.headPivot.add(knot);
     } else if (acc === 'glasses') {
-      const hairTop = new THREE.Mesh(geo.box(0.45, 0.15, 0.43), hairMat);
-      hairTop.position.set(0, 0.45, -0.01);
+      const bridge=new THREE.Mesh(geo.box(.075,.014,.014),mats.metalDark);
+      bridge.position.set(0,.265,.25);
+      this.headPivot.add(bridge);
+      const hairTop = new THREE.Mesh(geo.dodecahedron(.239,1), hairMat);
+      hairTop.scale.set(1,.51,.92);
+      hairTop.position.set(0, 0.408, -0.01);
       this.headPivot.add(hairTop);
       for (const gx of [-0.095, 0.095]) {
         const rim = new THREE.Mesh(geo.torus(0.055, 0.012, 5, 10), mats.metalDark);
@@ -234,7 +246,7 @@ export class NpcAgent {
         this.headPivot.add(rim);
       }
     } else {
-      const cap = new THREE.Mesh(geo.box(0.45, 0.15, 0.45), hatMat);
+      const cap = new THREE.Mesh(geo.cylinder(.185,.255,.15,12), hatMat);
       cap.position.set(0, 0.46, 0);
       cap.castShadow = true;
       this.headPivot.add(cap);
@@ -261,12 +273,13 @@ export class NpcAgent {
   public streetPose(dt:number,x:number,z:number,yaw:number,moving:boolean){
     this.x=x;this.z=z;this.root.position.set(x,.074,z);this.root.rotation.y=yaw;
     this.idleTime+=dt;
-    const swing=moving?Math.sin(this.idleTime*9)*.52:0;
+    const phase=this.idleTime+this.idleOffset;
+    const swing=moving?Math.sin(phase*9)*.52:0;
     this.leftLeg.rotation.x=swing;this.rightLeg.rotation.x=-swing;
     this.leftArm.rotation.x=-swing*.7;this.rightArm.rotation.x=swing*.7;
-    this.bodyGroup.position.y=Math.abs(swing)*.07;
-    this.headPivot.rotation.y=moving?0:.43*Math.sin(this.idleTime*1.3);
-    this.eyesGroup.scale.y=Math.sin(this.idleTime*2)>.994?.12:1;
+    this.bodyGroup.position.y=Math.abs(swing)*.07+.009*Math.sin(phase*2.4);
+    this.headPivot.rotation.y=moving ? .07*Math.sin(phase) : .34*Math.sin(phase*1.1);
+    this.eyesGroup.scale.y=Math.sin(phase*2)>.994?.12:1;
   }
 
   public workCounter(dt:number,px:number,pz:number){
@@ -280,7 +293,7 @@ export class NpcAgent {
     this.rightArm.rotation.x=talking?-1.8+.4*Math.sin(this.idleTime*8):-.45+.21*Math.sin(this.idleTime*3);
     this.leftArm.rotation.x=-.52-.13*Math.cos(this.idleTime*2.7);
     this.bodyGroup.position.y=.012*Math.sin(this.idleTime*3);
-    this.eyesGroup.scale.y=Math.sin(this.idleTime*2)>.994?.12:1;
+    this.eyesGroup.scale.y=Math.sin((this.idleTime+this.idleOffset)*2)>.994?.12:1;
   }
 
   public talkTo(playerX: number, playerZ: number): string {

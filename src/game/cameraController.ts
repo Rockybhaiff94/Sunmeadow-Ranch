@@ -32,6 +32,7 @@ export interface CameraUpdateContext {
   orbitDy: number;
   orbitKeyDir: number; // -1 left (Z), +1 right (C)
   obstacleMeshes: readonly THREE.Object3D[];
+  cityWalls?: readonly THREE.Box3[];
   groundHeightAt: (x: number, z: number) => number;
   heldItem: ItemKind | null;
   toolAnimProgress: number; // -1 if idle, 0..1 while using tool
@@ -90,6 +91,7 @@ export class CameraController {
   private lookAheadX = 0;
   private lookAheadZ = 0;
 
+  private readonly wallHit = new THREE.Vector3();
   private readonly _raycaster = new THREE.Raycaster();
   private readonly _rayOrigin = new THREE.Vector3();
   private readonly _rayDir = new THREE.Vector3();
@@ -453,6 +455,17 @@ export class CameraController {
         }
       }
 
+      if (ctx.cityWalls) {
+        this._rayOrigin.set(pivotX,pivotY,pivotZ);
+        this._rayDir.set(dirX,dirY,dirZ).normalize();
+        const ray=this._raycaster.ray.set(this._rayOrigin,this._rayDir);
+        for (const box of ctx.cityWalls) {
+          if (ray.intersectBox(box,this.wallHit)) {
+            clippedDist = Math.min(clippedDist,Math.max(.52,this.wallHit.distanceTo(this._rayOrigin)-.23));
+          }
+        }
+        this.springArmCurrentDist=Math.min(this.springArmCurrentDist,clippedDist);
+      }
       // Snap inward quickly on obstacle hit, ease outward smoothly when clear
       const armLambda = clippedDist < this.springArmCurrentDist ? 22 : 8;
       this.springArmCurrentDist = dampScalar(this.springArmCurrentDist, clippedDist, armLambda, dt);

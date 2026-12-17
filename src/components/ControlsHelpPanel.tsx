@@ -29,11 +29,11 @@ export const ControlsHelpPanel: React.FC<ControlsHelpPanelProps> = ({
       ? [{ keyLabel: 'Shift + RMB drag', desc: 'Optional drag joystick movement' }]
       : []),
     {
-      keyLabel: 'F5',desc:'Cycle view · Hold + wheel to zoom',
+      keyLabel: 'Alt + Wheel', desc: 'Zoom in or out',
     },
     {
-      keyLabel: `Mouse / RMB drag`,
-      desc: 'Free look / Orbit top view',
+      keyLabel: `RMB drag`,
+      desc: 'Orbit camera',
     },
     { keyLabel: formatKeyCode(kb.landMap), desc: 'World atlas and ranch land' },
     { keyLabel: formatKeyCode(kb.buildMenu), desc: 'Build · Farm plots, fences and roads' },

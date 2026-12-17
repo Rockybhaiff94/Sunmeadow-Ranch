@@ -4,6 +4,8 @@
  * LandManager, and WORLD_CATALOG while adding farming, crops, inventory, economy, weather & saving.
  */
 
+export const HOUSE_SCALE = 1.05;
+
 import type { GameSettings } from './settings';
 
 export const CONFIG = {

@@ -1,3 +1,4 @@
+import { HOUSE_SCALE } from './config';
 import * as THREE from 'three';
 import type { MaterialLibrary } from './materials';
 import type { BuildCategory, MaterialRequirement } from './buildLogic';
@@ -1958,9 +1959,17 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
 // Keep the ink on the main forms. Tiny hardware and repeated paving stay clean.
 for (const item of BUILD_CATALOG_LIST) {
   if (item.isRoad || item.isFence || item.id === 'farm_plot') continue;
+  const scale = item.category === 'houses' ? HOUSE_SCALE : 1;
+  if (scale !== 1) {
+    const {width, depth, height} = item.size;
+    item.size = {width: width*scale, depth: depth*scale, height: height*scale};
+  }
   const build = item.build;
   item.build = mats => {
-    const root = build(mats);
+    const model = build(mats);
+    // Placement animates the root scale, so keep the permanent scale inside it.
+    const root = scale === 1 ? model : new THREE.Group().add(model);
+    model.scale.multiplyScalar(scale);
     const forms: {mesh: THREE.Mesh; area: number}[] = [];
     root.traverse(obj => {
       if (!(obj instanceof THREE.Mesh) || obj.userData.isStorybookOutline ||

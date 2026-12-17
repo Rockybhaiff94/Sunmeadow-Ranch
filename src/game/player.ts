@@ -306,7 +306,11 @@ export class PlayerController {
     this.headPivot.position.set(0, 0.58, 0);
     this.torsoPivot.add(this.headPivot);
 
-    const head = new THREE.Mesh(geo.dodecahedron(0.26, 1), mats.skinTones[0]);
+    const neck = new THREE.Mesh(geo.cylinder(.108, .122, .19, 9), mats.skinTones[0]);
+    neck.position.y = -.018;
+    this.headPivot.add(neck);
+
+    const head = new THREE.Mesh(geo.dodecahedron(0.26, 2), mats.skinTones[0]);
     head.position.y = 0.24;
     head.scale.set(1.04, 0.98, 0.98);
     head.castShadow = true;
@@ -322,7 +326,7 @@ export class PlayerController {
       eye.position.set(ex, 0, 0);
       this.eyesGroup.add(eye);
 
-      const shine = new THREE.Mesh(geo.box(0.018, 0.018, 0.016), eyeShineMat);
+      const shine = new THREE.Mesh(geo.sphere(.009, 6, 4), eyeShineMat);
       shine.position.set(ex + 0.012, 0.016, 0.014);
       this.eyesGroup.add(shine);
 
@@ -340,7 +344,10 @@ export class PlayerController {
     nose.position.set(0, 0.22, 0.26);
     this.headPivot.add(nose);
 
-    const smile = new THREE.Mesh(geo.box(0.09, 0.02, 0.02), beltMat);
+    const smile = new THREE.Mesh(geo.custom('farmer-smile', () =>
+      new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(-.046,.01,-.006),new THREE.Vector3(0,-.013,.008),new THREE.Vector3(.046,.01,-.006)
+      ), 6,.008,5,false)), beltMat);
     smile.position.set(0, 0.165, 0.245);
     this.headPivot.add(smile);
 
@@ -358,7 +365,12 @@ export class PlayerController {
     for (const hx of [-0.21, 0.21]) {
       const sideLock = new THREE.Mesh(farmerBox(0.09, 0.18, 0.16), hairMat);
       sideLock.position.set(hx, 0.26, 0.03);
+      sideLock.rotation.z = -hx * .52;
       this.headPivot.add(sideLock);
+      const ear = new THREE.Mesh(geo.dodecahedron(.052, 1), mats.skinTones[0]);
+      ear.position.set(Math.sign(hx)*.253,.212,.033);
+      ear.scale.set(.76,1.13,.88);
+      this.headPivot.add(ear);
     }
     const bangs = new THREE.Mesh(farmerBox(0.32, 0.075, 0.11), hairMat);
     bangs.position.set(-0.04, 0.38, 0.19);
@@ -366,14 +378,14 @@ export class PlayerController {
     this.headPivot.add(bangs);
 
     // Wide-brimmed storybook straw hat with warm outline & fluttering red ribbon tails
-    const brim = new THREE.Mesh(geo.cylinder(0.56, 0.62, 0.065, 12), mats.strawHat);
+    const brim = new THREE.Mesh(geo.cylinder(0.56, 0.62, 0.065, 16), mats.strawHat);
     brim.position.y = 0.43;
     brim.rotation.x = -0.05;
     brim.castShadow = true;
     mats.attachOutline(brim, 0xe8c77a, 0.016);
     this.headPivot.add(brim);
 
-    const crown = new THREE.Mesh(geo.cylinder(0.24, 0.32, 0.25, 10), mats.strawHat);
+    const crown = new THREE.Mesh(geo.cylinder(0.24, 0.32, 0.25, 16), mats.strawHat);
     crown.position.set(0, 0.56, -0.01);
     crown.castShadow = true;
     mats.attachOutline(crown, 0xe8c77a, 0.016);

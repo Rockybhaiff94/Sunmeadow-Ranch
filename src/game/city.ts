@@ -1,3 +1,4 @@
+import { HOUSE_SCALE } from './config';
 import {NpcAgent} from './npc';
 import * as T from 'three';
 import type { MaterialLibrary } from './materials';
@@ -6,7 +7,7 @@ import type { Collider } from './config';
 type Service = 'fuel' | 'dealer' | 'animals' | 'supply';
 export interface CityBuilding {
   id: string; name: string; type: string; district: string; icon: string;
-  x: number; z: number; doorX: number; doorZ: number; face: number;
+  x: number; z: number; doorX: number; doorZ: number; street: number; face: number;
   hours: string; interiorId: string|null; service?: Service; movedToCity: boolean;
   width: number; depth: number;
 }
@@ -23,47 +24,49 @@ const services: Record<string,Service> = {
   fuel_station:'fuel', vehicle_dealer:'dealer', animal_market:'animals', hardware:'supply'
 };
 // Each row is addressed from its pavement. Doors always face the road.
-function row(district:string, street:number, face:number, start:number, entries:string[]) {
+function row(district:string, street:number, face:number, lots:number[], entries:string[]) {
   entries.forEach((entry,i) => {
     const [id,name,icon]=entry.split('|');
-    const x=start+15*i, z=street-face*15;
     const big = district==='Foundry End' || district==='Motor Row';
-    const width=big?12:8+(CITY_BUILDINGS.length%4), depth=big?11:8;
+    // Reserve deeper front yards for vehicle displays and residential gates.
+    const setback=big||district==='Rosebank'?15:13.75;
+    const x=lots[i], z=street-face*setback;
+    const width=(big?12:8+(CITY_BUILDINGS.length%4))*HOUSE_SCALE, depth=(big?11:8)*HOUSE_SCALE;
     const hours=['police','fire_station','clinic','fuel_station'].includes(id)?'24 hours':
       district==='Rosebank'?'08:00–18:00':district==='Market Street'?'07:00–20:00':'08:00–17:00';
-    CITY_BUILDINGS.push({id,name,icon,district,type:id,x,z,face,width,depth,
+    CITY_BUILDINGS.push({id,name,icon,district,type:id,x,z,street,face,width,depth,
       doorX:x,doorZ:z+face*(depth/2+0.9),hours,service:services[id],movedToCity:!!services[id],interiorId:id});
   });
 }
-row('Motor Row',330,-1,-45,['tyres|Wheelwright Tyres|◎','garage|Hearth Garage|⚙','vehicle_dealer|Bell Motors|◆']);
-row('Motor Row',330,-1,15,['fuel_station|Swift Fuel|◈','tractor_dealer|Field Machinery|⚙']);
-row('Willow Pens',390,1,15,['pet_shop|Paws & Whiskers|♥','animal_market|Livestock Mart|♞','vet|Willow Vets|✚']);
-row('Willow Pens',390,1,75,['feed_store|Millbrook Feed|♧']);
-row('Market Street',390,1,-105,['supermarket|Fresh Basket|✿','grocer|Green Grocer|♧','butcher|The Butcher|◆']);
-row('Market Street',390,1,-45,['food_store|Pantry Foods|✿','bakery|Buttercup Bakery|❧','hardware|Build & Supply|⚒']);
-row('Market Street',390,-1,-105,['farm_supply|Seed & Feed|♧','general_store|General Store|★','clothing|Sunday Threads|♢']);
-row('Market Street',390,-1,15,['cafe|Honey Café|☕','restaurant|Riverside Table|♨','pizza|Oven Pizza|◕']);
-row('Market Street',450,1,-105,['ice_cream|Sweet Scoops|♦','florist|Iris Florist|✿','bookshop|Chapter Books|▤']);
-row('Town Centre',390,-1,-45,['town_hall|Town Hall|♜','bank|Clover Bank|$','post_office|Post Office|✉']);
-row('Town Centre',450,1,-15,['clock_tower|Bell Tower|◷']);
-row('Town Centre',450,1,15,['library|Public Library|▤','clinic|Oak Clinic|✚','police|Constabulary|★']);
-row('Town Centre',450,-1,15,['fire_station|Fire & Rescue|♨']);
-row('Foundry End',330,-1,-105,['sawmill|Pine Sawmill|⚒','lumber_yard|Lumber Yard|♠','grain_mill|Grain Mill|♧']);
-row('Foundry End',330,-1,75,['warehouse|Warehouse|▦','freight|Freight Depot|⬥','recycling|Recycling|♻']);
-row('Rosebank',450,-1,-105,['cottage|12 Rosebank|✿','villa|14 Rosebank|✿','bungalow|16 Rosebank|✿']);
-row('Rosebank',510,1,-105,['apartments|18 Rosebank|▦','school|Village School|✎','church|St Agnes|✝']);
-row('Rosebank',510,1,-45,['community_hall|Community Hall|♣']);
-row('Leisure',450,-1,-45,['cinema|Moon Cinema|★']);
-row('Leisure',510,-1,75,['campsite|Pine Camp|▲']);
-row('Leisure',510,-1,-105,['sports_field|Athletics Club|⚑']);
-row('Leisure',450,-1,75,['playground|Willow Park|♣']);
-row('Quayside',560,1,-45,['harbour|Boat House|⚓']);
-row('Quayside',560,1,15,['station|Cart Station|♞']);
+row('Motor Row',330,-1,[-43, -29, -15],['tyres|Wheelwright Tyres|◎','garage|Hearth Garage|⚙','vehicle_dealer|Bell Motors|◆']);
+row('Motor Row',330,-1,[15, 29],['fuel_station|Swift Fuel|◈','tractor_dealer|Field Machinery|⚙']);
+row('Willow Pens',390,1,[16, 29, 42],['pet_shop|Paws & Whiskers|♥','animal_market|Livestock Mart|♞','vet|Willow Vets|✚']);
+row('Willow Pens',390,1,[75],['feed_store|Millbrook Feed|♧']);
+row('Market Street',390,1,[-74, -102, -88],['supermarket|Fresh Basket|✿','grocer|Green Grocer|♧','butcher|The Butcher|◆']);
+row('Market Street',390,1,[-16, -47, -34],['food_store|Pantry Foods|✿','bakery|Buttercup Bakery|❧','hardware|Build & Supply|⚒']);
+row('Market Street',390,-1,[-86, -100, -73],['farm_supply|Seed & Feed|♧','general_store|General Store|★','clothing|Sunday Threads|♢']);
+row('Market Street',390,-1,[29, 16, 42],['cafe|Honey Café|☕','restaurant|Riverside Table|♨','pizza|Oven Pizza|◕']);
+row('Market Street',450,1,[-101, -88, -75],['ice_cream|Sweet Scoops|♦','florist|Iris Florist|✿','bookshop|Chapter Books|▤']);
+row('Town Centre',390,-1,[-43, -30, -17],['town_hall|Town Hall|♜','bank|Clover Bank|$','post_office|Post Office|✉']);
+row('Town Centre',450,1,[-15],['clock_tower|Bell Tower|◷']);
+row('Town Centre',450,1,[16, 29, 42],['library|Public Library|▤','clinic|Oak Clinic|✚','police|Constabulary|★']);
+row('Town Centre',450,-1,[16],['fire_station|Fire & Rescue|♨']);
+row('Foundry End',330,-1,[-104, -76, -90],['sawmill|Pine Sawmill|⚒','lumber_yard|Lumber Yard|♠','grain_mill|Grain Mill|♧']);
+row('Foundry End',330,-1,[76, 104, 90],['warehouse|Warehouse|▦','freight|Freight Depot|⬥','recycling|Recycling|♻']);
+row('Rosebank',450,-1,[-104, -90, -76],['cottage|12 Rosebank|✿','villa|14 Rosebank|✿','bungalow|16 Rosebank|✿']);
+row('Rosebank',510,1,[-104, -90, -76],['apartments|18 Rosebank|▦','school|Village School|✎','church|St Agnes|✝']);
+row('Rosebank',510,1,[-45],['community_hall|Community Hall|♣']);
+row('Leisure',450,-1,[-45],['cinema|Moon Cinema|★']);
+row('Leisure',510,-1,[80],['campsite|Pine Camp|▲']);
+row('Leisure',510,-1,[-93],['sports_field|Athletics Club|⚑']);
+row('Leisure',450,-1,[80],['playground|Willow Park|♣']);
+row('Quayside',560,1,[-15],['harbour|Boat House|⚓']);
+row('Quayside',560,1,[15],['station|Cart Station|♞']);
 
-row('Market Street',450,1,75,['burger_shop|Briar Burgers|★']);
+row('Market Street',450,1,[75],['burger_shop|Briar Burgers|★']);
 
 const ink=0x453837, oak=0x935936, cream=0xffefc9, brass=0xe9a746, teal=0x306461;
-// Retain each original street address so other buildings and saved positions stay put.
+// Keep stable IDs and facade order while grouping active storefronts together.
 export const mergers:Record<string,string>={
   tyres:'garage',tractor_dealer:'vehicle_dealer',feed_store:'farm_supply',
   grocer:'supermarket',butcher:'supermarket',food_store:'supermarket',general_store:'supermarket',
@@ -84,7 +87,7 @@ export function category(id:string){
   return Object.keys(groups).find(group=>groups[group].includes(id))??'Public services';
 }
 export const greens=CITY_BUILDINGS.filter(b=>mergers[b.id]);
-const gardens=[...greens,{x:-15,z:495,face:1},{x:45,z:525,face:-1},{x:45,z:545,face:1}];
+export const gardens=[...greens,{x:-15,z:495,face:1,street:510},{x:45,z:525,face:-1,street:510},{x:45,z:545,face:1,street:560}];
 const namesById:Record<string,string>={garage:'Hearth Garage & Tyres',vehicle_dealer:'Bell Motors & Tractors',
   supermarket:'Fresh Basket Market',restaurant:'Riverside Diner',bakery:'Bakery & Scoops',
   farm_supply:'Seed & Feed',sawmill:'Pine Mill & Timber',warehouse:'Freight Warehouse'};
@@ -106,6 +109,7 @@ class StreetKit {
   private uv:number[]=[];
   private origin=new T.Vector3();
   private dir=1;
+  private scale=1;
   private temp=new T.Object3D();
   private white:T.Material;
   constructor(readonly mats:MaterialLibrary,readonly cols:Collider[]) {
@@ -115,14 +119,15 @@ class StreetKit {
       this.atlas.width=2048; this.atlas.height=2048;
     }
   }
-  at(x=0,z=0,dir=1){this.origin.set(x,0,z);this.dir=dir;}
+  at(x=0,z=0,dir=1,scale=1){this.origin.set(x,0,z);this.dir=dir;this.scale=scale;}
   solid(x:number,z:number,w:number,d:number,id='street'){
+    x*=this.scale; z*=this.scale; w*=this.scale; d*=this.scale;
     this.cols.push({kind:'box',id:'city-'+id+'-'+this.cols.length,x:this.origin.x+x*this.dir,z:this.origin.z+z*this.dir,halfW:w/2,halfD:d/2});
   }
   shape(geo:T.BufferGeometry,x:number,y:number,z:number,w:number,h:number,d:number,c:number|T.Material,rx=0,ry=0,rz=0){
     const ob=this.temp;
-    ob.position.set(this.origin.x+x*this.dir,y,this.origin.z+z*this.dir);
-    ob.scale.set(w,h,d);
+    ob.position.set(this.origin.x+x*this.dir*this.scale,y*this.scale,this.origin.z+z*this.dir*this.scale);
+    ob.scale.set(w,h,d).multiplyScalar(this.scale);
     ob.rotation.set(rx,ry+(this.dir<0?Math.PI:0),rz,'YXZ');ob.updateMatrix();
     const mat=typeof c==='number'?this.white:c;
     const key=[geo.id,mat.id,Math.floor((ob.position.x+48)/96),Math.floor((ob.position.z-306)/96)].join('/');
@@ -159,6 +164,7 @@ class StreetKit {
       ctx.textBaseline='middle';ctx.textAlign='center';ctx.fillStyle='#fff3cf';
       ctx.font='bold 32px Georgia, serif';ctx.fillText(text,128,49,229);ctx.restore();
     }
+    x*=this.scale; y*=this.scale; z*=this.scale; w*=this.scale; h*=this.scale;
     const facing=this.dir*(back?-1:1);
     for(const [a,b] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]){
       this.vertices.push(this.origin.x+x*this.dir+(a-.5)*w*facing,y+(b-.5)*h,this.origin.z+z*this.dir);
@@ -198,11 +204,12 @@ export function facade(i:number){
 }
 
 function building(k:StreetKit,b:CityBuilding,i:number) {
-  const {id,width:w,depth:d}=b;
+  const {id}=b;
+  const w=b.width/HOUSE_SCALE,d=b.depth/HOUSE_SCALE;
   const h=id==='apartments'?9.6:id==='town_hall'||id==='cinema'?7:i%3===0?5.8:4.5;
   const {accent,roof,wall}=facade(i),front=d/2;
   const glass=k.mats.windowGlow;
-  k.at(b.x,b.z,b.face);
+  k.at(b.x,b.z,b.face,HOUSE_SCALE);
   k.solid(0,0,w,d,id);
   k.box(0,h/2,0,w,h,d,wall);
   k.box(0,.21,0,w+.14,.42,d+.12,0x987f6a);
@@ -277,7 +284,7 @@ function building(k:StreetKit,b:CityBuilding,i:number) {
     }
   }
   if(id==='pet_shop'||id==='animal_market'){
-    k.label('P A W S',-2.65,1.84,front+.4,1.89,.91);
+    k.label(id==='pet_shop'?'P A W S':'H E R D',-2.65,1.84,front+.4,1.89,.91);
     const cx=w*.3;
     k.round(cx,1.77,front+.36,.53,.08,brass,Math.PI/2);
     for(const s of [-1,1]){
@@ -298,9 +305,221 @@ function building(k:StreetKit,b:CityBuilding,i:number) {
   if(b.district==='Rosebank'){
     k.tree(5.94,front+1.37,.84);
     for(const s of [-1,1]){
-      k.box(s*4,.53,front+3,5.5,1.06,.16,cream);k.solid(s*4,front+3,5.5,.17);
+      k.box(s*3.92,.53,front+3,5.32,1.06,.16,cream);k.solid(s*3.92,front+3,5.32,.17);
       for(let n=0;n<5;n++)k.fruit(s*(n+1.85),.52,front+2.3,.64,0x7c9f56);
     }
+  }
+}
+
+// Front paths end at the pavement. Keep the central strip clear for shop entry.
+function frontage(k:StreetKit,b:CityBuilding,i:number) {
+  const {width:w,depth,face,x,z,district}=b;
+  const {accent,roof}=facade(i);
+  k.at(x,z,face);
+  const f=depth/2;
+  const wide=district==='Motor Row'||district==='Foundry End';
+  const garden=district==='Rosebank';
+  streetDisplay(k,b,accent);
+  const length=Math.abs(b.street-z)-7.46-f;
+  for(let j=0;j<4;j++){
+    k.box(0,.039,f+(j+.5)*length/4,wide?3.8:2.16,.07,length/4-.035,j%2?0xd7c4a4:0xe2ceb0);
+  }
+  k.box(0,.11,f+.5,1.64,.045,.62,accent);
+  // Rear service entrance and shuttered windows facing the next block.
+  k.box(0,1.19,-f-.07,1.72,2.38,.16,ink);
+  k.box(0,1.11,-f-.17,1.49,2.22,.08,oak);
+  k.box(0,1.69,-f-.23,1.13,.61,.06,k.mats.windowGlow);
+  k.fruit(-.52,1,-f-.25,.085,brass);
+  k.box(0,2.56,-f-.46,2.3,.15,1.06,roof,-.18);
+  for(const sign of [-1,1]){
+    const wx=sign*w*.31;
+    k.box(wx,1.86,-f-.09,1.89,1.71,.17,accent);
+    k.box(wx,1.86,-f-.19,1.55,1.42,.06,k.mats.windowGlow);
+    k.box(wx,1.86,-f-.24,.09,1.48,.065,cream);
+    k.box(wx,1.91,-f-.24,1.62,.09,.065,cream);
+    k.box(wx,1,-f-.26,2,.14,.44,cream);
+    k.box(sign*1.19,2.08,f+.19,.26,.48,.31,ink);
+    k.box(sign*1.19,2.09,f+.33,.21,.32,.12,k.mats.lanternGlow);
+    if(garden){
+      // Open gates, with leaves folded back into the gardens.
+      const gx=sign*1.29;
+      k.box(gx,.7,f+3,.23,1.4,.24,oak);
+      k.fruit(gx,1.46,f+3,.17,brass);
+      for(const h of [.32,.92]) k.box(gx,h,f+2.44,.1,.13,1.15,accent);
+      for(let n=0;n<5;n++)k.box(gx,.65,f+2+n*.215,.13,1.1,.15,cream);
+      k.solid(gx,f+2.49,.24,1.28,'gate');
+      for(let n=0;n<9;n++)k.box(sign*(1.79+n*.59),.65,f+3,.17,1.31,.2,cream);
+      for(let n=0;n<7;n++)k.fruit(sign*(1.86+n*.63),1.06,f+2.25,.19,n%2?0xf49380:0xf4ce56);
+    }else if(wide){
+      // Painted safety bollards outside workshops.
+      k.round(wx,.53,f+1,.119,1,ink);
+      for(const h of [.6,.86])k.round(wx,h,f+1,.124,.15,brass);
+      k.solid(wx,f+1,.25,.25,'bollard');
+    }else if(sign===-1 || i%2===0){
+      const px=sign*(w/2-.58);
+      k.round(px,.34,f+1.4,.44,.61,0xb56847);
+      k.round(px,.63,f+1.4,.48,.13,0xe49a68);
+      k.fruit(px,.92,f+1.4,.51,0x668849);
+      if(i%3===1)k.fruit(px,1.39,f+1.4,.38,0x829f46);
+      else for(let n=0;n<6;n++)k.fruit(px+.29*Math.cos(n),1.28,f+1.4+.29*Math.sin(n),.13,n%2?0xffd573:0xf28683);
+      k.solid(px,f+1.4,.87,.87,'planter');
+    }
+  }
+}
+
+// Use door-local coordinates so the same detail faces the pavement on either side.
+function streetDisplay(k:StreetKit,b:CityBuilding,accent:number){
+  const f=b.depth/2, id=b.id, z=f+1.82;
+  if(id==='restaurant'||id==='bakery'){
+    const x=2.56;
+    k.round(x,.81,z,.62,.1,cream);
+    k.round(x,.45,z,.08,.83,ink);
+    k.round(x,1.64,z,.04,1.68,oak);
+    k.shape(k.mats.geo.cone(1,1,8),x,2.53,z,1.16,.53,1.16,accent);
+    k.round(x,2.26,z,1.15,.075,cream);
+    k.fruit(x,2.83,z,.09,brass);
+    for(const side of [-1,1]){
+      k.round(x+side*.91,.48,z,.32,.11,oak);
+      k.round(x+side*.91,.26,z,.08,.48,ink);
+      k.box(x+side*1.18,.81,z,.08,.66,.48,accent);
+      k.round(x+side*.32,.95,z,.102,.18,teal);
+      k.round(x+side*.32,1.045,z,.087,.01,ink);
+    }
+    k.solid(x,z,2.54,1.22,'terrace');
+  }else if(['supermarket','farm_supply','florist','bookshop'].includes(id)){
+    const x=2.58;
+    k.box(x,.46,z,1.86,.8,.76,oak);
+    for(const h of [.22,.52,.82]) k.box(x,h,z+.41,1.93,.15,.08,0xc99252);
+    for(let j=0;j<9;j++){
+      const dx=x+(j-4)*.185;
+      if(id==='bookshop'){
+        const h=.29+.075*(j%3);
+        k.box(dx,.86+h/2,z,.16,h,.36,coats[j%7]);
+        k.box(dx,.96,z+.19,.125,.04,.02,cream);
+      }else{
+        const flowers=id==='florist';
+        if(flowers)k.round(dx,1.04,z,.024,.44,0x628048);
+        for(const side of [-1,1])k.fruit(dx,flowers?1.24+.06*(j%3):.95,z+.15*side,.133,
+          flowers?[0xffbb44,0xf28a9a,cream][j%3]:[0xd65436,0x96af46,0xf0ac3a][Math.floor(j/3)]);
+      }
+    }
+    k.solid(x,z,1.95,.9,'display');
+  }else if(id==='garage'){
+    for(let j=0;j<3;j++){
+      k.round(2.37,.2+j*.34,f+1.01,.56,.32,ink);
+      k.round(2.37,.37+j*.34,f+1.01,.29,.025,0x817b73);
+    }
+    k.solid(2.37,f+1.01,1.12,1.12,'tyres');
+  }else if(id==='fuel_station'){
+    for(const side of [-1,1]){
+      const x=side*3.8;
+      k.box(x,2.04,f+2.4,1.42,.12,.94,cream);
+      k.box(x,1.47,f+2.93,.68,.21,.045,ink);
+      for(let j=-1;j<2;j++)k.box(x+j*.19,1.47,f+2.96,.09,.12,.02,0xacd7b2);
+      k.shape(k.mats.geo.torus(1,.095,5,16),x+side*.65,.97,f+2.58,.31,.65,.36,ink);
+      k.box(x+side*.73,1.55,f+2.64,.14,.4,.15,teal,0,0,side*.35);
+    }
+  }else if(id==='harbour'||id==='station'){
+    for(const side of [-1,1]){
+      const x=side*2.65;
+      k.shape(k.mats.geo.torus(1,.25,6,16),x,1.67,f+.54,.48,.48,.48,0xd85b36);
+      for(let j=0;j<4;j++){
+        const a=j*Math.PI/2;
+        k.box(x+.48*Math.cos(a),1.67+.48*Math.sin(a),f+.54,.25,.18,.255,cream,0,0,a);
+      }
+    }
+  }else if(id==='post_office'||id==='community_hall'){
+    k.round(2.31,.73,z,.34,1.42,0xbd4335);
+    k.round(2.31,1.47,z,.41,.12,ink);
+    k.box(2.31,1.14,z+.33,.37,.1,.06,ink);
+    k.box(2.31,.84,z+.34,.28,.23,.05,cream);
+    k.solid(2.31,z,.74,.74,'mailbox');
+  }
+}
+
+function neighbourhood(k:StreetKit){
+  k.at();
+  // A pair of covered waiting benches at the square and street trees along its edges.
+  for(const x of [-40,-20])for(const z of [418,428]){
+    k.tree(x,z,1.18);
+    k.round(x,.27,z,1.28,.44,0xa25839);
+    k.round(x,.54,z,1.39,.14,oak);
+    k.round(x,.62,z,1.04,.05,0x749549);
+    k.solid(x,z,2.62,2.62,'tree-seat');
+  }
+  for(const s of [-1,1]){
+    for(const z of [414,432]){
+      const x=-30+s*6;
+      k.box(x,.36,z,6,.61,1.05,0xb16b48);
+      k.solid(x,z,6,1.05,'flowers');
+      for(let n=0;n<11;n++){
+        k.fruit(x-2.55+n*.51,.84,z,.42,0x668c42);
+        k.fruit(x-2.55+n*.51,1.19,z+.14*Math.cos(n),.16,n%3?0xffad73:0xffebae);
+      }
+    }
+    // Shelter back, slatted bench, route panels and lamps.
+    k.box(9,.58+s*.14,321.47,3.48,.15,.67,oak);
+    k.box(9+s*1.36,.31,321.47,.15,.58,.62,ink);
+    k.box(9+s*1.42,1.71,320.95,1.07,1.29,.1,cream);
+    for(let j=0;j<5;j++)k.box(9+s*1.42,2.12-j*.2,321.02,.69,.055,.05,j===0?teal:oak);
+    for(let j=0;j<5;j++){
+      const x=s*(14+23*j);
+      k.tree(x,318,1.13+j%2*.22);
+      k.tree(x+s*5,318,.79);
+      if(j!==2 && j!==3) k.tree(x,535,1.12);
+    }
+    for(const end of [7,17,25,35,40,50,60,70,79,89,99,109]){
+      const x=s*end;
+      k.round(x,.86,570,.2,1.58,oak);k.solid(x,570,.42,.42,'quay');
+      k.round(x,1.68,570,.26,.14,cream);
+      k.round(x,1.26,570,.21,.23,teal);
+    }
+  }
+  k.box(9,1.46,320.8,4.62,2.88,.14,teal);
+  k.solid(9,321.12,4.62,1.04,'shelter');
+  // Timber railings with openings to the piers.
+  for(const s of [-1,1])for(const x of [12,30,45,65,84,104]){
+    for(const dx of [-5,0,5])k.box(s*x+dx,.73,570,.17,1.36,.18,oak);
+    for(const h of [.55,1.19])k.box(s*x,h,570,10,.14,.14,oak);
+    k.solid(s*x,570,10.1,.22,'rail');
+  }
+  // Willow Park slide, ladder and shaded picnic tables.
+  for(const s of [-1,1]){
+    k.box(80+s*.68,1.14,491,.13,2.3,.13,teal);
+    k.box(80+s*.74,1.51,493,.11,.32,5,0xba5439,.47);
+  }
+  for(let n=0;n<7;n++)k.box(80,.25+n*.3,490.97,1.32,.1,.14,oak);
+  for(const x of [73,112]){
+    k.tree(x-2,493,1.27);
+    k.box(x,.93,494,2.84,.17,1.27,oak);
+    for(const s of [-1,1]){
+      k.box(x+s,.48,494,.18,.94,2.21,teal);
+      k.box(x,.51,494+s,2.86,.14,.47,oak);
+    }
+    k.solid(x,494,2.86,2.42,'picnic');
+  }
+  for(let j=0;j<36;j++){
+    const a=j*Math.PI/18;
+    const x=98+Math.cos(a)*5.84,z=492+Math.sin(a)*5.84;
+    k.fruit(x,.09,z,.37+.15*Math.sin(j*7),j%2?0x948779:0xb1a994);
+    if(j%5<2)for(let i=-1;i<=1;i++){
+      k.round(x+i*.17,.48,z,.038,.87,0x75903a);
+      k.round(x+i*.17,.94,z,.067,.28,0x814c2f);
+    }
+  }
+  for(const {x,z,face} of gardens){
+    for(const s of [-1,1]){
+      const gx=x+s*3.51,gz=z+face*3.82;
+      for(let i=-2;i<=2;i++)k.box(gx+i,.52,gz,.14,1.04,.16,cream);
+      for(const h of [.34,.83])k.box(gx,h,gz,4.4,.12,.13,oak);
+      k.solid(gx,gz,4.42,.2,'picket');
+    }
+    for(const s of [-1,1]){
+      k.box(x+s*1.24,1.35,z+face*3.72,.19,2.7,.21,teal);
+      k.solid(x+s*1.24,z+face*3.72,.22,.22,'arbour');
+    }
+    k.box(x,2.73,z+face*3.72,3.3,.21,.46,oak);
+    for(let j=-4;j<=4;j++)k.fruit(x+j*.36,2.91,z+face*3.72,.32,j%3?0x638949:0xec8973);
   }
 }
 
@@ -322,7 +541,8 @@ function civic(k:StreetKit){
   k.at();
   for(const r of CITY_STREETS)k.box(r.x,.008,r.z,r.w,.056,r.d,0x807d79);
   for(const x of routes)for(const [i,z] of avenues.entries()){
-    k.sign(names[i],x+5.55,z-5.55,2.97);
+    // The bus bay has its own fascia. A second board here blocks the chase camera.
+    if(x!==0 || i!==0) k.sign(names[i],x+5.55,z-5.55,2.97);
     for(let j=-4;j<=4;j++)k.box(x+j*.95,.046,z+6,.55,.018,2.05,cream);
     if(i<4)for(let j=10;j<46;j+=5)k.box(x,.049,z+j,.15,.021,2.55,cream);
     k.round(x-5.65,1.92,z+5.65,.105,3.84,ink);
@@ -348,7 +568,9 @@ function civic(k:StreetKit){
   k.label('Sunmeadow Ranch ↑',0,6.2,309.42,9.77,1.78);
   k.shape(k.mats.geo.cylinder(1,1,6,5),0,7.89,309,1.21,.38,1.21,brass,Math.PI/2);
   k.label('♜ ≋',0,7.86,308.76,1.58,1.26,true);
-  k.solid(CITY_STOP.x,CITY_STOP.z,.18,.18);
+  // Keep the boarding point open. Mount the route panel on the shelter fascia.
+  k.box(9,2.92,323.26,4.92,.59,.14,teal);
+  k.label('Bellwater Express',9,2.92,323.34,4.88,.55);
   k.box(9,2.93,322,5,.27,2.5,teal);
   for(const x of [7,11]){k.box(x,1.5,322,.17,3,.17,oak);k.solid(x,322,.2,.2);}
   k.sign('P • Free parking',-53,364);
@@ -412,6 +634,9 @@ export class City {
   readonly colliders:Collider[]=[];
   private readonly crowd:Traveller[]=[];
   private time=0;
+  readonly cameraWalls:T.Box3[]=[];
+  private readonly spray:T.InstancedMesh;
+  private readonly drop=new T.Object3D();
 
   constructor(private readonly mats:MaterialLibrary) {
     this.group.name='Bellwater';
@@ -420,8 +645,24 @@ export class City {
     // Colliders must already exist on the first frame after teleporting.
     const kit=new StreetKit(mats,this.colliders);
     CITY_BUILDINGS.forEach((b,i)=>building(kit,b,i));
-    civic(kit);kit.finish();
+    CITY_BUILDINGS.forEach((b,i)=>frontage(kit,b,i));
+    civic(kit);
+    neighbourhood(kit);
+    kit.finish();
     this.group.add(kit.parent);
+    // The visible city is batched, so use a few simple volumes for the chase camera.
+    for(const b of CITY_BUILDINGS){
+      this.cameraWalls.push(new T.Box3(
+        new T.Vector3(b.x-b.width/2,0,b.z-b.depth/2),
+        new T.Vector3(b.x+b.width/2,4.5*HOUSE_SCALE,b.z+b.depth/2)));
+    }
+    this.cameraWalls.push(new T.Box3(new T.Vector3(6.48,2.5,320.7),new T.Vector3(11.52,3.25,323.42)),
+      new T.Box3(new T.Vector3(6.6,0,320.67),new T.Vector3(11.4,2.8,321.1)));
+    this.spray=new T.InstancedMesh(mats.geo.dodecahedron(1),mats.getFlatMaterial(0xa3e5ed),96);
+    this.spray.name='Bellwater • cascading fountain';
+    this.spray.position.set(-30,0,423);
+    this.spray.boundingSphere=new T.Sphere(new T.Vector3(0,1.8,0),4);
+    this.group.add(this.spray);
 
     this.populate();
   }
@@ -498,6 +739,19 @@ export class City {
     this.group.visible=Math.abs(x)<340&&Math.abs(z-450)<340;
     if(!this.group.visible)return;
     this.time+=dt;
+    this.spray.visible=Math.hypot(x+30,z-423)<55;
+    if(this.spray.visible){
+      for(let i=0;i<this.spray.count;i++){
+        const a=Math.floor(i/12)*Math.PI/4;
+        const t=(i%12/12+this.time*1.2)%1;
+        const r=1.82+t*1.35;
+        this.drop.position.set(Math.cos(a)*r,2.43+.68*t-2.42*t*t,Math.sin(a)*r);
+        this.drop.scale.set(.064,.086+.111*t,.064);
+        this.drop.updateMatrix();
+        this.spray.setMatrixAt(i,this.drop.matrix);
+      }
+      this.spray.instanceMatrix.needsUpdate=true;
+    }
     this.streetLife(dt,x,z,life,minutes);
     for(let i=0;i<this.crowd.length;i++){
       const t=this.crowd[i],ob=t.model;
@@ -528,9 +782,9 @@ export class City {
 // Evaluate the clock directly so crossing a map boundary never resets a routine.
 export function dailyRoute(i:number,minutes:number){
   const green=gardens[i%gardens.length],face=green.face;
-  const street=green.z+face*15;
+  const street=green.street;
   const lane=street-face*(5.03+(i%3)*.18);
-  const shops=CITY_BUILDINGS.filter(b=>b.z===green.z&&b.face===face);
+  const shops=CITY_BUILDINGS.filter(b=>b.street===street&&b.face===face);
   const shop=shops[i%shops.length];
   const work=shop?.x??green.x+15;
   const start=340+(i*31)%156,clock=(minutes%1440)-start;

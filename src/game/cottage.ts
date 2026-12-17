@@ -161,6 +161,10 @@ export class CottageRoom {
       this.topPitch=T.MathUtils.clamp(this.topPitch+vertical,.62,1.49);
     }
   }
+  zoomBy(steps:number){
+    this.camera.zoom=T.MathUtils.clamp(this.camera.zoom*Math.pow(.88,steps),1,2.5);
+    this.camera.updateProjectionMatrix();
+  }
   viewCamera(night:number){
     this.sky.intensity=1.7-.86*night;
     this.sun.intensity=1.38-1.15*night;
@@ -168,7 +172,11 @@ export class CottageRoom {
     if(!this.immersive){
       const radius=15*Math.cos(this.topPitch);
       this.camera.position.set(-radius*Math.sin(this.topYaw),1.39+15*Math.sin(this.topPitch),radius*Math.cos(this.topYaw));
-      this.camera.lookAt(0,1.39,0);
+      const follow=1-1/this.camera.zoom;
+      const x=this.actor.root.position.x*follow,z=this.actor.root.position.z*follow;
+      this.camera.position.x+=x;
+      this.camera.position.z+=z;
+      this.camera.lookAt(x,1.39,z);
       return this.camera;
     }
     const p=this.actor.root.position;
@@ -277,6 +285,8 @@ export class CottageRoom {
     this.floors[1].visible=upper;
   }
   enter(shop?:import('./city').CityBuilding){
+    this.camera.zoom=1;
+    this.camera.updateProjectionMatrix();
     this.setView("overhead");
     this.topYaw=Math.PI;this.topPitch=Math.PI/4;this.pitch=-.21;
     this.yaw=0;

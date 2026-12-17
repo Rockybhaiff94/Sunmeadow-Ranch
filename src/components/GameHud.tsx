@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import type { CropId, HudSnapshot } from '../game/config';
-import type { CameraViewMode } from '../game/settings';
 import { CROP_IDS, CROPS } from '../game/crops';
 import { ITEMS, isSeedItem } from '../game/items';
 import { AnimalIcon, CashIcon, ItemIcon, RainIcon, SunMoonIcon, WaterDropIcon } from './Icons';
@@ -31,8 +30,6 @@ interface GameHudProps {
   onToggleBuildMenu: () => void;
   onToggleLandMap: () => void;
   onToggleModelViewer: () => void;
-  onSetCameraMode: (mode: CameraViewMode) => void;
-  onCycleCameraMode: (dir: 1 | -1) => void;
   onToggleLantern: () => void;
   onCancelStructurePlacement: () => void;
   onCancelBuildMode: () => void;
@@ -61,8 +58,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleBuildMenu,
   onToggleLandMap,
   onToggleModelViewer,
-  onSetCameraMode,
-  onCycleCameraMode,
   onToggleLantern,
   onCancelStructurePlacement,
   onCancelBuildMode,
@@ -144,41 +139,6 @@ export const GameHud: React.FC<GameHudProps> = ({
       className="fixed inset-0 pointer-events-none select-none overflow-hidden z-20"
       aria-label="Game HUD"
     >
-      {/* Stage 8: First-person Center Crosshair */}
-      {hud.cameraMode === 'first_person' &&
-        hud.activeModal === null &&
-        !hud.buildMenuOpen &&
-        !hud.consoleOpen && (
-          <div
-            data-testid="fp-crosshair"
-            aria-hidden="true"
-            className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-20"
-          >
-            <div className="relative w-5 h-5 flex items-center justify-center">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#fffaf0] ring-2 ring-[#3c2411]/75 shadow-sm" />
-              <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-[2px] h-1.5 bg-[#fffaf0]/85 shadow-sm" />
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-[2px] h-1.5 bg-[#fffaf0]/85 shadow-sm" />
-              <span className="absolute -left-1 top-1/2 -translate-y-1/2 h-[2px] w-1.5 bg-[#fffaf0]/85 shadow-sm" />
-              <span className="absolute -right-1 top-1/2 -translate-y-1/2 h-[2px] w-1.5 bg-[#fffaf0]/85 shadow-sm" />
-            </div>
-          </div>
-        )}
-
-      {/* Stage 8: Camera View Switch Label (~1s) */}
-      {hud.cameraViewLabel && (
-        <div
-          data-testid="camera-view-label"
-          className="fixed top-[126px] left-1/2 -translate-x-1/2 z-30 pointer-events-none"
-        >
-          <div className="storybook-panel px-4 py-1.5 rounded-2xl flex items-center gap-2 text-[#452d1b]">
-            <Camera className="w-4 h-4 text-[#c96636]" />
-            <span className="font-['Fredoka'] text-sm font-bold tracking-wide">
-              {hud.cameraViewLabel}
-            </span>
-          </div>
-        </div>
-      )}
-
       {/* Stage 8: Active Tree Chopping Health Bar */}
       {hud.activeModal === null && hud.treeHealthBar && (
         <div

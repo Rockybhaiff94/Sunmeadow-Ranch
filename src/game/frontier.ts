@@ -3,14 +3,14 @@ import * as T from 'three'
 import {biome,road,river,width,water,BRIDGES,POI,RANCH_STOP,type Travel} from './regions'
 import {getTerrainHeight as ground} from './terrain'
 import type {Collider} from './config'
-import {City,CITY_STOP} from './city'
+import {City,CITY_STREETS,CITY_BUILDINGS,gardens} from './city'
 import type {MaterialLibrary} from './materials'
 
 const distantCrown=new T.IcosahedronGeometry(1,0)
 const cube=new T.BoxGeometry(),rock=new T.DodecahedronGeometry(1),cone=new T.ConeGeometry(1,1,7),log=new T.CylinderGeometry(.83,1,1,7)
 const paint=new T.MeshStandardMaterial({flatShading:true,roughness:1})
 const floor=new T.MeshStandardMaterial({vertexColors:true,flatShading:true})
-const color=new T.Color()
+const color=new T.Color(),cityGrass=new T.Color(0xb3c96a)
 class Batch {
  parts=new Map<T.BufferGeometry,Array<[T.Matrix4,number]>>()
  pose=new T.Object3D()
@@ -24,7 +24,7 @@ class Batch {
    const mesh=new T.InstancedMesh(g,paint,items.length)
    items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,color.setHex(c))})
    mesh.receiveShadow=true;mesh.castShadow=items.length<480;group.add(mesh)
-   if(g===grassBlade || g===blossom) mesh.userData.groundPlant=true
+   if(g===grassBlade || g===blossom || g===tuft) mesh.userData.groundPlant=true
   }
  }
 }
@@ -71,6 +71,48 @@ function landmark(b:Batch,x:number,z:number,id:string){
  }
 }
 const {sin,cos}=Math
+// One instance per fan of leaves. Independent seed keeps terrain and saves stable.
+const tuft=new T.BufferGeometry()
+const blades:number[]=[]
+for(let n=0;n<7;n++){
+ const angle=n*2.4,dx=cos(angle),dz=sin(angle),h=.57+.4*cos(n*4)**2
+ const a=[.14*dx-.09*dz,0,.14*dz+.09*dx], b=[.14*dx+.09*dz,0,.14*dz-.09*dx]
+ const tip=[dx*(1.15-h),h,dz*(1.15-h)]
+ blades.push(...a,...b,...tip,...b,...a,...tip)
+}
+tuft.setAttribute('position',new T.Float32BufferAttribute(blades,3))
+tuft.computeVertexNormals()
+
+function lawn(x:number,z:number){
+ if(Math.abs(x)>148 || z<305 || z>565)return false
+ if(CITY_STREETS.some(r=>Math.abs(x-r.x)<r.w/2+3.4 && Math.abs(z-r.z)<r.d/2+3.4))return false
+ if(Math.abs(x+30)<22.5 && (Math.abs(z-423)<11.4 || Math.abs(z-360)<7.5))return false
+ if(Math.hypot(x-98,z-492)<6.3 || (Math.abs(x+83)<15 && Math.abs(z-545)<5.5))return false
+ if(gardens.some(g=>Math.abs(x-g.x)<1.4 && Math.abs(z-g.z)<6))return false
+ return !CITY_BUILDINGS.some(b=>{
+  const dx=Math.abs(x-b.x),front=(z-b.z)*b.face
+  return (dx<b.width/2+.32 && front> -b.depth/2-.4 && front<b.depth/2+.45) ||
+    (front>0 && front<8 && dx<(b.depth>10?6:1.52))
+ })
+}
+function cityMeadow(b:Batch,x0:number,z0:number){
+ let seed=173+(x0+192)*73+z0*193
+ const random=()=>((seed=seed*16807%2147483647)/2147483647)
+ const greens=[0x557e35,0x769d40,0x91b848,0xaaba54]
+ for(let n=0;n<300;n++){
+  const cx=x0+random()*64,cz=z0+random()*64
+  if(!lawn(cx,cz))continue
+  const flowering=random()<.16
+  for(let j=0;j<7;j++){
+   const x=cx+(random()-.5)*3,z=cz+(random()-.5)*3
+   if(!lawn(x,z))continue
+   const h=.14+random()*.24
+   b.add(tuft,greens[Math.floor(random()*4)],x,0,z,.4,h,.4,random()*6.28)
+   if(flowering && j<4)b.add(blossom,n%3===0?0xffc742:n%3===1?0xffeed2:0xcb99de,x,h*.85,z,.074,.046)
+   else if(random()<.046)b.add(rock,n%2?0xb3a78b:0x948e78,x,.022,z,.14,.074,.094,random()*6)
+  }
+ }
+}
 function chunk(i:number,j:number){
  const g=new T.Group(),b=new Batch(),cols:Collider[]=[]
  const x0=i*64,z0=j*64
@@ -86,6 +128,10 @@ function chunk(i:number,j:number){
    const id=biome(x,z).id
    const tint=({forest:0x87b15a,city:0x9bbb6d,meadow:0xa5c85b,river:0x81ad64,coast:0xecd292,snow:0xeaf6ff,pine:0x547748,canyon:0xe3a060,marsh:0x789a62,mountains:y>13?0xececeb:0xa19a7c} as Record<string,number>)[id]||0x87ad59
    color.setHex(Math.abs(z-river(x))<width(x)+4?0xd7ba7d:tint).multiplyScalar(.96+.054*sin(.3*x)*cos(.13*z))
+   if(id==='city'){
+    const patch=.5+.24*sin(.39*x+.18*z)+.16*cos(.71*z-.21*x)+.1*sin(1.37*x+z)
+    color.setHex(0x779d50).lerp(cityGrass,patch)
+   }
    colors.push(color.r,color.g,color.b)
   }
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));geo.computeVertexNormals()
@@ -134,6 +180,7 @@ function chunk(i:number,j:number){
    if(r<.4)b.add(blossom,id==='forest'?0xc5643b:r<.22?0xffdc52:0xffede4,x,y+.52,z,.16,.11)
   }
  }
+ if(x0<150&&x0+64> -150&&z0<565&&z0+64>305)cityMeadow(b,x0,z0)
  b.flush(g);return {g,cols}
 }
 const grassBlade=cone.clone(), blossom=rock.clone()
@@ -185,7 +232,7 @@ export class Frontier {
    if(p.kind==='Landmark'){landmark(b,p.x,p.z,biome(p.x,p.z).id);board(p.x-4,p.z-4,p.name)}
    else for(let i=0;i<6;i++)b.add(rock,i%2?green:0xd69a57,p.x+sin(i),ground(p.x,p.z)+.3,p.z+cos(i),.54,.49)
   }
-  for(const p of [RANCH_STOP,CITY_STOP])board(p.x,p.z,'Bellwater Express')
+  board(RANCH_STOP.x,RANCH_STOP.z,'Bellwater Express')
   b.flush(this.group)
   // Only render water over its actual basins. A map-wide sheet flooded dry excavations.
   const riverbed=new T.PlaneGeometry(2100,2,525,1);

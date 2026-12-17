@@ -1,4 +1,5 @@
 import {creek,ranchWater} from './water';
+import { HOUSE_SCALE } from './config';
 import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
 import type { MaterialLibrary } from './materials';
@@ -577,6 +578,18 @@ export class RanchWorld {
     bushR.position.set(5.4, 0, -0.8);
     gateGroup.add(bushL, bushR);
 
+    // Flower baskets hang against the posts, outside the drive and gate swing.
+    for(const side of [-1,1]){
+      const x=side*3.35;
+      for(const z of [-.39,.39]){
+        this.addShadowedMesh(gateGroup,geo.cylinder(.32,.22,.34,8),this.mats.woodMedium,x,1.19,z,false,true);
+        this.addShadowedMesh(gateGroup,geo.cylinder(.33,.33,.055,8),this.mats.metalDark,x,1.32,z,false,true);
+        for(let n=-1;n<=1;n++){
+          this.addShadowedMesh(gateGroup,geo.dodecahedron(.16,0),this.mats.leafMid,x+n*.18,1.45,z,false,true);
+          this.addShadowedMesh(gateGroup,geo.dodecahedron(.106,0),this.mats.getFlatMaterial(n?0xffb04a:0xf06a61),x+n*.18,1.61,z,false,true);
+        }
+      }
+    }
     this.group.add(gateGroup);
 
     // Closed gate leaf collider (dynamically removed when gate opens!)
@@ -676,7 +689,11 @@ export class RanchWorld {
   private buildStorybookThatchedCottage(x: number, z: number): void {
     const house = new THREE.Group();
     house.name = 'storybook-thatched-cottage';
-    house.position.set(x, 0, z);
+    // Anchor the landing so the path and walk-in trigger stay aligned.
+    const anchor = z + 4.2;
+    house.scale.setScalar(HOUSE_SCALE);
+    house.position.set(x, 0, anchor - 4.2 * HOUSE_SCALE);
+    this.chimneyOrigin.set(-1.95,5.8,-1.05).multiplyScalar(HOUSE_SCALE).add(house.position);
     const { geo } = this.mats;
 
     // Cobblestone foundation
@@ -869,9 +886,9 @@ export class RanchWorld {
       kind: 'box',
       id: 'col-starter-house',
       x,
-      z: z + 0.65,
-      halfW: 3.2,
-      halfD: 3.55,
+      z: anchor - 3.55 * HOUSE_SCALE,
+      halfW: 3.2 * HOUSE_SCALE,
+      halfD: 3.55 * HOUSE_SCALE,
     });
   }
 
@@ -966,6 +983,21 @@ export class RanchWorld {
     this.addShadowedMesh(pond, geo.cone(0.16, 0.18, 6), this.mats.blossomPink, 1.1, 0.18, 0.95, false, false);
     this.addShadowedMesh(pond, geo.cone(0.14, 0.16, 6), this.mats.daisyWhite, -1.25, 0.18, -0.75, false, false);
 
+    // A small duck house perched inside the existing pond collision ring.
+    const island=new THREE.Group();
+    island.position.set(1.64,.16,1.68);
+    island.rotation.y=-1.94;
+    this.addShadowedMesh(island,geo.cylinder(1,1.08,.26,9),this.mats.woodMedium,0,.1,0);
+    this.addShadowedMesh(island,geo.box(1.1,.87,1),this.mats.woodLight,0,.66,0);
+    this.addShadowedMesh(island,geo.box(.52,.51,.04),this.mats.metalDark,0,.49,.514);
+    this.addShadowedMesh(island,geo.cylinder(.26,.26,.04,12),this.mats.metalDark,0,.73,.514).rotation.x=Math.PI/2;
+    for(const sign of [-1,1]){
+      this.addShadowedMesh(island,geo.box(.87,.13,1.39),this.mats.getFlatMaterial(0x367271),sign*.348,1.18,0).rotation.z=-sign*.47;
+      this.addShadowedMesh(island,geo.box(.1,.84,1.05),this.mats.woodDark,sign*.53,.65,0);
+    }
+    this.addShadowedMesh(island,geo.box(.84,.19,1),this.mats.woodLight,0,1.12,0);
+    this.addShadowedMesh(island,geo.box(.61,.09,.89),this.mats.woodMedium,0,.12,1.19).rotation.x=.29;
+    pond.add(island);
     this.group.add(pond);
     this.colliders.push({
       kind: 'circle',

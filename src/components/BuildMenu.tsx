@@ -160,7 +160,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           <div className="dock-spec" key={selectedItem.id}>
             <div className="dock-model"><BuildPreviewCanvas buildId={selectedItem.id}/></div>
             <h3>{selectedItem.name} · <span className="text-[#257046]">${price}</span></h3>
-            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? '$2 per 1 × 1 m block · Alt + wheel width · Add Shift for depth.' : selectedItem.description}</p>
+            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? '$2 per 1 × 1 m block · Ctrl + wheel width · Add Shift for depth.' : selectedItem.description}</p>
             <div className="dock-stock">
               {checklist.items.map(m => <span key={m.itemId} className={m.ok ? '' : 'missing'}>
                 <ItemIcon kind={m.itemId} className="w-4 h-4"/>{m.name} {m.have}/{m.need}

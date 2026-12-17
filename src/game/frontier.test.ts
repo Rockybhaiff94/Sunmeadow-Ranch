@@ -59,3 +59,19 @@ test('Full tank tractor can reach Bellwater at road speed',()=>{
  }
  assert.ok(v.z>=338 && v.fuel>0,JSON.stringify(v))
 })
+test('walk from the pavement through each entrance and keep the bus bay and piers open',()=>{
+ const f=new Frontier(createMaterialLibrary(4))
+ f.update(.016,0,450,0,fresh())
+ const out={x:0,z:0}
+ for(const b of CITY_BUILDINGS){
+  for(let offset=0;offset<6;offset+=.2){
+   const z=b.doorZ+b.face*offset
+   moveWithSliding(b.doorX,z,0,0,.46,f.colliders,3000,out)
+   assert.ok(Math.hypot(out.x-b.doorX,out.z-z)<.01,b.name+' at '+offset)
+  }
+ }
+ for(const [x,z] of [[CITY_STOP.x,CITY_STOP.z],[23,570],[-23,570],[38,570],[-38,570],[53,570],[-53,570]]){
+  moveWithSliding(x,z,0,0,.46,f.colliders,3000,out)
+  assert.ok(Math.hypot(out.x-x,out.z-z)<.01,'access at '+x+','+z)
+ }
+})
