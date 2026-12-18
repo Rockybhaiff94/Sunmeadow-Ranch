@@ -308,6 +308,16 @@ export function fitOut(m:MaterialLibrary,room:T.Group,shop:CityBuilding){
     }
   }
   switch(feature){
+    case 'weights':{
+      box(blue,x,.44,z,.58,.2,1.62);
+      for(const a of [-1,1]){
+        box(slate,x+a*.61,.72,z-.42,.1,1.42,.11);
+        box(ink,x+a*.32,.22,z+.46,.13,.44,.19);
+        disk(ink,x+a*.88,1.46,z-.42,.36,.19).rotation.z=Math.PI/2;
+      }
+      box(slate,x,1.46,z-.42,2.16,.08,.08);
+      break;
+    }
     case 'car':case 'engine':case 'tractor':{
       const c=feature==='tractor'?green:shop.id==='garage'?0xe0a631:red;
       box(slate,x,.276,z,1.21,.26,1.72);box(c,x,.54,z,1.32,.4,1.87);

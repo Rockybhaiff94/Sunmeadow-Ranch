@@ -1,0 +1,41 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Sunmeadow Ranch · Interior atlas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f2e5;color:#283f37;font:16px system-ui}main{max-width:1480px;padding:3vw;margin:auto}h1{font:clamp(34px,5vw,64px) Georgia;margin:12px 0}p{line-height:1.6}small{letter-spacing:3px;font-weight:bold;color:#9b532e}nav,footer{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:20px 0}button,a,select,input{font:inherit;border:1px solid #cebfaa;background:#fffaf1;color:#234938;border-radius:9px;padding:10px 14px;cursor:pointer;text-decoration:none}button:hover,a:hover{background:#e1eadb}section{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(295px,100%),1fr));gap:19px}section a{display:block;padding:0;overflow:hidden}img{width:100%;display:block}b{display:block;padding:12px 15px}em{font:14px monospace;color:#94532d;margin-right:10px}dialog{width:100vw;max-width:none;height:100dvh;max-height:none;background:#17131c;color:#fff4de;border:0;padding:0}dialog[open]{display:flex;flex-direction:column}dialog img{flex:1;min-height:0;object-fit:contain}footer{justify-content:center;margin:12px}strong{margin-right:2vw}footer a,footer button{font-size:14px;padding:8px}body:has(dialog[open]){overflow:hidden}
+</style><main><small>SUNMEADOW RANCH &nbsp; / &nbsp; 42 PLATES</small><h1>Interior atlas</h1><p>Overhead view · Daylight · 1920 × 1440<br>Choose a room, then use the arrow keys to browse. Quote the number when sharing a reference.</p>
+<nav><button id=start>View one by one →</button><select aria-label="Category" id=group><option value="">All categories</option></select><input type=search id=q placeholder="Find a room or number" aria-label="Find a room"></nav><section></section></main>
+<dialog><img id=photo><footer><button id=prev>← Previous</button><strong></strong><button id=next>Next →</button><a id=save download>Save PNG</a><button id=exit>All rooms</button></footer></dialog>
+<script>
+const rooms=[{"id": "farmhouse", "name": "Farmhouse \u00b7 Ground floor", "group": "Ranch", "n": "01", "file": "images/01-farmhouse.png"}, {"id": "loft", "name": "Farmhouse \u00b7 Loft", "group": "Ranch", "n": "02", "file": "images/02-loft.png"}, {"id": "animal_market", "name": "Livestock Market", "group": "Animals & farming", "n": "03", "file": "images/03-animal_market.png"}, {"id": "pet_shop", "name": "Pet Market", "group": "Animals & farming", "n": "04", "file": "images/04-pet_shop.png"}, {"id": "farm_supply", "name": "Seed & Feed", "group": "Animals & farming", "n": "05", "file": "images/05-farm_supply.png"}, {"id": "grain_mill", "name": "Willow Barn", "group": "Animals & farming", "n": "06", "file": "images/06-grain_mill.png"}, {"id": "vet", "name": "Willow Vets", "group": "Animals & farming", "n": "07", "file": "images/07-vet.png"}, {"id": "bakery", "name": "Bakery & Scoops", "group": "Food", "n": "08", "file": "images/08-bakery.png"}, {"id": "supermarket", "name": "Fresh Basket Market", "group": "Food", "n": "09", "file": "images/09-supermarket.png"}, {"id": "restaurant", "name": "Riverside Diner", "group": "Food", "n": "10", "file": "images/10-restaurant.png"}, {"id": "cottage", "name": "12 Rosebank", "group": "Homes", "n": "11", "file": "images/11-cottage.png"}, {"id": "villa", "name": "14 Rosebank", "group": "Homes", "n": "12", "file": "images/12-villa.png"}, {"id": "bungalow", "name": "16 Rosebank", "group": "Homes", "n": "13", "file": "images/13-bungalow.png"}, {"id": "apartments", "name": "18 Rosebank", "group": "Homes", "n": "14", "file": "images/14-apartments.png"}, {"id": "warehouse", "name": "Freight Warehouse", "group": "Industry", "n": "15", "file": "images/15-warehouse.png"}, {"id": "sawmill", "name": "Pine Mill & Timber", "group": "Industry", "n": "16", "file": "images/16-sawmill.png"}, {"id": "recycling", "name": "Recycling", "group": "Industry", "n": "17", "file": "images/17-recycling.png"}, {"id": "sports_field", "name": "Athletics Club", "group": "Leisure", "n": "18", "file": "images/18-sports_field.png"}, {"id": "community_hall", "name": "Community Hall", "group": "Leisure", "n": "19", "file": "images/19-community_hall.png"}, {"id": "playground", "name": "Funfair", "group": "Leisure", "n": "20", "file": "images/20-playground.png"}, {"id": "cinema", "name": "Moon Cinema", "group": "Leisure", "n": "21", "file": "images/21-cinema.png"}, {"id": "campsite", "name": "Pine Camp", "group": "Leisure", "n": "22", "file": "images/22-campsite.png"}, {"id": "gym", "name": "Sunfit Gym", "group": "Leisure", "n": "23", "file": "images/23-gym.png"}, {"id": "vehicle_dealer", "name": "Bell Motors & Tractors", "group": "Motoring", "n": "24", "file": "images/24-vehicle_dealer.png"}, {"id": "garage", "name": "Hearth Garage & Tyres", "group": "Motoring", "n": "25", "file": "images/25-garage.png"}, {"id": "fuel_station", "name": "Swift Fuel", "group": "Motoring", "n": "26", "file": "images/26-fuel_station.png"}, {"id": "clock_tower", "name": "Bell Tower", "group": "Public services", "n": "27", "file": "images/27-clock_tower.png"}, {"id": "bank", "name": "Clover Bank", "group": "Public services", "n": "28", "file": "images/28-bank.png"}, {"id": "police", "name": "Constabulary", "group": "Public services", "n": "29", "file": "images/29-police.png"}, {"id": "fire_station", "name": "Fire & Rescue", "group": "Public services", "n": "30", "file": "images/30-fire_station.png"}, {"id": "clinic", "name": "Hospital", "group": "Public services", "n": "31", "file": "images/31-clinic.png"}, {"id": "post_office", "name": "Post Office", "group": "Public services", "n": "32", "file": "images/32-post_office.png"}, {"id": "library", "name": "Public Library", "group": "Public services", "n": "33", "file": "images/33-library.png"}, {"id": "church", "name": "St Agnes", "group": "Public services", "n": "34", "file": "images/34-church.png"}, {"id": "town_hall", "name": "Town Hall", "group": "Public services", "n": "35", "file": "images/35-town_hall.png"}, {"id": "school", "name": "Village School", "group": "Public services", "n": "36", "file": "images/36-school.png"}, {"id": "hardware", "name": "Build & Supply", "group": "Retail", "n": "37", "file": "images/37-hardware.png"}, {"id": "bookshop", "name": "Chapter Books", "group": "Retail", "n": "38", "file": "images/38-bookshop.png"}, {"id": "florist", "name": "Iris Florist", "group": "Retail", "n": "39", "file": "images/39-florist.png"}, {"id": "clothing", "name": "Sunday Threads", "group": "Retail", "n": "40", "file": "images/40-clothing.png"}, {"id": "harbour", "name": "Boat House", "group": "Travel", "n": "41", "file": "images/41-harbour.png"}, {"id": "station", "name": "Cart Station", "group": "Travel", "n": "42", "file": "images/42-station.png"}], el=s=>document.querySelector(s),modal=el('dialog'),group=el('#group'),q=el('#q')
+let shown=rooms,i=0
+for(const name of new Set(rooms.map(r=>r.group)))group.add(new Option(name,name))
+function openRoom(n){
+ if(!shown.length)return
+ i=(n+shown.length)%shown.length
+ const r=shown[i]
+ el('#photo').src=el('#save').href=r.file
+ el('#photo').alt=r.name
+ el('strong').textContent=r.n+'  /  '+r.name
+ if(!modal.open)modal.showModal()
+}
+function draw(){
+ shown=rooms.filter(r=>(!group.value||group.value===r.group)&&(r.n+' '+r.name+' '+r.id).toLowerCase().includes(q.value.trim().toLowerCase()))
+ el('section').replaceChildren()
+ el('#start').disabled=!shown.length
+ if(!shown.length)el('section').textContent='No matching rooms.'
+ shown.forEach((r,n)=>{
+ const a=document.createElement('a')
+ a.href=r.file
+ a.innerHTML='<img loading=lazy width=1920 style="height:auto;aspect-ratio:4/3" src="'+r.file+'" alt=""><b><em>'+r.n+'</em>'+r.name+'</b>'
+ a.onclick=e=>{e.preventDefault();openRoom(n)}
+ el('section').append(a)
+ })
+}
+group.onchange=q.oninput=draw
+el('#prev').onclick=()=>openRoom(i-1)
+el('#next').onclick=()=>openRoom(i+1)
+el('#start').onclick=()=>openRoom(0)
+el('#exit').onclick=()=>modal.close()
+modal.onkeydown=e=>{if(e.key==='ArrowRight')openRoom(i+1);if(e.key==='ArrowLeft')openRoom(i-1)}
+draw()
+</script></html>

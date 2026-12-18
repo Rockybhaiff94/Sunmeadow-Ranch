@@ -9,6 +9,7 @@ import type { AudioSettings } from './settings';
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   public region='ranch'
+  public cityWater=0
   private windFilter?:BiquadFilterNode
   private callTimer=0
   private masterGain: GainNode | null = null;
@@ -228,7 +229,7 @@ export class AudioEngine {
     }
     const now = this.ctx.currentTime;
     if (this.windGain && this.rainGain) {
-      const targetWind = isPlaying && !this.muted ? (isNight ? 0.018 : 0.025) : 0;
+      const targetWind = isPlaying && !this.muted ? (isNight ? 0.018 : 0.025)+this.cityWater*.036 : 0;
       const targetRain = isPlaying && !this.muted ? 0.075 * Math.max(0, Math.min(1, rainBlend)) : 0;
       this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
       this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
@@ -245,10 +246,10 @@ export class AudioEngine {
       this.beeOsc.frequency.setTargetAtTime(148 + Math.sin(now * 6.5) * 8, now, 0.08);
     }
 
-    const pitch=regionPitch[this.region]??340
+    const pitch=(regionPitch[this.region]??340)+this.cityWater*590
     this.windFilter?.frequency.setTargetAtTime(pitch,now,.55)
     if(isPlaying&&!this.muted&&this.ambientGain&&this.region!=='ranch'&&(this.callTimer-=dt)<=0){
-      const wet=this.region==='river'||this.region==='marsh'
+      const wet=this.region==='river'||this.region==='marsh'||this.cityWater>.4
       this.callTimer=wet?.25+Math.random()*.65:2+Math.random()*4
       const osc=this.ctx.createOscillator(),env=this.ctx.createGain()
       osc.frequency.value=pitch*(.85+Math.random()*.3)

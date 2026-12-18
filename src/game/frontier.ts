@@ -86,8 +86,11 @@ tuft.computeVertexNormals()
 function lawn(x:number,z:number){
  if(Math.abs(x)>148 || z<305 || z>565)return false
  if(CITY_STREETS.some(r=>Math.abs(x-r.x)<r.w/2+3.4 && Math.abs(z-r.z)<r.d/2+3.4))return false
- if(Math.abs(x+30)<22.5 && (Math.abs(z-423)<11.4 || Math.abs(z-360)<7.5))return false
- if(Math.hypot(x-98,z-492)<6.3 || (Math.abs(x+83)<15 && Math.abs(z-545)<5.5))return false
+ if(Math.abs(x+30)<22.5 && (Math.abs(z-423)<11.4 || Math.abs(z-362)<6.5))return false
+ if(Math.abs(z-419)<8||(Math.abs(z-480)<7 || Math.abs(z-535)<6))return false
+ if(Math.abs(z-320)<3 || Math.abs(z-360)<2 || Math.abs(z-526)<10 && Math.abs(x-30)<23)return false
+ if(Math.abs(x-90)<23 && z>458 && z<501)return false
+ if(Math.abs(x+85)<17 && Math.abs(z-542)<9)return false
  if(gardens.some(g=>Math.abs(x-g.x)<1.4 && Math.abs(z-g.z)<6))return false
  return !CITY_BUILDINGS.some(b=>{
   const dx=Math.abs(x-b.x),front=(z-b.z)*b.face

@@ -1,5 +1,6 @@
 /** Bellwater staff directory. The last two fields select the merchandise and feature display. */
 export const staff:Record<string,[string,string,string,string,string]>={
+  gym:['Kiran','Fitness coach','Stretch first, then try the outdoor bars.','tools','weights'],
   tyres:['Mika','Tyre fitter','Check the tread before you head for the hills.','tyres','tyres'],
   garage:['Gus','Mechanic','I can repair your engine or fit road wheels for better braking.','tools','car'],
   vehicle_dealer:['Rosa','Vehicle dealer','Come take a look at the vehicles we have in stock.','keys','car'],

@@ -976,7 +976,7 @@ export class RanchGame {
         this.interactables.register({id:'counter-'+d.id,type:'sign',x:d.doorX+3.4,z:d.doorZ+d.face*3.4,y:2,radius:3,priority:2.2,
           label:d.name+' · Outside counter',actionHint:'Press E · Service',enabled:true,onInteract:()=>{
             if(service==='fuel')this.refuelNearestVehicle()
-            else this.openModal(service==='supply'?'building_supply':service)
+            else this.openModal(service==='supply'?'building_supply':service,service==='animals'?'livestock':undefined)
           }})
       }
     }
@@ -1871,8 +1871,10 @@ export class RanchGame {
     this.emitHud();
   }
 
-  public openModal(modal: ActiveModal): void {
+  private animalStore?:'pets'|'livestock';
+  public openModal(modal: ActiveModal, market?:'pets'|'livestock'): void {
     if (modal !== 'settings' && this.mode !== 'playing') return;
+    this.animalStore=modal==='animals'?market:undefined;
     this.activeModal = modal;
     this.consoleOpen = false;
     this.input.clearHeldState();
@@ -2267,8 +2269,9 @@ export class RanchGame {
       this.showToast(`Need $${spec.price} (you have ${this.coins})`, 'info');
       return false;
     }
+    const dealer=CITY_BUILDINGS.find(b=>b.service==='dealer')!;
     const spot = biome(this.player.x,this.player.z).id==='city'
-      ?this.findClearVehicleSpawn(-15,330,spec.collisionRadius,Math.PI,true)
+      ?this.findClearVehicleSpawn(dealer.x,dealer.street,spec.collisionRadius,Math.PI,true)
       :this.findClearVehicleSpawn(this.world.dealerPos.x, this.world.dealerPos.z, spec.collisionRadius, 0);
     const v = this.vehicleManager.spawnVehicle(vehicleId, spot.x, spot.z, spot.yaw);
     v.parkedInGarage = this.world.isInsideGarage(v.x, v.z);
@@ -2557,6 +2560,7 @@ export class RanchGame {
   }
 
   public buyAnimal(species: AnimalId,livestockVariant=0): boolean {
+    if(this.activeModal==='animals'&&this.animalStore&&(species==='dog')!==(this.animalStore==='pets'))return false;
     const spec = ANIMALS[species];
     if (!spec) return false;
     if (!this.allAnimalsUnlocked && this.progression.level < spec.unlockLevel) {
@@ -3844,7 +3848,14 @@ export class RanchGame {
     this.coins = data.coins;
     this.progression.load(data.level, data.xp);
     this.dayNight.setTotalMinutes(data.totalMinutes);
-    this.player.restoreStandingFromVehicle(data.playerX, data.playerZ, data.playerYaw);
+    const arrival=this.frontier.city.clearArrival(data.playerX,data.playerZ,.47);
+    this.player.restoreStandingFromVehicle(arrival.x,arrival.z,data.playerYaw);
+    const pin=this.travel.waypoint;
+    if(pin&&Math.abs(pin.x)<150&&pin.z>=300&&pin.z<600){
+      const aliases:Record<string,string>={'Paws & Whiskers':'pet_shop','Livestock Mart':'animal_market','Oak Clinic':'clinic','Grain Mill':'grain_mill','Willow Park':'playground'};
+      const address=CITY_BUILDINGS.find(b=>b.name===pin.name||b.id===aliases[pin.name]);
+      if(address)this.travel.waypoint={...pin,x:address.doorX,z:address.doorZ,name:address.name};
+    }
     this.waterLevel = Math.max(0, Math.min(CONFIG.farming.maxWaterCan, data.waterLevel));
     this.inventory.loadSlots(data.inventorySlots);
     this.inventory.selectSlot(data.selectedSlot);
@@ -3883,7 +3894,8 @@ export class RanchGame {
 
     this.allVehiclesUnlocked = Boolean(data.allVehiclesUnlocked);
     this.world.setGarageBuilt(Boolean(data.garageBuilt));
-    this.vehicleManager.loadAll(data.vehicles ?? []);
+    this.vehicleManager.loadAll((data.vehicles ?? []).map(v=>({...v,
+      ...this.frontier.city.clearArrival(v.x,v.z,VEHICLES[v.vehicleId]?.collisionRadius??1.5)})));
 
     this.firstAnimalGiftGiven = Boolean(data.firstAnimalGiftGiven);
     this.allAnimalsUnlocked = Boolean(data.allAnimalsUnlocked);
@@ -5073,12 +5085,15 @@ export class RanchGame {
 
   // --- Stage 4: Vehicle Helpers (Colliders, Boarding, Exiting, Attachments, Combine) ---
 
-  private buildAllColliders(excludeVehicle: Vehicle | null): Collider[] {
+  private buildAllColliders(excludeVehicle: Vehicle | null, focus?:{x:number,z:number}): Collider[] {
     this._colliderScratch.length = 0;
     for (let i = 0; i < this.world.colliders.length; i++) {
       this._colliderScratch.push(this.world.colliders[i]);
     }
-    if(this.frontier)this._colliderScratch.push(...this.frontier.colliders);
+    if(this.frontier)for(const c of this.frontier.colliders){
+      if(focus && c.kind==='box' && (Math.abs(c.x-focus.x)>c.halfW+16 || Math.abs(c.z-focus.z)>c.halfD+16))continue;
+      this._colliderScratch.push(c);
+    }
     const resCols = this.world.getActiveResourceColliders();
     for (let i = 0; i < resCols.length; i++) {
       this._colliderScratch.push(resCols[i]);
@@ -5878,7 +5893,7 @@ export class RanchGame {
       indoorView:this.cottage?.view,
       counterGoods:this.counterGoods(),
       garageOptions:this.garageOptions(),
-      animalStore:this.resumeShop&&this.activeModal==='animals'?(this.cottage?.shop?.id==='pet_shop'?'pets':'livestock'):undefined,
+      animalStore:this.activeModal==='animals'?this.animalStore:undefined,
       roomHint:this.activeModal==='cottage'?(this.cottage?.shop?
         this.cottage.hint():
         this.cottage?.atBed() ? cycle.timeText + ' · ' + formatKeyCode(this.settings.controls.keybinds.interact) +
@@ -6092,7 +6107,7 @@ export class RanchGame {
         if(service==='fuel')this.refuelNearestVehicle();
         else {
           this.resumeShop=true;
-          this.openModal(service==='supply'?'building_supply':service);
+          this.openModal(service==='supply'?'building_supply':service,shopId==='pet_shop'?'pets':'livestock');
         }
         return;
       }
@@ -6180,6 +6195,7 @@ export class RanchGame {
       map.found.push(p.name);this.showToast('Discovered '+p.name,'unlock')
     }
     this.audio.region=area.id
+    this.audio.cityWater=area.id==='city'?Math.max(0,1-Math.min(Math.abs(focus.z-578),Math.hypot(focus.x+30,focus.z-423))/22):0
     const lastTile = this.frontier.last;
     this.frontier.update(dt,focus.x,focus.z,this.dayNight.getState().nightBlend,map,this.dayNight.totalMinutes)
     if (lastTile !== this.frontier.last) this.trails.invalidate();
@@ -6290,7 +6306,7 @@ export class RanchGame {
     } else if (this.drivingVehicle) {
       const v = this.drivingVehicle;
       const controls = this.input.getVehicleControls();
-      const vehicleColliders = this.buildAllColliders(v);
+      const vehicleColliders = this.buildAllColliders(v,v);
       const effectiveHeadlights = v.headlightsOn || light.isNight;
 
       const res = v.step(
@@ -6582,7 +6598,7 @@ export class RanchGame {
         projectMoveToCameraYaw(moveInX, moveInZ, activeCamYaw, this._moveDir);
       }
 
-      const walkColliders = this.buildAllColliders(null);
+      const walkColliders = this.buildAllColliders(null,this.player);
       const sprinting = this.sprint.step(dt, moveMag > 0.005 && this.input.isShiftHeld());
       const stepped = this.player.update(
         dt,

@@ -755,7 +755,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               <Heart className="w-6 h-6 text-[#f7c948]" />
               <div>
                 <h2 className="font-['Fredoka'] text-2xl font-bold text-[#fff5df] leading-none">
-                  {hud.animalStore==='pets'?'Paws & Whiskers':hud.animalStore==='livestock'?'Livestock Mart':'Sunmeadow Animal Market'}
+                  {hud.animalStore==='pets'?'Pet Market':hud.animalStore==='livestock'?'Livestock Market':'Sunmeadow Animal Market'}
                 </h2>
                 <p className="text-xs text-[#d7ba8c] font-semibold mt-0.5">
                   Level {hud.level} Rancher · {hud.animalStore==='pets'?'Companions':'Livestock'} &amp; care
@@ -1077,7 +1077,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 No Animals on the Ranch Yet
               </div>
               <p className="text-sm text-[#d5bd95]">
-                Visit the blue-and-white <strong>Animal Market Stall</strong> west of the farmhouse to buy livestock, shelters, fences, and feed!
+                Visit the <strong>Pet Market</strong> or <strong>Livestock Market</strong> in Willow Pens for animals and supplies.
               </p>
             </div>
           ) : (

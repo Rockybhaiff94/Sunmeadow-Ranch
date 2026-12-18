@@ -3,6 +3,7 @@ type Back='rack'|'shutter'|'arch'|'menu'|'curtain'|'lockers'|'panorama'|'tools'|
 type Side='booth'|'bench'|'stock'|'flowers'|'queue'|'aisle'|'stools'|'desks'|'sofa'|'pallet'|'seats'|'rail'|'locker'|'round'
 // Signed desk centre controls handedness. The final coordinate sets display depth.
 export const plans:Record<string,[Floor,Back,Side,number,number]>={
+  gym:['concrete','lockers','bench',2.35,-.3],
   tyres:['concrete','rack','rail',2.53,-.8],
   garage:['concrete','tools','locker',-2.4,-.54],
   vehicle_dealer:['stone','panorama','sofa',2.18,-.21],

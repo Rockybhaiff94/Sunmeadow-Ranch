@@ -50,7 +50,7 @@ export class Commute {
   }
   private plan(id:string,back:boolean){
     const home=CITY_BUILDINGS.find(b=>b.id===(homes[id]??'apartments'))!;
-    const street=home.z+home.face*15;
+    const street=home.street;
     const path=[CITY_STOP,{x:0,z:CITY_STOP.z},{x:0,z:street},{x:home.doorX,z:street},{x:home.doorX,z:home.doorZ}];
     this.route=back?path.reverse():path;
     this.returning=back;
