@@ -134,6 +134,8 @@ export class CottageRoom {
   private pitch = -.21;
   private topYaw = Math.PI;
   private topPitch = Math.PI/4;
+  private targetYaw = Math.PI;
+  private targetPitch = Math.PI/4;
   private yaw=0;
   private back=new T.Vector3();
   private walkCam=new T.PerspectiveCamera(74,1,.025,40);
@@ -152,13 +154,18 @@ export class CottageRoom {
   }
   private get heading(){return this.immersive ? this.yaw : this.topYaw}
   walkCamDirection(x:number,z:number){return x*Math.sin(this.heading)+z*Math.cos(this.heading)}
-  turn(angle:number,vertical=0){
+  turn(angle:number,vertical=0,dt=1/60){
     if(this.immersive){
       this.yaw+=angle;
       this.pitch=T.MathUtils.clamp(this.pitch-vertical,-1.35,1.28);
     }else{
-      this.topYaw+=angle;
-      this.topPitch=T.MathUtils.clamp(this.topPitch+vertical,.62,1.49);
+      this.targetYaw+=angle;
+      this.targetPitch=T.MathUtils.clamp(this.targetPitch+vertical,
+        T.MathUtils.degToRad(CONFIG.camera.minOverheadTiltDeg),
+        T.MathUtils.degToRad(CONFIG.camera.maxOverheadTiltDeg));
+      const ease=1-Math.exp(-CONFIG.camera.orbitDamping*dt);
+      this.topYaw+=(this.targetYaw-this.topYaw)*ease;
+      this.topPitch+=(this.targetPitch-this.topPitch)*ease;
     }
   }
   zoomBy(steps:number){
@@ -288,7 +295,7 @@ export class CottageRoom {
     this.camera.zoom=1;
     this.camera.updateProjectionMatrix();
     this.setView("overhead");
-    this.topYaw=Math.PI;this.topPitch=Math.PI/4;this.pitch=-.21;
+    this.topYaw=this.targetYaw=Math.PI;this.topPitch=this.targetPitch=Math.PI/4;this.pitch=-.21;
     this.yaw=0;
     this.stairTime=0;
     this.floor(false);
@@ -353,8 +360,12 @@ export class CottageRoom {
     this.walkCam.aspect=aspect;this.walkCam.updateProjectionMatrix();
     // Fit both axes without clipping the front wall or the floor on narrow screens.
     const h=this.shop?Math.max(3.65,4.54/aspect):Math.max(2.79,3.08/aspect);
-    const extent=this.shop?5:3.6;
-    const fit=h+Math.abs(Math.sin(this.topYaw)) * Math.max(0,extent-h,extent/aspect-h);
+    // Project the room footprint onto both camera axes as the view turns.
+    const w=this.shop?4.54:3.08, d=this.shop?3.12:2.43;
+    const sin=Math.abs(Math.sin(this.topYaw)),cos=Math.abs(Math.cos(this.topYaw));
+    const across=w*cos+d*sin;
+    const vertical=(w*sin+d*cos)*Math.sin(this.topPitch)+1.55*Math.cos(this.topPitch);
+    const fit=Math.max(h,across/aspect,vertical);
     Object.assign(this.camera,{left:-fit*aspect,right:fit*aspect,top:fit,bottom:-fit});
     this.camera.updateProjectionMatrix();
   }

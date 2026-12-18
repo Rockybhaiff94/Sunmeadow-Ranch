@@ -6083,7 +6083,7 @@ export class RanchGame {
       if(events.wheelDelta)room.zoomBy(events.wheelDelta * this.settings.camera.zoomSpeed);
       const sensitivity = CONFIG.camera.mouseOrbitSensitivity * this.settings.camera.rotationSpeed;
       room.turn(this.input.getCameraKeyOrbitDir()*dt*2.4 + events.orbitDx*sensitivity,
-        events.orbitDy*sensitivity*(this.settings.camera.invertY ? -1 : 1));
+        events.orbitDy*.22*Math.PI/180*this.settings.camera.rotationSpeed*(this.settings.camera.invertY ? -1 : 1),dt);
       if(events.closeActiveUi || (events.interactE && room.atDoor())){
         this.closeModal();
         return;
