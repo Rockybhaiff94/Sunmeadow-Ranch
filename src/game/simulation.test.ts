@@ -222,7 +222,7 @@ test('day/night cycle formats 12-hour clock and transitions smoothly between day
 
   const cycle = new DayNightCycle(1, 8 * 60 + 30);
   assert.equal(cycle.getState().isNight, false);
-  cycle.advance((14 * 60) / 2.5);
+  cycle.advance(9.5 * 600 / 12 + 4.5 * 300 / 12); // 08:30 to sunset, then 22:30
   assert.equal(cycle.getState().isNight, true);
   assert.ok(cycle.getState().lanternGlow > 0.8);
 });

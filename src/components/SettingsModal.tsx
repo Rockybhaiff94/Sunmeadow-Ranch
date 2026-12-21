@@ -1,3 +1,4 @@
+import {rainControls,rainKeys} from '../game/rainOptions';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -538,6 +539,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onChange={(v) => setGraphic('particles', v)}
                 />
               </div>
+
+              <details className="rounded-2xl bg-[#f3e6cb] p-3 border border-[#c8a577]">
+                <summary className="cursor-pointer font-bold">Rain and wet ground</summary>
+                <ToggleRow label="Rain streaks and splashes" description="Ground still gets wet when these effects are hidden. Negative wind blows left."
+                  checked={settings.graphics.showRain} onChange={v=>setGraphic('showRain',v)}/>
+                {rainKeys.map(key=>{
+                  const [label,min,max,step]=rainControls[key];
+                  const value=settings.graphics.rain[key];
+                  return <SliderRow key={key} label={label} min={min} max={max} step={step}
+                    value={value} valueText={String(Number(value.toFixed(2)))} testId={'rain-'+key}
+                    onChange={v=>setGraphic('rain',{...settings.graphics.rain,[key]:v})}/>;
+                })}
+              </details>
 
               {/* Stage 8: Ambient Life, Night Darkness & Model Quality */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

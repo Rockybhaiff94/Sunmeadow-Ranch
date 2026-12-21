@@ -129,6 +129,7 @@ export class CottageRoom {
   actor:PlayerController;
   walls:Collider[]=[];
   private shopShell:T.Group;
+  private tendAnimal?: (dt:number,x:number,z:number)=>void;
   view:'overhead'|'first_person'|'third_person'='overhead';
   get immersive(){return this.view !== 'overhead'}
   private pitch = -.21;
@@ -302,10 +303,10 @@ export class CottageRoom {
     this.shop=shop;
     this.shopShell.visible=!!shop;
     this.floors[0].visible=!shop;
-    this.disposeSigns();this.shopShell.clear();this.worker=undefined;this.talking=0;
+    this.disposeSigns();this.shopShell.clear();this.tendAnimal=undefined;this.worker=undefined;this.talking=0;
     if(shop){
       const interior=fitOut(this.m,this.shopShell,shop);
-      this.worker=interior.worker;this.shopWalls=interior.walls;
+      this.tendAnimal=interior.tendAnimal;this.worker=interior.worker;this.shopWalls=interior.walls;
     }
     this.actor.setPosition(0,shop?1.66:1.15,Math.PI);
   }
@@ -347,6 +348,7 @@ export class CottageRoom {
       CONFIG.player.radius*this.scale);
     if(this.shop){
       this.actor.root.position.set(this.actor.x,0,this.actor.z);
+      this.tendAnimal?.(dt,this.actor.x,this.actor.z);
       this.worker?.workCounter(dt,this.actor.x,this.actor.z);
       this.talking=Math.max(0,this.talking-dt);
       return stepped;

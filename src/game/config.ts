@@ -33,10 +33,6 @@ export const CONFIG = {
     landExpansionPrice: 800,
   },
   weather: {
-    checkIntervalGameMinutes: 60,
-    rainChancePerHour: 0.14,
-    rainDurationMinMinutes: 90,
-    rainDurationMaxMinutes: 210,
     rainWaterRatePerGameMin: 4.5,
   },
   ambientLife: {
@@ -171,8 +167,7 @@ export const CONFIG = {
   dayNight: {
     startDay: 1,
     startMinutes: 8 * 60 + 30, // 08:30 AM cheerful morning start
-    minutesPerRealSecond: 2.5,
-    nightSpeedMultiplier: 1.15, // tunable night pacing (20:00..05:30)
+    minutesPerRealSecond: 1.2,
   },
   npc: {
     walkSpeed: 1.75,
@@ -621,6 +616,8 @@ export interface HudSnapshot {
   cameraViewLabel: string | null;
   lanternOn: boolean;
   nightPhaseLabel: string;
+  atmosphere?:string;
+  outlook?:string;
   moonPhaseName: string;
   currentLandPlot: LandPlotHudSummary | null;
   landPlots: LandPlotHudSummary[];

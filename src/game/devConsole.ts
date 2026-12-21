@@ -12,7 +12,7 @@ export type DevCommandAction =
   | { type: 'money'; amount: number }
   | { type: 'xp'; amount: number }
   | { type: 'grow' }
-  | { type: 'rain' }
+  | { type: 'rain'; strength?:number }
   | { type: 'water' }
   | { type: 'nextday' }
   | { type: 'give'; itemId: ItemId; count: number }
@@ -111,7 +111,10 @@ export function parseDevCommand(rawInput: string, validCatalogIds: readonly stri
   }
 
   if (cmd === 'rain') {
-    return { type: 'rain' };
+    if(!parts[1])return { type:'rain' };
+    const strength=({light:.25,moderate:.58,heavy:1,off:0} as Record<string,number>)[parts[1]];
+    if(typeof strength==='number')return {type:'rain',strength};
+    return {type:'error',message:'Use rain light, moderate, heavy or off'};
   }
 
   if (cmd === 'water') {

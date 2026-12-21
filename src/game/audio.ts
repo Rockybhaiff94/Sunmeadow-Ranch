@@ -1,3 +1,5 @@
+import {climate} from './climate'
+import {renderCall, rate, phrase, personality, type Voice, type Mood} from './voices';
 const regionPitch:Record<string,number>={city:196,coast:117,marsh:284,river:630,forest:820,pine:248,meadow:1640,canyon:392,mountains:465,snow:523}
 import type { AudioSettings } from './settings';
 
@@ -42,8 +44,16 @@ export class AudioEngine {
   public effectsVolume = 0.8;
   public ambientVolume = 0.65;
 
+  private activated=false
+  startFromClick=()=>{this.activated=true;this.ensureContext()}
+  setHidden(hidden:boolean){
+    if(this.ctx&&this.ctx.state!=='closed'){
+      const change=hidden?this.ctx.suspend():this.ctx.resume()
+      change.catch(()=>{})
+    }
+  }
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted||!this.activated||document.hidden) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -83,34 +93,32 @@ export class AudioEngine {
     return this.effectsGain;
   }
 
-  public birdCall(species:import('./birds').Species,distance:number){
+  private readonly samples=new Map<string,AudioBuffer>();
+  private nextVoice=0;
+  private nextHoof=0;
+  private sound(voice:Voice,id:string,mood:Mood,out:AudioNode,volume:number,juvenile=false){
     const ctx=this.ctx;
-    if(!ctx || ctx.state!=='running' || !this.ambientGain || this.muted || distance>=16)return;
-    const gain=.12*(1-distance/16)**2;
-    const sparrow=species==='Sparrow',crow=species==='Crow';
-    for(let i=0;i<(sparrow?3:2);i++){
-      const t=ctx.currentTime+i*(sparrow?.19:crow?.51:.59);
-      const length=sparrow?.11:crow?.31:.46;
-      const env=ctx.createGain();
-      env.gain.setValueAtTime(.0001,t);
-      env.gain.linearRampToValueAtTime(gain,t+length*.18);
-      env.gain.exponentialRampToValueAtTime(.0001,t+length);
-      env.connect(this.ambientGain);
-      const osc=ctx.createOscillator();
-      osc.type=crow?'sawtooth':sparrow?'sine':'triangle';
-      const pitch=(sparrow?3150:crow?475:326)*(.94+Math.random()*.12);
-      osc.frequency.setValueAtTime(pitch,t);
-      osc.frequency.linearRampToValueAtTime(pitch*(sparrow?1.58:1.17),t+length*.34);
-      osc.frequency.exponentialRampToValueAtTime(pitch*.79,t+length);
-      if(crow){
-        const filter=ctx.createBiquadFilter();
-        filter.type='bandpass';filter.frequency.value=1300;filter.Q.value=.85;
-        const noise=ctx.createBufferSource();noise.buffer=this.ensureNoiseBuffer(ctx);
-        noise.connect(filter);noise.start(t);noise.stop(t+length);
-        osc.connect(filter);filter.connect(env);
-      }else osc.connect(env);
-      osc.start(t);osc.stop(t+length);
+    if(!ctx||this.muted||ctx.state!=='running')return;
+    const index=phrase(voice,mood,id);
+    const key=voice+'-'+index;
+    let sample=this.samples.get(key);
+    if(!sample){
+      const pcm=renderCall(voice,index);
+      sample=ctx.createBuffer(1,pcm.length,rate);
+      sample.getChannelData(0).set(pcm);
+      this.samples.set(key,sample);
     }
+    const style=personality(id);
+    const src=ctx.createBufferSource(),gain=ctx.createGain();
+    src.buffer=sample;
+    src.playbackRate.value=style.pitch*style.pace*(juvenile?1.32:1)*(.962+Math.random()*.076);
+    gain.gain.value=volume;
+    src.connect(gain);gain.connect(out);
+    src.start();
+  }
+
+  public birdCall(species:import('./birds').Species,distance:number,id:string=species){
+    if(this.ambientGain&&distance<16)this.sound(species,id,'idle',this.ambientGain,.14*(1-distance/16)**2);
   }
 
   private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -216,12 +224,28 @@ export class AudioEngine {
   }
 
   /** Smoothly drives ambient breeze, rain, spatial bee buzz, night crickets & pastoral music. */
+  private impactIn=0
+  thunder(distance:number){
+    this.weatherNoise(80+270*(1-distance),.65-.4*distance,2.8+distance)
+  }
+  private weatherNoise(hz:number,volume:number,seconds:number){
+    const ctx=this.ctx
+    if(!ctx||!this.ambientGain||this.muted)return
+    const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain(),t=ctx.currentTime
+    src.buffer=this.ensureNoiseBuffer(ctx);src.loop=true
+    filter.type='lowpass';filter.frequency.setValueAtTime(hz,t)
+    filter.frequency.exponentialRampToValueAtTime(hz*.38,t+seconds)
+    gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(volume,t+Math.min(.08,seconds*.1))
+    gain.gain.exponentialRampToValueAtTime(.0001,t+seconds)
+    src.connect(filter).connect(gain).connect(this.ambientGain)
+    src.start();src.stop(t+seconds)
+  }
   public updateAmbience(
     isPlaying: boolean,
     rainBlend: number,
     dt = 0.016,
     isNight = false,
-    nearestBeeDist = 999
+    nearestBeeDist = 999,wind=0,dust=0,snow=0,leaves=0
   ): void {
     if (!this.ctx || !this.masterGain) return;
     if (isPlaying && !this.ambientStarted && !this.muted) {
@@ -229,10 +253,14 @@ export class AudioEngine {
     }
     const now = this.ctx.currentTime;
     if (this.windGain && this.rainGain) {
-      const targetWind = isPlaying && !this.muted ? (isNight ? 0.018 : 0.025)+this.cityWater*.036 : 0;
-      const targetRain = isPlaying && !this.muted ? 0.075 * Math.max(0, Math.min(1, rainBlend)) : 0;
-      this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(targetRain, now, 0.25);
+      if(isPlaying&&rainBlend>.08&&(this.impactIn-=dt)<=0){
+        this.weatherNoise(900+Math.random()*2600,.016*rainBlend,.07)
+        this.impactIn=(.09+Math.random()*.24)/rainBlend
+      }
+      const targetWind = isPlaying && !this.muted ? (isNight ? 0.018 : 0.025)+this.cityWater*.036+wind*wind*.14+dust*.07+snow*climate.art.snowWind+leaves*climate.art.rustle : 0;
+      const targetRain = isPlaying && !this.muted ? climate.art.rainVolume * Math.max(0, Math.min(1, rainBlend)) : 0;
+      this.windGain.gain.setTargetAtTime(targetWind, now, climate.art.fadeAudio);
+      this.rainGain.gain.setTargetAtTime(targetRain, now, climate.art.fadeAudio);
     }
 
     // Spatial bee buzz: louder near beehive/flowers, completely silent far away, in rain, or at night
@@ -246,7 +274,7 @@ export class AudioEngine {
       this.beeOsc.frequency.setTargetAtTime(148 + Math.sin(now * 6.5) * 8, now, 0.08);
     }
 
-    const pitch=(regionPitch[this.region]??340)+this.cityWater*590
+    const pitch=(regionPitch[this.region]??340)+this.cityWater*590+wind*240+dust*620+leaves*(580+180*Math.sin(now*3))-snow*125
     this.windFilter?.frequency.setTargetAtTime(pitch,now,.55)
     if(isPlaying&&!this.muted&&this.ambientGain&&this.region!=='ranch'&&(this.callTimer-=dt)<=0){
       const wet=this.region==='river'||this.region==='marsh'||this.cityWater>.4
@@ -779,22 +807,17 @@ export class AudioEngine {
     });
   }
 
-  public playHorseHoof(): void {
-    const out = this.getOutput();
-    if (!out || !this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    const jitter = 0.9 + Math.random() * 0.2;
-    osc.frequency.setValueAtTime(195 * jitter, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.05);
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-    osc.connect(gain);
-    gain.connect(out);
-    osc.start(now);
-    osc.stop(now + 0.06);
+  public playHorseHoof(running=false){
+    const out=this.getOutput();
+    if(out)this.sound('hoof','cart',running?'run':'idle',out,.21);
+  }
+
+  public hoofAt(lx:number,lz:number,x:number,z:number,id:string,running:boolean){
+    if(!this.ctx||this.muted||this.ctx.currentTime<this.nextHoof||Math.hypot(lx-x,lz-z)>19)return;
+    const spatial=this.createSpatialOut(lx,lz,x,z);
+    if(!spatial)return;
+    this.nextHoof=this.ctx.currentTime+.068;
+    this.sound('hoof',id,running?'run':'idle',spatial.node,(running?.32:.19)*spatial.distAtten);
   }
 
   // --- Stage 5: 3D Positional Animal Sounds & Livestock Care Foley ---
@@ -838,163 +861,17 @@ export class AudioEngine {
   }
 
   /** Synthesized 3D positional animal calls with random pitch variation. */
-  public playAnimalSound(
-    species: 'chicken' | 'sheep' | 'cow' | 'pig' | 'horse' | 'dog' | 'goat' | 'duck',
-    listenerX: number,
-    listenerZ: number,
-    srcX: number,
-    srcZ: number
-  ): void {
-    const spatial = this.createSpatialOut(listenerX, listenerZ, srcX, srcZ);
-    if (!spatial || !this.ctx) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const pitch = 0.88 + Math.random() * 0.24;
-    const vol = spatial.distAtten;
-
-    if (species === 'chicken'||species==='duck') {
-      // Quick cheerful 2-3 note cluck-cluck
-      const notes = [0, 0.095, 0.19];
-      notes.forEach((off, idx) => {
-        const t = now + off;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        const base = (idx === 1 ? 660 : 540) * pitch * (species==='duck'?.58:1);
-        osc.frequency.setValueAtTime(base, t);
-        osc.frequency.exponentialRampToValueAtTime(base * 1.32, t + 0.035);
-        osc.frequency.exponentialRampToValueAtTime(base * 0.78, t + 0.07);
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.09 * vol, t + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
-        osc.connect(gain);
-        gain.connect(spatial.node);
-        osc.start(t);
-        osc.stop(t + 0.08);
-      });
-    } else if (species === 'sheep'||species==='goat') {
-      // Soft bleating "baaaa" with vibrato
-      const osc = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(285 * pitch, now);
-      osc.frequency.linearRampToValueAtTime(250 * pitch, now + 0.42);
-      lfo.frequency.value = 14;
-      lfoGain.gain.value = 16;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.frequency);
-      filter.type = 'bandpass';
-      filter.frequency.value = 820;
-      filter.Q.value = 1.6;
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.1 * vol, now + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(spatial.node);
-      osc.start(now);
-      lfo.start(now);
-      osc.stop(now + 0.48);
-      lfo.stop(now + 0.48);
-    } else if (species === 'cow') {
-      // Deep mellow "moooo"
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(118 * pitch, now);
-      osc.frequency.linearRampToValueAtTime(138 * pitch, now + 0.25);
-      osc.frequency.linearRampToValueAtTime(102 * pitch, now + 0.72);
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(380, now);
-      filter.frequency.linearRampToValueAtTime(520, now + 0.28);
-      filter.frequency.linearRampToValueAtTime(280, now + 0.72);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.13 * vol, now + 0.09);
-      gain.gain.setValueAtTime(0.11 * vol, now + 0.45);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.76);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(spatial.node);
-      osc.start(now);
-      osc.stop(now + 0.78);
-    } else if (species === 'pig') {
-      // Snorty double "oink-oink"
-      [0, 0.16].forEach((off) => {
-        const t = now + off;
-        const osc = ctx.createOscillator();
-        const filter = ctx.createBiquadFilter();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(190 * pitch, t);
-        osc.frequency.exponentialRampToValueAtTime(295 * pitch, t + 0.07);
-        osc.frequency.exponentialRampToValueAtTime(155 * pitch, t + 0.12);
-        filter.type = 'bandpass';
-        filter.frequency.value = 520;
-        filter.Q.value = 2.0;
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.12 * vol, t + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(spatial.node);
-        osc.start(t);
-        osc.stop(t + 0.14);
-      });
-    } else if (species === 'horse') {
-      // Bright descending whinny / neigh
-      const osc = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(620 * pitch, now);
-      osc.frequency.exponentialRampToValueAtTime(760 * pitch, now + 0.12);
-      osc.frequency.exponentialRampToValueAtTime(290 * pitch, now + 0.56);
-      lfo.frequency.value = 18;
-      lfoGain.gain.value = 34;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.frequency);
-      filter.type = 'bandpass';
-      filter.frequency.value = 1150;
-      filter.Q.value = 1.4;
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.11 * vol, now + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(spatial.node);
-      osc.start(now);
-      lfo.start(now);
-      osc.stop(now + 0.6);
-      lfo.stop(now + 0.6);
-    } else {
-      // Friendly double farm-dog "woof-woof"
-      [0, 0.18].forEach((off, idx) => {
-        const t = now + off;
-        const osc = ctx.createOscillator();
-        const filter = ctx.createBiquadFilter();
-        const gain = ctx.createGain();
-        osc.type = 'sawtooth';
-        const base = (idx === 0 ? 310 : 350) * pitch;
-        osc.frequency.setValueAtTime(base, t);
-        osc.frequency.exponentialRampToValueAtTime(160 * pitch, t + 0.12);
-        filter.type = 'lowpass';
-        filter.frequency.value = 900;
-        gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.12 * vol, t + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(spatial.node);
-        osc.start(t);
-        osc.stop(t + 0.14);
-      });
-    }
+  public playAnimalSound(species:import('./animalLogic').AnimalId,lx:number,lz:number,x:number,z:number,
+      animal?:Pick<import('./animals').Animal,'instanceId'|'variant'|'ageStage'>,mood:Mood='content',ambient=false){
+    if(this.muted||Math.hypot(lx-x,lz-z)>34)return false;
+    if(ambient && this.ctx && this.ctx.currentTime<this.nextVoice)return false;
+    const spatial=this.createSpatialOut(lx,lz,x,z);
+    if(!spatial||!this.ctx||this.ctx.state!=='running')return false;
+    const voice=species==='chicken' && animal && animal.variant>=3 && animal.ageStage==='adult'?'rooster':species;
+    this.nextVoice=this.ctx.currentTime+(mood==='dawn'?2.6:.85);
+    this.sound(voice,animal?.instanceId??species,mood,spatial.node,
+      (mood==='dawn'?.38:.235)*spatial.distAtten,!!animal&&animal.ageStage!=='adult');
+    return true;
   }
 
   public playShearSnip(): void {

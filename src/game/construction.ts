@@ -194,6 +194,7 @@ function placementGuide(width: number, depth: number): THREE.BufferGeometry {
 }
 
 export class ConstructionManager {
+  wetSurfaces?:import('./wetSurfaces').WetSurfaces;
   public readonly root = new THREE.Group();
   public readonly sites: BuiltSite[] = [];
   private nextId = 1;
@@ -332,7 +333,9 @@ export class ConstructionManager {
   public blended=true;
   public pathSize?: PathSize;
 
+  private moveDefinition?: BuildCatalogItem;
   get placementDefinition() {
+    if(this.moveDefinition)return this.moveDefinition;
     if (!this.activeBuildId) return null;
     return pathDefinition(BUILD_CATALOG[this.activeBuildId], this.pathSize);
   }
@@ -369,10 +372,13 @@ export class ConstructionManager {
     return def.materials.map((m,i)=>({...m,count:m.count-old.def.materials[i].count})).filter(m=>m.count>0);
   }
 
-  public startPlacement(buildId: string, movingSiteId: string | null = null): boolean {
-    const def = this.sites.find(s=>s.instanceId===movingSiteId)?.def ?? BUILD_CATALOG[buildId];
+  public startPlacement(buildId: string, movingSiteId: string | null = null, source?:BuildCatalogItem): boolean {
+    const site=this.sites.find(s=>s.instanceId===movingSiteId);
+    const def = source ?? site?.def ?? BUILD_CATALOG[buildId];
     if (!def) return false;
     this.cancelPlacement();
+    this.moveDefinition=source;
+    if(site)this.rotationY=site.rotationY;
     this.activeBuildId = buildId;
     if (buildId === 'farm_plot') this.rotationY = 0;
     this.movingSiteId = movingSiteId;
@@ -419,6 +425,7 @@ export class ConstructionManager {
     this.pathSize = undefined;
     this.aimAnchor = null;
     this.previewMaterials.clear();
+    this.moveDefinition=undefined;
     this.activeBuildId = null;
     this.movingSiteId = null;
     this.lineStart = null;
@@ -444,12 +451,12 @@ export class ConstructionManager {
   }
 
   public rotatePlacement(direction: 1 | -1, fineOverride: boolean): void {
-    const def = this.activeBuildId ? BUILD_CATALOG[this.activeBuildId] : null;
+    const def = this.placementDefinition;
     const stepDeg = fineOverride && def?.id !== 'farm_plot' ? 15 : def?.rotateStepDeg ?? 15;
     this.rotationY = normalizeAngleRad(this.rotationY + direction * ((stepDeg * Math.PI) / 180));
   }
 
-  private validateSingleSpot(
+  public validateSingleSpot(
     def: BuildCatalogItem,
     x: number,
     z: number,
@@ -601,7 +608,7 @@ export class ConstructionManager {
         this.ghostMesh.rotation.y = this.rotationY;
         if (def.isRoad || def.isFence || def.id === 'farm_plot') followGrade(this.ghostMesh);
         for (const [mesh, original] of this.previewMaterials) {
-          mesh.material = this.placementValid ? original : ghostMat;
+          mesh.material = this.placementValid && !this.movingSiteId ? original : ghostMat;
         }
       }
       if (this.ghostFootprint) {
@@ -745,7 +752,14 @@ export class ConstructionManager {
     if (def.supportsPaint) {
       applyBuildingColors(modelGroup, wallColor, roofColor, this.mats);
     }
-    if (def.isRoad) scalePath(modelGroup, def);
+    if (def.isRoad) {
+      scalePath(modelGroup,def);
+      const soil=buildId==='dirt_path',wood=buildId==='road_bridge';
+      modelGroup.traverse(obj=>{
+        if(obj instanceof THREE.Mesh && !Array.isArray(obj.material))
+          this.wetSurfaces?.add(obj.material,soil ? .36 : wood ? .22 : .27,soil ? .035 : wood ? .065 : .13);
+      });
+    }
     if(def.placementStyle==='road_line'||['stone_circle','road_corner','road_junction'].includes(def.id)){
       preparePathEdges(modelGroup,this.mats,buildId);
       modelGroup.position.y=setPathEdges(modelGroup,!!options.blended);

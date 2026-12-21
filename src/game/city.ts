@@ -608,8 +608,10 @@ function civic(k:StreetKit){
 }
 
 export class City {
+  animalAudio?:import('./audio').AudioEngine;
   readonly group=new T.Group();
   readonly colliders:Collider[]=[];
+  readonly mobile:Collider[]=[];
   private readonly crowd:Traveller[]=[];
   private time=0;
   private motion:CityMotion;
@@ -683,7 +685,10 @@ export class City {
       const c=coats[i%coats.length];
       const x=routes[i]+2,z=335,speed=i===2?5.7:6+i*.54,span=219;
         const bus=i===2,van=i===1||i===4,l=bus?8:van?5:4;
+        model.userData.length=l;
         model.name=bus?'Bellwater Bus':van?'Parcel van':'Town car';
+        add(0,.52,l/2,2.1,.2,.15,ink);
+        add(0,.89,l/2,.81,.28,.08,ink);
         add(0,.85,0,2.08,.98,l,c);
         add(0,1.68,0,1.97,bus||van?1.58:.8,bus||van?l-.24:l*.63,0x506474);
         add(0,bus||van?2.47:2.11,0,2.07,.16,bus||van?l:l*.71,cream);
@@ -694,6 +699,8 @@ export class City {
             const wheel=new T.Mesh(m.geo.cylinder(.44,.44,.28,10),m.tireRubber);
             wheel.rotation.z=Math.PI/2;wheel.position.set(s,.48,k*l*.32);model.add(wheel);
           }
+          add(.72*s,.85,-l/2,.34,.23,.07,0xb42b26);
+          add(s*1.13,1.64,l*.35,.24,.33,.21,ink);
           if(bus)for(let j=-3;j<=3;j++)add(s,1.76,j,.14,1.23,.12,brass);
         }
 
@@ -740,12 +747,13 @@ export class City {
   }
 
   update(dt:number,x:number,z:number,night:number,life:number,minutes=720){
+    this.mobile.length=0;
     this.group.visible=Math.abs(x)<340&&Math.abs(z-450)<340;
     if(!this.group.visible)return;
     this.time+=dt;
     this.dusk.value=T.MathUtils.smoothstep(night,.05,.85);
     this.quay(this.time);
-    this.motion.update(dt,x,z,life,night);
+    this.motion.update(dt,x,z,life,night,this.animalAudio,minutes);
     this.spray.visible=Math.hypot(x+30,z-423)<55;
     if(this.spray.visible){
       for(let i=0;i<this.spray.count;i++){
@@ -760,6 +768,8 @@ export class City {
       this.spray.instanceMatrix.needsUpdate=true;
     }
     this.streetLife(dt,x,z,life,minutes);
+    for(const {actor:a} of this.residents)if(a.root.visible)
+      this.mobile.push({kind:'circle',id:'city-resident-'+a.root.id,x:a.x,z:a.z,radius:.34});
     for(let i=0;i<this.crowd.length;i++){
       const t=this.crowd[i],ob=t.model;
       ob.visible=life>0&&(life>1||i%2===0)&&(night<.75||i===2);
@@ -780,6 +790,13 @@ export class City {
           (a.z-at)*dir>0 && (a.z-at)*dir<7))wait=true;
         if(!wait&&!(Math.abs(lane-x)<2.6&&(z-at)*dir>0&&(z-at)*dir<9))t.start+=dt*t.speed;
         ob.position.set(lane,.05,at);ob.rotation.y=(dir<0?Math.PI:0)-turn;
+        const length=ob.userData.length;
+        // Overlapping sections follow the hull through the U-turns.
+        for(let j=0;j<length;j++){
+          const offset=j-(length-1)/2;
+          this.mobile.push({kind:'circle',id:'city-traffic-'+i+'-'+j,
+            x:lane+offset*Math.sin(ob.rotation.y),z:at+offset*Math.cos(ob.rotation.y),radius:1.18});
+        }
 
     }
   }

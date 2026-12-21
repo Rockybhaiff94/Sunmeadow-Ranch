@@ -148,6 +148,12 @@ export interface TallGrassPatch {
  * bounce feedback animations, and cuttable tall grass patches.
  */
 export class FarmFieldManager {
+  bindWeather(surface:import('./wetSurfaces').WetSurfaces){
+    surface.add(this.plotGrassMat,.19,.025)
+    surface.add(this.wetSoilMat,.14,.04)
+    surface.add(this.wetFurrowMat,.14,.04)
+  }
+  wind?:{x:number,z:number}
   public readonly group = new THREE.Group();
   public readonly plots: FarmPlotVisual[] = [];
   public readonly tallGrassPatches: TallGrassPatch[] = [];
@@ -611,6 +617,9 @@ export class FarmFieldManager {
         }
       }
 
+      const bend=.09+.034*Math.sin(this.animTime*2.4+pv.data.x*.7+pv.data.z)
+      pv.cropHolder.rotation.x=(this.wind?.z??0)*bend
+      pv.cropHolder.rotation.z=-(this.wind?.x??0)*bend
       // Per-plot bounce / gentle ready sway animation
       if (pv.bounceTimer > 0) {
         pv.bounceTimer = Math.max(0, pv.bounceTimer - dtSeconds);
@@ -619,10 +628,10 @@ export class FarmFieldManager {
         pv.cropHolder.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
       } else if (pv.data.state === 'ready') {
         const sway = Math.sin(this.animTime * 2.4 + pv.data.x * 0.7) * 0.045;
-        pv.cropHolder.rotation.z = sway;
+        pv.cropHolder.rotation.z += sway*.4;
         pv.cropHolder.scale.set(1, 1, 1);
       } else {
-        pv.cropHolder.rotation.z = 0;
+
         pv.cropHolder.scale.set(1, 1, 1);
       }
     }

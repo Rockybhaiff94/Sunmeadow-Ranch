@@ -1,3 +1,5 @@
+import {climate} from './climate'
+import {morning} from './voices';
 import { RanchBirds } from './birds';
 import {layerAt,depthLabel} from './soilLayers';
 import {SceneInk} from './sceneInk';
@@ -186,6 +188,8 @@ interface FloatingWorldText {
  * 36-slot inventory + chest + shipping box, seed shop, XP/levels, land purchase & saving.
  */
 export class RanchGame {
+  private lastCrowDay=-1;
+  private shopCall=2;
   private readonly container: HTMLElement;
   private readonly onHudChange: (snapshot: HudSnapshot) => void;
   private readonly isSoftwareGl: boolean;
@@ -194,6 +198,7 @@ export class RanchGame {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
+  private readonly moonFill=new THREE.AmbientLight(0xffffff,0);
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly fog: THREE.Fog;
   private readonly envRT: THREE.WebGLRenderTarget | null;
@@ -302,7 +307,9 @@ export class RanchGame {
   private readonly selectionOutline = new SelectionOutline();
 
   private editableItems() {
-    return [...this.construction.sites,...this.structureManager.structures];
+    return [...this.construction.sites,...this.structureManager.structures,
+      ...Array.from(this.world.placeables.values()).filter(item=>item.visible),
+      ...this.plotTargets()];
   }
 
   private pointedItem(items = this.editableItems()) {
@@ -323,12 +330,7 @@ export class RanchGame {
     if (this.mode !== 'playing' || this.activeModal || this.drivingVehicle || this.buildMenuOpen ||
         this.consoleOpen || this.construction.activeBuildId || this.structureManager.activePlacement || this.buildToolMode==='dig' || this.buildToolMode==='none') return null;
     const items = this.editableItems();
-    if(this.selectedBuildingId) return items.find(s=>s.instanceId===this.selectedBuildingId) ??
-      this.plotTargets().find(p=>p.instanceId===this.selectedBuildingId) ?? null;
-    if(['select','move','rotate','demolish'].includes(this.buildToolMode)){
-      const site=this.pointedItem(items);
-      return site ?? pickEditable(this.plotTargets(),this._raycaster);
-    }
+    if(this.selectedBuildingId)return items.find(s=>s.instanceId===this.selectedBuildingId)??null;
     return this.pointedItem(items);
   }
 
@@ -451,7 +453,7 @@ export class RanchGame {
 
     // 4. Warm Sun Directional Light + Cool Sky/Ground Hemisphere Fill
     this.hemiLight = new THREE.HemisphereLight(0xa8e0ff, 0x6b8a52, 0.55);
-    this.scene.add(this.hemiLight);
+    this.scene.add(this.hemiLight,this.moonFill);
 
     this.sunLight = new THREE.DirectionalLight(0xfff5db, 1.3);
     this.sunLight.position.set(24, 38, 20);
@@ -482,7 +484,7 @@ export class RanchGame {
     this.scene.add(this.trails.mesh);
     this.hands = FARM_JOBS.map(j => new FarmHand(j.id,this.mats));
     for (const hand of this.hands) this.scene.add(hand.rig.root);
-    this.weather = new WeatherSystem(260);
+    this.weather = new WeatherSystem();
     this.player = new PlayerController(this.mats);
     this.particles = new ParticlePool(this.mats, 160);
     this.inventory = new InventorySystem(
@@ -496,6 +498,10 @@ export class RanchGame {
     this.progression = new ProgressionSystem();
     this.tutorial = new TutorialTracker();
     this.audio = new AudioEngine();
+    this.weather.clock=this.dayNight
+    this.weather.air.thunder=d=>this.audio.thunder(d)
+    this.weather.motes.height=getTerrainHeight
+    this.scene.add(this.weather.motes.mesh)
     this.vehicleManager = new VehicleManager(this.mats);
     this.animalManager = new AnimalManager(this.mats);
     this.structureManager = new StructureManager(this.mats);
@@ -536,6 +542,7 @@ export class RanchGame {
     this.fields.buildTallGrassPatches();
 
     this.frontier=new Frontier(this.mats,this.world.digTerrain.surface)
+    this.frontier.city.animalAudio=this.audio;
     this.scene.add(this.world.group,this.frontier.group,this.birds.group);
     this.birds.start();
     this.scene.add(this.fields.group);
@@ -543,7 +550,38 @@ export class RanchGame {
     this.scene.add(this.construction.root);
     this.scene.add(this.vehicleManager.group);
     this.scene.add(this.animalManager.group);
-    this.scene.add(this.weather.rainLines);
+    this.weather.surfaces.bind(this.mats);
+    this.fields.bindWeather(this.weather.surfaces);
+    this.weather.surfaces.animate(this.frontier.foliage);
+    this.construction.wetSurfaces=this.weather.surfaces;
+    this.weather.field.impact=p=>{
+      const {x,z}=p;
+      for(const site of this.construction.sites){
+        if(!site.def.isRoad||site.status!=='complete')continue;
+        const dx=x-site.x,dz=z-site.z,{width,depth}=site.def.size;
+        if(Math.abs(dx)+Math.abs(dz)>width+depth)continue;
+        const c=Math.cos(site.rotationY),s=Math.sin(site.rotationY);
+        if(Math.abs(dx*c-dz*s)>width/2||Math.abs(dx*s+dz*c)>depth/2)continue;
+        const bridge=site.buildId==='road_bridge';
+        p.y=site.root.position.y+site.modelGroup.position.y+(bridge?.50:.14);
+        return bridge?'wood':site.buildId==='dirt_path'?'soil':'stone';
+      }
+      const dig=this.world.digTerrain;
+      const u=x-this.world.pondPos.x,v=z-this.world.pondPos.z;
+      if(u*u+v*v<3.75**2){p.y=.105;return 'water'}
+      if(u>=3&&u<=17.6&&Math.abs(v-1.45*Math.sin((u-3.6)*.265))<.94+.11*Math.sin(u*1.65)){
+        p.y=.081;return 'water';
+      }
+      if(water(x,z)&&p.y<-.4){p.y=-.42;return 'water'}
+      if(dig.isPondWaterAt(x,z)){p.y-=.105;return 'water'}
+      const depth=dig.surface.depth(x,z);
+      if(depth>0){p.y-=depth;return 'soil'}
+      for(const plot of this.fields.plots){
+        if(Math.abs(x-plot.data.x)<.6&&Math.abs(z-plot.data.z)<.6){p.y+=.1;return 'soil'}
+      }
+      return 'grass';
+    };
+    this.scene.add(this.weather.field.group);
     this.scene.add(this.player.root);
     this.scene.add(this.particles.mesh);
 
@@ -593,7 +631,8 @@ export class RanchGame {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('beforeunload', this.onBeforeUnload);
     window.addEventListener('pagehide', this.onBeforeUnload);
-    if (inActivity()) document.addEventListener('visibilitychange',this.onActivityVisibility);
+    document.addEventListener('visibilitychange',this.onActivityVisibility);
+    window.addEventListener('click',this.audio.startFromClick,{once:true,capture:true});
 
     this.applyDayNightLighting();
     if (autostart) {
@@ -1354,7 +1393,7 @@ export class RanchGame {
         nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 4);
         nearAnimal.triggerPetBounce();
         this.audio.playShearSnip();
-        this.audio.playAnimalSound('sheep', this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.audio.playAnimalSound('sheep', this.player.x, this.player.z, nearAnimal.x, nearAnimal.z, nearAnimal);
         this.particles.burst(nearAnimal.x, 0.85, nearAnimal.z, 14, 0xf7f2e4, 2.4, 0.55);
         this.giveOrDropItem(woolItem, 1, nearAnimal.x, nearAnimal.z);
         this.addFloatingText(`+1 ${ITEMS[woolItem].name}`, '#fff5dc', nearAnimal.x, 1.5, nearAnimal.z);
@@ -1382,7 +1421,7 @@ export class RanchGame {
         nearAnimal.stats.happiness = Math.min(100, nearAnimal.stats.happiness + 5);
         nearAnimal.triggerPetBounce();
         this.audio.playMilkSplash();
-        this.audio.playAnimalSound(nearAnimal.species, this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.audio.playAnimalSound(nearAnimal.species, this.player.x, this.player.z, nearAnimal.x, nearAnimal.z, nearAnimal);
         this.particles.burst(nearAnimal.x, 0.9, nearAnimal.z, 12, 0xffffff, 2.2, 0.48);
         this.giveOrDropItem(milkItem, 1, nearAnimal.x, nearAnimal.z);
         this.addFloatingText(`+1 ${ITEMS[milkItem].name}`, '#e6f7ff', nearAnimal.x, 1.65, nearAnimal.z);
@@ -1449,7 +1488,7 @@ export class RanchGame {
         nearAnimal.triggerPetBounce();
         this.player.triggerToolUse('scatter');
         this.audio.playHeartChime();
-        this.audio.playAnimalSound(nearAnimal.species, this.player.x, this.player.z, nearAnimal.x, nearAnimal.z);
+        this.audio.playAnimalSound(nearAnimal.species, this.player.x, this.player.z, nearAnimal.x, nearAnimal.z, nearAnimal);
         this.particles.burst(nearAnimal.x, 1.0, nearAnimal.z, 10, 0xff7ea8, 2.2, 0.52);
         this.addFloatingText(
           isFav ? `Loved it! ♥` : `Fed ${nearAnimal.name}`,
@@ -1935,7 +1974,8 @@ export class RanchGame {
     this.world.setParticlesEnabled(s.graphics.particles);
     this.world.wildlifeSystem.setAmbientLifeLevel(s.graphics.ambientLife);
     this.world.forestry.setModelQuality(s.graphics.modelQuality);
-    this.weather.setParticlesEnabled(s.graphics.particles);
+    this.weather.configure(s.graphics.rain);
+    this.weather.setParticlesEnabled(s.graphics.showRain);
     // Ignore legacy view preferences while immersive cameras are hidden.
     this.cameraController.applySettings({...s.camera, mode:'overhead'}, false);
     this.audio.applySettings(s.audio);
@@ -1980,6 +2020,7 @@ export class RanchGame {
   private sleepUntilMorning(){
     this.transition('Sleeping until morning…', () => {
       const minutes = this.dayNight.advanceToNextMorning();
+      this.weather.update(0,minutes,this.player.x,this.player.z);
       this.world.digTerrain.update(0, minutes);
       this.fields.stepAllPlots(.016, minutes, true, this.weather.isRaining);
       this.applyDayNightLighting();
@@ -2013,6 +2054,7 @@ export class RanchGame {
     this.transition(shop?.name??'Ranch house',()=>{
       this.cottage??=new CottageRoom(this.mats);
       this.cottage.enter(shop);
+      this.shopCall=2;
       this.input.insideCottage=()=>this.activeModal==='cottage';
       this.openModal('cottage');
     });
@@ -2623,7 +2665,7 @@ export class RanchGame {
     this.assignAnimalHomeAreas();
     this.addCoins(-spec.buyPrice);
     this.grantFirstAnimalGiftTools();
-    this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z);
+    this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z, animal);
     this.particles.burst(animal.x, 0.9, animal.z, 16, 0xffe478, 3.0, 0.58);
     this.addFloatingText(`Welcome ${animal.name}!`, '#ffe478', animal.x, 1.8, animal.z);
     this.pushNotification(
@@ -2793,7 +2835,7 @@ export class RanchGame {
     if (!a) return;
     a.dogStaying = !a.dogStaying;
     a.triggerPetBounce();
-    this.audio.playAnimalSound('dog', this.player.x, this.player.z, a.x, a.z);
+    this.audio.playAnimalSound('dog', this.player.x, this.player.z, a.x, a.z, a);
     this.showToast(a.dogStaying ? `${a.name} will Stay here.` : `${a.name} is Following you!`, 'action');
     this.emitHud();
   }
@@ -2819,7 +2861,7 @@ export class RanchGame {
     animal.stats.happiness = Math.min(100, animal.stats.happiness + 12);
     animal.triggerPetBounce();
     this.audio.playHeartChime();
-    this.audio.playAnimalSound(animal.species, this.player.x, this.player.z, animal.x, animal.z);
+    this.audio.playAnimalSound(animal.species, this.player.x, this.player.z, animal.x, animal.z, animal);
     this.particles.burst(animal.x, 1.05, animal.z, 10, 0xff7aa8, 2.3, 0.56);
     this.addFloatingText(`${animal.name} ♥`, '#ff94bb', animal.x, 1.6, animal.z);
     this.grantXp(XP_REWARDS.petAnimal);
@@ -2994,15 +3036,15 @@ export class RanchGame {
   }
 
   private isOutdoorPlacement(): boolean {
-    const def = BUILD_CATALOG[this.construction.activeBuildId ?? ''];
-    return !!(this.construction.movingSiteId || def?.isRoad || def?.isFence || def?.id === 'farm_plot' || def?.id === 'scarecrow');
+    const def = this.construction.placementDefinition;
+    return !!((this.construction.movingSiteId && !this.world.placeables.has(this.construction.movingSiteId)) || def?.isRoad || def?.isFence || def?.id === 'farm_plot' || def?.id === 'scarecrow');
   }
 
-  private getPlacementContext(): PlacementContext {
+  private getPlacementContext(def=this.construction.placementDefinition, moving=this.construction.movingSiteId): PlacementContext {
     const tier = CONFIG.building.workerTiers[this.buildWorkerTier] ?? CONFIG.building.workerTiers[1];
-    const def = BUILD_CATALOG[this.construction.activeBuildId ?? ''];
+    const fixture=this.world.placeables.get(moving??'');
     const plot = def?.id === 'farm_plot';
-    const outdoor = this.isOutdoorPlacement();
+    const outdoor = !!((moving && !fixture) || def?.isRoad || def?.isFence || plot || def?.id==='scarecrow');
     return {
       playableRadius: outdoor ? Infinity : this.landManager.getPlayableRadius(),
       snapPlot: (x,z) => {
@@ -3017,7 +3059,7 @@ export class RanchGame {
         if (outdoor) {
           if (plot && this.world.digTerrain.isDugCell(x,z)) return 'Fill this hole before planting';
           if (Math.abs(x)+halfW > 756 || z-halfD < -372 || z+halfD > 1860) return 'Outside the map';
-          if (!def.allowWater && blocked(x,z,Math.max(halfW,halfD))) return 'Outside dry land';
+          if (!def?.allowWater && blocked(x,z,Math.max(halfW,halfD))) return 'Outside dry land';
           if (biome(x,z).id === 'city' || (z > 94 && z < 305 && Math.abs(x-road(z)) < 6 + halfW))
             return 'Keep city streets and the highway clear';
           for (const c of this.frontier.colliders) {
@@ -3026,8 +3068,27 @@ export class RanchGame {
             if (Math.abs(x-c.x) < halfW+w && Math.abs(z-c.z) < halfD+d) return 'Blocked by scenery';
           }
         }
+        if(moving && !def?.isRoad && !def?.isFence){
+          const ground=getTerrainHeight(x,z);
+          for(const dx of [-halfW,0,halfW])for(const dz of [-halfD,0,halfD]){
+            if(this.world.digTerrain.isDugCell(x+dx,z+dz) ||
+              Math.abs(getTerrainHeight(x+dx,z+dz)-ground)>.6 ||
+              water(x+dx,z+dz) || this.world.digTerrain.isPondWaterAt(x+dx,z+dz))
+              return 'Choose solid, level ground';
+          }
+          if(Math.abs(x-this.player.x)<halfW+.3 && Math.abs(z-this.player.z)<halfD+.3)
+            return 'Move away from the placement area';
+        }
+        for(const other of this.world.placeables.values()){
+          if(other===fixture || !other.visible)continue;
+          const {width,depth}=other.spec.size;
+          const cos=Math.abs(Math.cos(other.rotationY)),sin=Math.abs(Math.sin(other.rotationY));
+          if(Math.abs(x-other.x)<halfW+(width*cos+depth*sin)*.48 &&
+             Math.abs(z-other.z)<halfD+(depth*cos+width*sin)*.48)return 'Overlaps '+other.spec.name;
+        }
         // Check overlap with static world colliders & Stage 5 structures
         for (const c of this.world.colliders) {
+          if(fixture && (fixture.colliderId===c.id || (fixture.key==='garage' && c.id.startsWith('col-garage-'))))continue;
           const cw = c.kind === 'circle' ? c.radius : c.halfW;
           const cd = c.kind === 'circle' ? c.radius : c.halfD;
           if (Math.abs(x - c.x) < halfW + cw - 0.15 && Math.abs(z - c.z) < halfD + cd - 0.15) {
@@ -3035,8 +3096,10 @@ export class RanchGame {
           }
         }
         for (const st of this.structureManager.structures) {
-          const sw = st.spec.size.width * 0.45;
-          const sd = st.spec.size.depth * 0.45;
+          if(st.instanceId===moving)continue;
+          const c=Math.abs(Math.cos(st.rotationY)),s=Math.abs(Math.sin(st.rotationY));
+          const sw=(st.spec.size.width*c+st.spec.size.depth*s)*.48;
+          const sd=(st.spec.size.depth*c+st.spec.size.width*s)*.48;
           if (Math.abs(x - st.x) < halfW + sw && Math.abs(z - st.z) < halfD + sd) {
             return `Overlaps ${st.spec.name}`;
           }
@@ -3044,7 +3107,7 @@ export class RanchGame {
         // Avoid covering active crop plots (except roads/fences edges)
         if (def && def.id !== 'scarecrow') {
           for (const p of this.fields.plots) {
-            if(plot && p.data.id===this.construction.movingSiteId) continue;
+            if(plot && p.data.id===moving) continue;
             if (Math.abs(x - p.data.x) < (plot ? 2.12 : halfW + 0.85) && Math.abs(z - p.data.z) < (plot ? 2.12 : halfD + 0.85)) {
               return 'Cannot build directly over farm plots';
             }
@@ -3277,7 +3340,9 @@ export class RanchGame {
       this.construction.cancelPlacement();
       this.lastBuildPlacementHud = null;
       this.buildToolMode = 'none';
-      if (this.construction.relocateSite(movingId, nx, nz, nrot, pathSize,blended)) {
+      const fixture=this.world.placeables.get(movingId);
+      if(fixture)this.world.applyPose(fixture,{instanceId:movingId,x:nx,z:nz,rotationY:nrot},this.interactables);
+      if (fixture || this.construction.relocateSite(movingId, nx, nz, nrot, pathSize,blended)) {
         this.consumeMaterials(extra);
         this.trails.invalidate();
         this.addCoins(-moveCost);
@@ -3364,23 +3429,14 @@ export class RanchGame {
   private handleStage6ToolClick(): void {
     const site=this.pointedItem();
     if(this.buildToolMode==='select'){
-      const target=site ?? pickEditable(this.plotTargets(),this._raycaster);
-      this.selectBuildingInfo(target?.instanceId ?? null);
+      this.selectBuildingInfo(site?.instanceId ?? null);
       return;
     }
-    if(!site && this.buildToolMode!=='paint'){
-      const plot=pickEditable(this.plotTargets(),this._raycaster);
-      if(plot){
-        this.selectedBuildingId=plot.instanceId;
-        if(this.buildToolMode==='demolish') this.demolishSelectedBuilding();
-        else if(this.buildToolMode==='rotate') this.rotateSelectedBuilding();
-        else if(this.buildToolMode==='move') this.moveSelectedBuilding();
-        this.selectedBuildingId=null;
-        this.emitHud();
+    if (site && 'mesh' in site) {
+      if(this.buildToolMode==='demolish' && this.world.placeables.has(site.instanceId)){
+        this.showToast('Original ranch fixtures can be moved but cannot be demolished.','info');
         return;
       }
-    }
-    if (site && 'mesh' in site) {
       if(this.buildToolMode==='paint') {
         this.showToast('This structure cannot be repainted.', 'info');
         return;
@@ -3404,10 +3460,9 @@ export class RanchGame {
       this.showToast(`Demolishing ${site.def.name}…`, 'info');
       this.emitHud();
     } else if (this.buildToolMode === 'rotate') {
-      this.construction.rotateSite(site.instanceId, 90);
-      this.assignAnimalHomeAreas();
-      this.showToast(`Rotated ${site.def.name}`, 'action');
-      this.saveGame(true);
+      this.selectedBuildingId=site.instanceId;
+      this.rotateSelectedBuilding();
+      this.selectedBuildingId=null;
       this.emitHud();
     } else if (this.buildToolMode === 'paint') {
       if (!site.def.supportsPaint) {
@@ -3511,6 +3566,17 @@ export class RanchGame {
   }
 
   public moveSelectedBuilding(scale = false): void {
+    const fixture=this.world.placeables.get(this.selectedBuildingId??'');
+    if(fixture){
+      if(this.coins<CONFIG.building.moveFee){this.showToast('Not enough cash to relocate.','info');return}
+      this.selectedBuildingId=null;
+      this.buildToolMode='place';
+      this.construction.startPlacement(fixture.spec.id,fixture.instanceId,fixture.spec);
+      this.construction.rotationY=fixture.rotationY;
+      this.updateStage6PlacementCursor();
+      this.emitHud();
+      return;
+    }
     const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId);
     if(plot){
       if(this.coins<CONFIG.building.moveFee) {this.showToast('Not enough cash to move this plot','info');return;}
@@ -3553,6 +3619,23 @@ export class RanchGame {
   }
 
   public rotateSelectedBuilding(): void {
+    const id=this.selectedBuildingId;
+    if(!id)return;
+    const fixture=this.world.placeables.get(id);
+    const built=this.construction.sites.find(s=>s.instanceId===id);
+    const source=fixture??built;
+    if(source){
+      const def=fixture?.spec??built!.def;
+      const rotationY=source.rotationY+Math.PI/2;
+      const reason=this.construction.validateSingleSpot(def,source.x,source.z,rotationY,this.getPlacementContext(def,id),id);
+      if(reason){this.showToast(reason,'info');return}
+      if(fixture){
+        this.world.applyPose(fixture,{...fixture.pose(),rotationY},this.interactables);
+        this.saveGame(true);
+        this.emitHud();
+        return;
+      }
+    }
     const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId);
     if(plot){
       const {id,x,z}=plot.data;
@@ -3680,6 +3763,14 @@ export class RanchGame {
     if (!this.selectedBuildingId) return null;
     const old=this.structureManager.structures.find(s=>s.instanceId===this.selectedBuildingId);
     const plot=this.fields.plots.find(p=>p.data.id===this.selectedBuildingId)?.data;
+    const fixture=this.world.placeables.get(this.selectedBuildingId);
+    if(fixture)return {
+      instanceId:fixture.instanceId,buildId:fixture.spec.id,name:fixture.spec.name,category:fixture.spec.category,
+      level:1,capacityLabel:fixture.spec.name,conditionPct:100,status:'complete',progressPct:100,
+      stageLabel:'Ready',workerCount:0,skipCostCoins:0,supportsPaint:false,wallColor:0,roofColor:0,
+      canDemolish:false,salvage:0,refundSummary:[],upgradeToId:null,upgradeToName:null,upgradeDiff:[],
+      canUpgrade:false,upgradeReason:null,moveFee:CONFIG.building.moveFee
+    };
     if(plot) return {
       instanceId:plot.id,buildId:'farm_plot',name:'Farming Plot',category:'farm_buildings',
       level:1,capacityLabel:plot.cropId?'Clear the crop before demolition':'Garden square',conditionPct:100,
@@ -3819,6 +3910,8 @@ export class RanchGame {
       firstAnimalGiftGiven: this.firstAnimalGiftGiven,
       allAnimalsUnlocked: this.allAnimalsUnlocked,
       starterPaving:true,
+      climate:this.weather.snapshot(),
+      placements: Array.from(this.world.placeables.values(),item=>item.pose()),
       builtSites: this.construction.serialize(),
       instantBuild: this.instantBuild,
       allBuildUnlocked: this.allBuildUnlocked,
@@ -3847,7 +3940,7 @@ export class RanchGame {
 
     this.coins = data.coins;
     this.progression.load(data.level, data.xp);
-    this.dayNight.setTotalMinutes(data.totalMinutes);
+    this.dayNight.setTotalMinutes(data.totalMinutes);this.weather.restore(data.climate);
     const arrival=this.frontier.city.clearArrival(data.playerX,data.playerZ,.47);
     this.player.restoreStandingFromVehicle(arrival.x,arrival.z,data.playerYaw);
     const pin=this.travel.waypoint;
@@ -3904,6 +3997,7 @@ export class RanchGame {
 
     this.instantBuild = Boolean(data.instantBuild);
     this.allBuildUnlocked = Boolean(data.allBuildUnlocked);
+    this.world.restorePlacements(data.placements??[],this.interactables);
     this.construction.deserialize(data.builtSites ?? []);
     if(!data.starterPaving){
       const cuts=Array.from(this.world.digTerrain.marks());
@@ -3942,7 +4036,7 @@ export class RanchGame {
     const ok = writeSaveToStorage(this.buildSaveData());
     if (!silent) {
       this.audio.playUiClick();
-      this.showToast(ok ? (temporaryActivity() ? 'Saved for this session only' : inActivity() ? 'Saving ranch…' : 'Ranch progress saved!') : 'Could not save ranch.', 'action');
+      if (!ok) this.showToast('Could not save ranch.', 'action');
       this.emitHud();
     }
     return ok;
@@ -3966,7 +4060,9 @@ export class RanchGame {
   }
 
   private onActivityVisibility = (): void => {
-    if(document.hidden && this.mode==='playing') this.saveGame(true);
+    this.lastTickMs=performance.now()
+    this.audio.setHidden(document.hidden)
+    if(inActivity() && document.hidden && this.mode==='playing') this.saveGame(true);
   };
 
   private onBeforeUnload = (): void => {
@@ -4135,6 +4231,10 @@ export class RanchGame {
 
   public executeDevCommand(rawInput: string): void {
     const cmd=rawInput.trim().toLowerCase()
+    if(cmd==='weather'||cmd.startsWith('weather ')){
+      this.consoleLog=[...this.consoleLog.slice(-6),this.weather.command(cmd,this.dayNight)]
+      this.emitHud();return
+    }
     if(cmd.startsWith('teleport ')||['reveal map','fog on','fog off'].includes(cmd)){
       const key=cmd.slice(9)
       const r=WORLD_REGIONS.find(r=>r.id===key||r.name.toLowerCase()===key)
@@ -4158,7 +4258,7 @@ export class RanchGame {
 
     if (action.type === 'help') {
       pushLog('Build: build <id> | materials | instantbuild | unlockbuild');
-      pushLog('Ranch: spawn cow|tractor | hungry | feedall | grow | unlockanimals | unlockvehicles | money <n> | xp <n> | give <item> [n] | rain | water | nextday | unlock | clear');
+      pushLog('Ranch: spawn cow|tractor | hungry | feedall | grow | unlockanimals | unlockvehicles | money <n> | xp <n> | give <item> [n] | rain [light|moderate|heavy|off] | water | nextday | unlock | clear');
       this.emitHud();
       return;
     }
@@ -4381,7 +4481,9 @@ export class RanchGame {
     }
 
     if (action.type === 'rain') {
-      const nowRain = this.weather.toggleRain();
+      if(action.strength===undefined)this.weather.toggleRain();
+      else this.weather.setRaining(action.strength>0,150,action.strength);
+      const nowRain=this.weather.isRaining;
       pushLog(`> Rain weather ${nowRain ? 'STARTED' : 'STOPPED'}`);
       this.showToast(nowRain ? 'Rain shower started — plots auto-watering!' : 'Skies cleared up!', 'info');
       this.emitHud();
@@ -4390,6 +4492,7 @@ export class RanchGame {
 
     if (action.type === 'nextday') {
       const elapsed = this.dayNight.advanceToNextMorning();
+      this.weather.update(0,elapsed,this.player.x,this.player.z);
       this.world.digTerrain.update(0,elapsed);
       this.fields.stepAllPlots(0.016, elapsed, true, this.weather.isRaining);
       this.applyDayNightLighting();
@@ -4491,7 +4594,7 @@ export class RanchGame {
         const animal = this.animalManager.spawnAnimal(species, spot.x, spot.z);
         this.assignAnimalHomeAreas();
         this.particles.burst(animal.x, 0.85, animal.z, 14, 0xffe484, 2.8, 0.52);
-        this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z);
+        this.audio.playAnimalSound(species, this.player.x, this.player.z, animal.x, animal.z, animal);
         pushLog(`> Spawned ${animal.name} (${spec.name}) at (${animal.x.toFixed(1)}, ${animal.z.toFixed(1)})`);
         this.showToast(`Spawned ${animal.name} the ${spec.name}!`, 'action');
         this.emitHud();
@@ -4891,6 +4994,7 @@ export class RanchGame {
     this.player.restoreStandingFromVehicle(CONFIG.player.spawnX, CONFIG.player.spawnZ, 0);
     this.dayNight.reset();
     this.travel=fresh();this.syncServices();
+    this.world.restorePlacements([],this.interactables);
     this.landManager.reset();
     this.world.rebuildLandBoundaries(this.landManager, this.progression.level);
     resetCatalogLocks();
@@ -5007,7 +5111,8 @@ export class RanchGame {
 
   private applyDayNightLighting(): void {
     const light = this.dayNight.getState(this.settings.graphics.nightDarkness);
-    const rain = this.weather.rainBlend;
+    const air=this.weather.air,rain=air.cover
+    const heat=Math.max(0,Math.min(1,(air.temperature-26)/11))
 
     // Standard materials sample the studio reflection map even when the sun is down.
     // Fade that fill out at the horizon so moonlight and local lamps determine night color.
@@ -5020,7 +5125,13 @@ export class RanchGame {
     const skyB = light.skyColor.b * (1 - rain * 0.2) + 0.48 * rain * 0.2;
 
     (this.scene.background as THREE.Color).setRGB(skyR, skyG, skyB);
-    this.fog.color.setRGB(skyR, skyG, skyB);
+    this.fog.color.setRGB(skyR, skyG, skyB).lerp(this.regionTint.set(0xeac088),air.dust*.55*daylight)
+    const art=climate.art,night=light.nightBlend
+    const gloom=air.darkFog*air.fog
+    const snow=air.snow,wet=this.weather.rainBlend
+    this.fog.color.lerp(this.regionTint.set(art.mist),air.fog*.68).lerp(this.regionTint.set(art.snow),snow*.75)
+    this.fog.color.lerp(this.regionTint.set(0x39485e),Math.min(1,gloom+air.storm*.72))
+    this.fog.color.multiplyScalar(1-.65*rain*light.nightBlend).addScalar(air.flash*.35)
     const area=biome(this.mapFocus.x,this.mapFocus.z)
     if(area.id!=='ranch')this.fog.color.lerp(this.regionTint.set(area.color),.16*(1-light.nightBlend))
     syncOutlineFog(this.fog.color, this.fog.near, this.fog.far);
@@ -5054,7 +5165,11 @@ export class RanchGame {
     this.sunLight.target.position.set(this._snappedShadow.x, 0, this._snappedShadow.z);
     this.sunLight.target.updateMatrixWorld();
     this.sunLight.color.setRGB(light.sunColor.r, light.sunColor.g, light.sunColor.b);
-    this.sunLight.intensity = light.sunIntensity * (1 - rain * 0.62);
+    this.sunLight.intensity = light.sunIntensity * (.06+.94*air.sun)+air.flash*2;
+    this.sunLight.color.g*=1-.055*heat;this.sunLight.color.b*=1-.17*heat
+    this.sunLight.shadow.radius=1+rain*art.shadowSoftness
+    this.sunLight.color.lerp(this.regionTint.set(art.warm),air.sun*daylight*.45)
+    this.sunLight.intensity*=1-air.fog*.68
 
     this.hemiLight.color.setRGB(light.hemiSkyColor.r, light.hemiSkyColor.g, light.hemiSkyColor.b);
     this.hemiLight.groundColor.setRGB(
@@ -5062,8 +5177,21 @@ export class RanchGame {
       light.hemiGroundColor.g,
       light.hemiGroundColor.b
     );
+    // Retain soft sky light beneath tree canopies as the daylight environment fades.
+    const sky=light.ambientColor;
+    this.moonFill.color.setRGB(.23+sky.r,.31+sky.g,.48+sky.b);
+    this.moonFill.intensity=light.ambientIntensity*light.nightBlend*5*(1-rain*.12)*(1-air.storm*art.nightStormLoss);
+    // A shared wash for the sky and ground bounce preserves the original ink and lamp colours.
+    const wash=this.regionTint.set(art.cloud).lerp(this.moonFill.color,night*.64)
+    const strength=Math.min(.88,.43*air.cloudShade+.38*wet+.33*snow+.18*air.fog)
+    this.hemiLight.color.lerp(wash,strength*.42)
+    this.hemiLight.groundColor.lerp(wash,strength*.53)
+    wash.set(art.rain).lerp(this.fog.color,.22)
+    this.hemiLight.color.lerp(wash,.38*wet).lerp(wash.set(art.storm),air.storm*.54)
+    this.hemiLight.color.lerp(wash.set(art.snow),snow*.56)
+    this.hemiLight.groundColor.lerp(wash,snow*.45)
     this.hemiLight.intensity =
-      light.hemiIntensity * (1 - rain * 0.12) * (this.isSoftwareGl ? 1.28 : 1.0);
+      air.flash*2+light.hemiIntensity * (1 + rain*.24 - art.cloudLoss*air.cloudShade - wet*art.rainLoss - gloom*.31 - air.storm*(.17+.05*night) + snow*art.snowBounce) * (this.isSoftwareGl ? 1.28 : 1.0);
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): ScreenAnchor {
@@ -5094,6 +5222,7 @@ export class RanchGame {
       if(focus && c.kind==='box' && (Math.abs(c.x-focus.x)>c.halfW+16 || Math.abs(c.z-focus.z)>c.halfD+16))continue;
       this._colliderScratch.push(c);
     }
+    if(this.frontier) for(const c of this.frontier.city.mobile) this._colliderScratch.push(c);
     const resCols = this.world.getActiveResourceColliders();
     for (let i = 0; i < resCols.length; i++) {
       this._colliderScratch.push(resCols[i]);
@@ -6016,6 +6145,7 @@ export class RanchGame {
       cameraViewLabel: this.cameraController.viewLabelText,
       lanternOn: this.lanternOn,
       nightPhaseLabel: cycle.phaseLabel,
+      atmosphere:this.weather.description,outlook:this.weather.outlook,
       moonPhaseName: cycle.moonPhaseName,
       currentLandPlot: this.landManager.getPlotSummaryAt(
         this.player.x,
@@ -6036,7 +6166,7 @@ export class RanchGame {
     });
   }
 
-  private stepSimulation(dt: number): void {
+  private stepSimulation(dt: number,realDt=dt): void {
     const events = this.input.consumeEvents();
     if(this.fade)return;
     if(this.activeModal==='cottage' && this.cottage){
@@ -6055,9 +6185,9 @@ export class RanchGame {
           return;
         }
         const before = Math.floor(this.dayNight.totalMinutes);
-        const {dtGameMinutes, crossedSixAm} = this.dayNight.advance(dt * 12);
+        const {dtGameMinutes, crossedSixAm} = this.dayNight.advance(realDt * 12);
         this.world.digTerrain.update(dt, dtGameMinutes);
-        this.weather.update(dt, dtGameMinutes, this.player.x, this.player.z);
+        this.weather.update(realDt, dtGameMinutes, this.player.x, this.player.z);
         this.fields.stepAllPlots(dt, dtGameMinutes, false, this.weather.isRaining);
         this.applyDayNightLighting();
         if (this.dayNight.getState().isNight) this.resting = false;
@@ -6115,6 +6245,12 @@ export class RanchGame {
       const intent=this.input.getMovementIntent();
       const run=this.sprint.step(dt,intent.magnitude>.005 && this.input.isShiftHeld());
       const previousHint=room.hint(),wasAtCounter=room.atCounter(),wasAtBed=room.atBed();
+      if((room.shop?.id==='pet_shop'||room.shop?.id==='animal_market') && (this.shopCall-=dt)<=0){
+        const dog=room.shop.id==='pet_shop';
+        this.audio.playAnimalSound(dog?'dog':'cow',room.actor.x,room.actor.z,dog?-2.3:2.3,-.6,
+          {instanceId:room.shop.id,variant:0,ageStage:'adult'},'idle',true);
+        this.shopCall=6+Math.random()*7;
+      }
       if(room.step(dt,intent.x,intent.z,intent.magnitude,run)) this.audio.playFootstep(run);
       if(wasAtBed!==room.atBed()||previousHint!==room.hint()||wasAtCounter!==room.atCounter())this.emitHud();
       if(intent.magnitude>.005){
@@ -6173,7 +6309,7 @@ export class RanchGame {
         0,
         0,
         this.weather.rainBlend,
-        this.settings.graphics.treeSway
+        this.settings.graphics.treeSway,this.weather.air
       );
       this.updateTitleCamera(dt);
       return;
@@ -6197,15 +6333,18 @@ export class RanchGame {
     this.audio.region=area.id
     this.audio.cityWater=area.id==='city'?Math.max(0,1-Math.min(Math.abs(focus.z-578),Math.hypot(focus.x+30,focus.z-423))/22):0
     const lastTile = this.frontier.last;
-    this.frontier.update(dt,focus.x,focus.z,this.dayNight.getState().nightBlend,map,this.dayNight.totalMinutes)
+    this.frontier.update(dt,focus.x,focus.z,this.dayNight.getState().nightBlend,map,this.dayNight.totalMinutes,this.weather.air)
     if (lastTile !== this.frontier.last) this.trails.invalidate();
     this.fog.far=Math.min(this.settings.graphics.drawDistance,map.range)*(area.id==='marsh'||area.id==='pine'?.68:1)
-    this.fog.near=this.fog.far*.4
+    const haze=Math.min(1,this.weather.air.fog+.38*this.weather.air.dust+climate.art.snowHaze*this.weather.air.snow)
+    const clearRange=this.fog.far
+    this.fog.far+=(this.currentZoom+22-clearRange)*haze
+    this.fog.near=clearRange*.4*(1-haze)+Math.max(1,this.currentZoom-10)*haze
     // 1. Update input smoothing, day/night cycle, weather & ambience
     this.input.update(dt);
-    const { dtGameMinutes, crossedSixAm } = this.dayNight.advance(dt);
+    const { dtGameMinutes, crossedSixAm } = this.dayNight.advance(realDt);
     this.world.digTerrain.update(dt,dtGameMinutes);
-    const weatherRes = this.weather.update(dt, dtGameMinutes, this.player.x, this.player.z);
+    const weatherRes = this.weather.update(realDt, dtGameMinutes, this.player.x, this.player.z);
     if (weatherRes.weatherChanged) {
       this.showToast(
         this.weather.isRaining
@@ -6220,7 +6359,7 @@ export class RanchGame {
       this.player.x,
       this.player.z
     );
-    this.audio.updateAmbience(true, this.weather.rainBlend, dt, light.isNight, nearestBeeDist);
+    this.audio.updateAmbience(true, this.weather.rainBlend, dt, light.isNight, nearestBeeDist,this.weather.air.wind,this.weather.air.dust,this.weather.air.snow,this.weather.air.leaves);
 
     if (crossedSixAm) {
       this.processMorningRollover();
@@ -6363,7 +6502,7 @@ export class RanchGame {
         this.audio.updateEngine(false, 0, 0, 0, false);
         if (v.hoofStepAccum >= 1.15) {
           v.hoofStepAccum -= 1.15;
-          this.audio.playHorseHoof();
+          this.audio.playHorseHoof(Math.abs(v.speed)>3);
         }
       } else {
         const hasFuel = v.spec.fuelTankSize <= 0 || v.kinematics.fuel > 0.01;
@@ -6612,7 +6751,7 @@ export class RanchGame {
       );
       if(moveMag>.01 && Math.abs(this._moveDir.z)>.45){
         const {x,z}=this.player;
-        if(Math.abs(x)<.94 && z>=-4 && z< -3.26 && this._moveDir.z<0)this.enterRoom();
+        if(this.world.facingCottage(x,z,this._moveDir.x,this._moveDir.z))this.enterRoom();
         else if(z>300){
           const door=CITY_BUILDINGS.find(d=>d.interiorId && Math.abs(x-d.doorX)<1.1 &&
             this._moveDir.z*d.face<0 && (z-d.doorZ)*d.face>=-.65 && (z-d.doorZ)*d.face<.35);
@@ -6793,6 +6932,7 @@ export class RanchGame {
       dogs:this.animalManager.animals.filter(a=>a.species==='dog' && a.rig.root.visible),
       blocked:(x,z)=>this.world.digTerrain.surface.depth(x,z)>.03 || this.world.colliders.some(c=>c.kind==='box'?
         Math.abs(c.x-x)<c.halfW+1 && Math.abs(c.z-z)<c.halfD+1:Math.hypot(c.x-x,c.z-z)<c.radius+1)});
+    this.fields.wind=this.weather.air
     const farmStep = this.fields.stepAllPlots(dt, dtGameMinutes, light.isNight, this.weather.isRaining);
     if (farmStep.readyCount > 0) {
       this.tutorial.recordAction('crop_ready');
@@ -6872,6 +7012,13 @@ export class RanchGame {
     this.trails.update(dt,this.fields,this.construction.sites,
       [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants],this.world.digTerrain);
     for (const h of this.hands) h.update(dt,light.isNight,this.fields,this.chest,animalColliders,this.trails.paths);
+    const dawn=morning(this.dayNight.totalMinutes);
+    if(dawn>=0 && this.lastCrowDay!==dawn){
+      const rooster=this.animalManager.animals.find(a=>a.species==='chicken'&&a.variant>=3&&a.ageStage==='adult'&&
+        Math.hypot(a.x-this.player.x,a.z-this.player.z)<32);
+      if(rooster && this.audio.playAnimalSound('chicken',this.player.x,this.player.z,rooster.x,rooster.z,rooster,'dawn'))
+        this.lastCrowDay=dawn;
+    }
     this.animalManager.updateAll({
       dt,
       dtGameMinutes,
@@ -6885,8 +7032,9 @@ export class RanchGame {
       vehicles: this._vehicleAvoidScratch,
       troughs: this._troughCtxScratch,
       shelters: this._shelterCtxScratch,
-      onPlaySound: (species, ax, az) => {
-        this.audio.playAnimalSound(species, this.player.x, this.player.z, ax, az);
+      onHoof:(a,running)=>this.audio.hoofAt(this.player.x,this.player.z,a.x,a.z,a.instanceId,running),
+      onPlaySound: (species, ax, az,animal,mood) => {
+        this.audio.playAnimalSound(species, this.player.x, this.player.z, ax, az,animal,mood,true);
       },
       onDropProduct: (itemId, px, pz, animalName) => {
         this.world.spawnGroundItem(
@@ -6943,7 +7091,7 @@ export class RanchGame {
       focusTargetX,
       focusTargetZ,
       this.weather.rainBlend,
-      this.settings.graphics.treeSway
+      this.settings.graphics.treeSway,this.weather.air
     );
     this.particles.update(dt);
 
@@ -7089,6 +7237,8 @@ export class RanchGame {
       this.renderer.shadowMap.needsUpdate=true;
       this.shadowFrameMs=performance.now();
     }
+    if(this.weather.field.group.visible)
+      this.weather.field.view(this.camera,getTerrainHeight(this.mapFocus.x,this.mapFocus.z),this.renderer.domElement.height);
     this.ink.render(this.renderer,this.scene,this.camera,this.settings.graphics.outlineStrength);
     this.lastDrawCalls = this.renderer.info.render.calls;
     this.lastTriangles = this.renderer.info.render.triangles;
@@ -7101,6 +7251,7 @@ export class RanchGame {
   private tick = (): void => {
     if (this.disposed) return;
     const now = performance.now();
+    if(document.hidden){this.lastTickMs=now;this.scheduleNextFrame();return}
     const rawDt = Math.max(0.0001, (now - this.lastTickMs) / 1000);
     if(inActivity() && this.mode!=='playing' && rawDt<0.032){
       this.scheduleNextFrame();
@@ -7113,7 +7264,7 @@ export class RanchGame {
 
     const dt = Math.min(rawDt, CONFIG.input.maxDeltaSeconds);
     try {
-      this.stepSimulation(dt);
+      this.stepSimulation(dt,Math.min(rawDt,1));
       this.renderFrame();
     } catch (err) {
       console.error('[RanchGame] Frame update error:', err);
@@ -7142,6 +7293,7 @@ export class RanchGame {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('beforeunload', this.onBeforeUnload);
     window.removeEventListener('pagehide', this.onBeforeUnload);
+    window.removeEventListener('click',this.audio.startFromClick,true);
     document.removeEventListener('visibilitychange',this.onActivityVisibility);
     setRanchSyncHandler(undefined);
     this.audio.updateAmbience(false, 0);
@@ -7153,6 +7305,7 @@ export class RanchGame {
     this.trails.mesh.dispose();
     this.vehicleManager.dispose();
     this.particles.dispose();
+    this.frontier.snow.geometry.dispose();this.frontier.leaves.geometry.dispose();
     this.weather.dispose();
 
     disposeUnsharedGeometries(this.scene);
@@ -7167,4 +7320,3 @@ export class RanchGame {
     }
   }
 }
-

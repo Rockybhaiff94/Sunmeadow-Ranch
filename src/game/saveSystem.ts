@@ -43,6 +43,8 @@ export interface RanchSaveData {
   firstAnimalGiftGiven?: boolean;
   allAnimalsUnlocked?: boolean;
   starterPaving?: boolean;
+  climate?:ReturnType<import('./weather').WeatherSystem['snapshot']>;
+  placements?: import('./placeables').Pose[];
   builtSites?: SerializedBuiltSite[];
   instantBuild?: boolean;
   allBuildUnlocked?: boolean;
@@ -120,6 +122,8 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       firstAnimalGiftGiven: Boolean(parsed.firstAnimalGiftGiven),
       allAnimalsUnlocked: Boolean(parsed.allAnimalsUnlocked),
       starterPaving: parsed.starterPaving === true,
+      climate:parsed.climate,
+      placements: Array.isArray(parsed.placements) ? parsed.placements : [],
       builtSites: Array.isArray(parsed.builtSites) ? parsed.builtSites : [],
       instantBuild: Boolean(parsed.instantBuild),
       allBuildUnlocked: Boolean(parsed.allBuildUnlocked),

@@ -1,3 +1,4 @@
+import {AnimalManager} from './animals';
 import * as T from 'three';
 import {plans} from './roomPlans';
 import {CITY_BUILDINGS,facade,type CityBuilding} from './city';
@@ -307,6 +308,7 @@ export function fitOut(m:MaterialLibrary,room:T.Group,shop:CityBuilding){
       }
     }
   }
+  let tendAnimal:((dt:number,px:number,pz:number)=>void)|undefined;
   switch(feature){
     case 'weights':{
       box(blue,x,.44,z,.58,.2,1.62);
@@ -350,17 +352,22 @@ export function fitOut(m:MaterialLibrary,room:T.Group,shop:CityBuilding){
       }break;
     }
     case 'dog':case 'cow':{
-      const cow=feature==='cow',c=cow?ivory:0xc7863b;
       disk(green,x,.107,z,.88,.14);
-      for(const a of [-1,1])for(const b of [-1,1])box(c,x+a*.25,.42,z+b*.39,.15,.54,.145);
-      ball(c,x,.791,z,.503,.436,.756);ball(c,x,1.08,z-.557,.451,.421,.39);
-      for(const a of [-1,1]){
-        ball(ink,x+a*.172,1.143,z-.905,.051);
-        ball(cow?ink:wood,x+a*.391,1.245,z-.59,.14,.196,.146);
-        if(cow)ball(ink,x+a*.322,.873,z+.23,.173,.29,.32);
-      }
-      ball(cow?0xf09688:ivory,x,.947,z-.924,.251,.149,.132);
-      if(!cow)ball(ink,x,1.01,z-1.04,.082);
+      const animal=new AnimalManager(m).spawnAnimal(feature,x,z);
+      const root=animal.rig.root;
+      room.add(root);
+      root.position.set(x,.18,z);
+      root.scale.setScalar(feature==='cow'?.72:.9);
+      let clock=0;
+      tendAnimal=(dt,px,pz)=>{
+        clock+=dt;
+        const alert=Math.hypot(px-x,pz-z)<2.7;
+        const target=alert?Math.atan2(px-x,pz-z):Math.sin(clock*.8)*.54;
+        const delta=target-root.rotation.y;
+        root.rotation.y+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-dt*3));
+        animal.idleSub=alert?'look_around':clock%10<4?(feature==='cow'?'chew':'sit_lie'):feature==='cow'?'graze':'tail_flick';
+        animal.updateProceduralAnimation(dt);
+      };
       break;
     }
     case 'sacks':case 'market':case 'garden':case 'parcel':case 'chiller':case 'grill':
@@ -494,5 +501,5 @@ export function fitOut(m:MaterialLibrary,room:T.Group,shop:CityBuilding){
     ring(ink,x+s*.57,1.08,2.57,.38,.1);
     disk(slate,x+s*.57,1.08,2.56,.27,.11).rotation.x=Math.PI/2;
   }
-  return {worker,walls};
+  return {worker,walls,tendAnimal};
 }

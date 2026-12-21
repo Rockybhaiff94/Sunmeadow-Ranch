@@ -1,3 +1,4 @@
+import {climate,type Atmosphere} from './climate'
 import * as THREE from 'three';
 import { CONFIG } from './config';
 import type { MaterialLibrary } from './materials';
@@ -741,7 +742,7 @@ export class StorybookSkySystem {
     this.group.add(this.rayGroup);
   }
 
-  public update(dt: number, lighting: DayNightLighting, centerX: number, centerZ: number, rainBlend: number): void {
+  public update(dt: number, lighting: DayNightLighting, centerX: number, centerZ: number, rainBlend: number,air?:Atmosphere): void {
     this.elapsed += dt;
     this.group.position.set(centerX, 0, centerZ);
 
@@ -752,12 +753,21 @@ export class StorybookSkySystem {
 
     // Soft rain overcast blend
     if (rainBlend > 0.01) {
-      this._tmpColor.setHex(lighting.isNight ? 0x20293d : 0x7c8ca3);
+      this._tmpColor.setHex(0x7c8ca3).multiplyScalar(1-.91*lighting.nightBlend);
       zenith.lerp(this._tmpColor, rainBlend * 0.45);
-      this._tmpColor.setHex(lighting.isNight ? 0x2a354b : 0xb8c0cc);
+      this._tmpColor.setHex(0xb8c0cc).multiplyScalar(1-.93*lighting.nightBlend);
       horizon.lerp(this._tmpColor, rainBlend * 0.42);
     }
 
+    if(air){
+      const art=climate.art
+      this._tmpColor.setHex(art.storm).multiplyScalar(.18+.62*air.brightness)
+      zenith.lerp(this._tmpColor,air.storm*.88)
+      horizon.lerp(this._tmpColor,air.storm*.84)
+      this._tmpColor.setHex(art.snow).multiplyScalar(air.brightness)
+      zenith.lerp(this._tmpColor,air.snow*.65).addScalar(air.flash*.65)
+      horizon.lerp(this._tmpColor,air.snow*.72).addScalar(air.flash*.65)
+    }
     const sunDir = this.skyMat.uniforms.uSunDir.value as THREE.Vector3;
     const sunElev = Math.max(-0.25, lighting.sunElevation);
     sunDir.set(Math.cos(lighting.sunAngle) * 0.85, sunElev, 0.42).normalize();
@@ -770,6 +780,7 @@ export class StorybookSkySystem {
     const moonX = -sunDir.x * 222;
     const moonY = Math.max(30, -sunDir.y * 222);
     const moonZ = -sunDir.z * 222;
+    (this.moonLitMesh.material as THREE.MeshBasicMaterial).color.setHex(0xeaf0ff).lerp(zenith,rainBlend**2);
     this.moonGroup.position.set(moonX, moonY, moonZ);
     this.moonGroup.lookAt(centerX, 0, centerZ);
     this.moonGroup.visible = lighting.starOpacity > 0.04;
@@ -846,14 +857,17 @@ export class StorybookSkySystem {
       this.cloudMat.color.lerp(this._sunsetCloudColor, Math.min(1, lighting.godRayOpacity * 1.6));
     }
     this.cloudMat.color.lerp(this._nightCloudColor, lighting.nightBlend * 0.82);
-    this.cloudMat.opacity = lighting.isNight ? 0.48 : 0.82;
+    this.cloudMat.opacity = (.82-.34*lighting.nightBlend)*Math.min(1,rainBlend*3)
+    this.cloudMat.color.multiplyScalar(1-rainBlend*.54)
 
     this.rayMat.opacity = lighting.godRayOpacity * (1 - rainBlend) * 0.18;
     this.rayGroup.visible = this.rayMat.opacity > 0.008;
 
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      c.angle += c.speed * dt;
+      const wx=air?.x??0,wz=air?.z??0
+      c.angle += c.speed * dt * (.25+climate.cloudSpeed*4*(wz*Math.cos(c.angle)-wx*Math.sin(c.angle)))
+      c.mesh.scale.setScalar(.6+rainBlend*1.7)
       c.mesh.position.set(Math.cos(c.angle) * c.radius, c.height, Math.sin(c.angle) * c.radius);
       c.mesh.lookAt(centerX, c.height - 8, centerZ);
     }
@@ -1183,7 +1197,7 @@ export class StorybookForestSystem {
     this.stems.count = this.flowerMesh.count = Math.floor(this.maxFlowerCount * clamped);
   }
 
-  public update(time: number, treeSwayEnabled: boolean): void {
+  public update(time: number, treeSwayEnabled: boolean,air?:Atmosphere): void {
     STORYBOOK_UNIFORMS.uTime.value = time;
     if (!treeSwayEnabled) {
       for (let i = 0; i < this.swayTrees.length; i++) {
@@ -1196,8 +1210,9 @@ export class StorybookForestSystem {
       const t = this.swayTrees[i];
       const sway = Math.sin(time * 1.35 + t.swayPhase) * 0.026;
       const cross = Math.cos(time * 1.05 + t.swayPhase * 1.3) * 0.015;
-      t.canopyGroup.rotation.z = sway;
-      t.canopyGroup.rotation.x = cross;
+      const bend=climate.tree*(.72+sway*14+cross*9)
+      t.canopyGroup.rotation.z = air?-air.x*bend:sway;
+      t.canopyGroup.rotation.x = air?air.z*bend:cross;
     }
   }
 }
@@ -1384,7 +1399,7 @@ export class AmbientWildlifeSystem {
     return best;
   }
 
-  public update(time: number, lanternGlow: number, rainBlend = 0): void {
+  public update(time: number, lanternGlow: number, rainBlend = 0,air?:Atmosphere): void {
     const scaleMult = CONFIG.ambientLife.scaleBySetting[this.lifeLevel];
     if (!this.enabled || scaleMult <= 0) {
       this.mesh.visible = false;
@@ -1454,9 +1469,9 @@ export class AmbientWildlifeSystem {
         // petal (blossom trees only) or thin drifting leaf (shedding trees only)
         const fallT = (time * a.speed * 0.22 + a.phase) % 1;
         d.position.set(
-          a.baseX + Math.sin(time * 1.1 + a.phase) * a.radius + fallT * 0.9,
+          a.baseX + Math.sin(time * 1.1 + a.phase) * a.radius + fallT * (air?air.x*4:.9),
           a.baseY * (1 - fallT) + 0.12,
-          a.baseZ + Math.cos(time * 0.95 + a.phase) * (a.radius * 0.7)
+          a.baseZ + Math.cos(time * 0.95 + a.phase) * (a.radius * 0.7)+fallT*(air?.z??0)*4
         );
         d.rotation.set(time * 1.4 + a.phase, time * 0.9, Math.sin(time * 1.8 + a.phase));
         d.scale.set(0.55, 0.28, 0.48);

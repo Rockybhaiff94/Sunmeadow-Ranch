@@ -6,9 +6,23 @@ import {ANIMALS} from './animalLogic';
 import {RanchGame} from './game';
 import {CONFIG} from './config';
 import {CottageRoom} from './cottage';
+import {moveWithSliding} from './physics';
 
 const mats=createMaterialLibrary(4);
 const city=new City(mats);
+test('moving traffic blocks walking and clears when street life is off',()=>{
+ city.update(.016,0,450,0,2,720);
+ for(let i=0;i<5;i++){
+  const body=city.mobile.find(c=>c.id==='city-traffic-'+i+'-1');
+  assert.ok(body);
+  const out={x:0,z:0};
+  moveWithSliding(body.x+1.7,body.z,-.5,0,.46,city.mobile,3000,out);
+  assert.ok(Math.hypot(out.x-body.x,out.z-body.z)>=1.63);
+ }
+ assert.ok(city.mobile.some(c=>c.id.startsWith('city-resident-')));
+ city.update(.016,0,450,1,0,720);
+ assert.equal(city.mobile.length,0);
+});
 const boxes=city.colliders.filter(c=>c.kind==='box');
 const obstruction=(x:number,z:number,r:number)=>boxes.find(c=>Math.abs(c.x-x)<c.halfW+r&&Math.abs(c.z-z)<c.halfD+r);
 

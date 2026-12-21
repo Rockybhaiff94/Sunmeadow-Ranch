@@ -1,3 +1,5 @@
+import { RanchWorld } from './world';
+import { pickEditable } from './selection';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -22,7 +24,7 @@ const game = () => {
   });
   return Object.assign(Object.create(RanchGame.prototype),{
     fields,construction,coins:500,addCoins(this:{coins:number},n:number){this.coins+=n;},buildWorkerTier:3,inventory:new InventorySystem(),chest:new SlotContainer(4),
-    world:{pondPos:{x:16.5,z:7.4},colliders:[],digTerrain:{isPondWaterAt:()=>false,isDugCell:()=>false}},
+    player:{x:5,z:5},world:{placeables:new Map(),pondPos:{x:16.5,z:7.4},colliders:[],digTerrain:{isPondWaterAt:()=>false,isDugCell:()=>false}},
     landManager:{getPlayableRadius:()=>72},structureManager:{structures:[]},frontier:{colliders:[]},
     input:{isShiftHeld:()=>false,isControlHeld:()=>false},cameraController:{mode:'overhead'},
     audio:{playHoeThud:noop,playUiClick:noop},trails:{invalidate:noop},showToast:noop,
@@ -125,7 +127,7 @@ test('starter squares support selection, rotation, moving and safe removal acros
   const g=game();
   const squares=g.fields.createField('starter',0,0,3,3);
   g._raycaster=new THREE.Raycaster(new THREE.Vector3(0,8,0),new THREE.Vector3(0,-1,0));
-  g.pointedItem=()=>null;
+  g.pointedItem=()=>pickEditable(g.editableItems(),g._raycaster);
   g.interactables={findNearest:()=>null};
   g.player={x:0,z:0,getFacingVector:()=>({x:0,z:1})};
   g.input.isShiftHeld=()=>true;
@@ -139,7 +141,7 @@ test('starter squares support selection, rotation, moving and safe removal acros
   g.cancelBuildMode();
   assert.equal(g.selectedBuildingId,null);
   let picks=0;
-  g.pointedItem=()=>{picks++;return null;};
+  g.pointedItem=()=>{picks++;return pickEditable(g.editableItems(),g._raycaster);};
   g.getAimedGroundPoint=()=>({x:0,z:0});
   g.world.digTerrain.getDepthAt=()=>0;
   g.inventory.getSelectedStack=()=>({itemId:'watering_can',count:1});
@@ -248,4 +250,48 @@ test('the Move tool takes editable items beyond the starting radius but rejects 
     assert.equal(g.construction.placementValid,false);
     g.construction.cancelPlacement();
   }
+});
+
+test('starter meshes pick, preview, cancel, move and reload with their original IDs',()=>{
+  const g=game();
+  const ctx=new Proxy({}, {get:()=>()=>({addColorStop:noop})});
+  Object.assign(globalThis,{document:{createElement:()=>({getContext:()=>ctx})}});
+  const world=new RanchWorld(mats);
+  Reflect.deleteProperty(globalThis,'document');
+  g.world=world;
+  g.interactables={get:noop};
+  g.audio.playDrop=g.assignAnimalHomeAreas=noop;
+  g.coins=10000;
+  const poses=[];
+  for(const [i,key] of ['starter-house','drive_lamp_1','storage-chest','sawmill-bench','garden-bench','beehive'].entries()){
+    const item=world.placeables.get('starter:'+key)!;
+    const before=item.pose();
+    const ray=new THREE.Raycaster(new THREE.Vector3(item.x,50,item.z),new THREE.Vector3(0,-1,0));
+    g.pointedItem=()=>pickEditable(g.editableItems(),ray);
+    assert.equal(g.pointedItem()?.instanceId,item.instanceId,key);
+    g.raycastPointerToGround=()=>({x:500,z:500});
+    g.buildToolMode='move';
+    g.handleStage6ToolClick();
+    assert.equal(g.construction.movingSiteId,item.instanceId);
+    assert.equal(g.construction.placementValid,false);
+    g.confirmStage6Placement();
+    g.construction.cancelPlacement();
+    assert.deepEqual(item.pose(),before);
+    g.buildToolMode='move';
+    g.raycastPointerToGround=()=>({x:-50+i*16,z:-48});
+    g.handleStage6ToolClick();
+    g.construction.rotatePlacement(1,false);
+    g.updateStage6PlacementCursor();
+    assert.ok(g.construction.placementValid,g.construction.placementReason);
+    g.confirmStage6Placement();
+    assert.equal(item.z,-48);
+    assert.notEqual(item.rotationY,before.rotationY);
+    poses.push(item.pose());
+  }
+  const save=deserializeSaveData(JSON.stringify({version:8,coins:500,totalMinutes:12,inventorySlots:[],plots:[],placements:poses}))!;
+  const count=world.placeables.size;
+  world.restorePlacements([],g.interactables);
+  world.restorePlacements(save.placements!,g.interactables);
+  for(const pose of poses)assert.deepEqual(world.placeables.get(pose.instanceId)?.pose(),pose);
+  assert.equal(count,world.placeables.size);
 });

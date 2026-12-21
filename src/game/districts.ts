@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type {StreetKit,CityBuilding} from './city';
 import type {MaterialLibrary} from './materials';
-import {buildAnimalModel,type AnimalRig} from './animals';
+import {MarketPen} from './marketPen';
 import {buildVehicleModel} from './vehicles';
 
 const red=0xc74732, blue=0x376081, gold=0xedac37, milk=0xfff0cc, wood=0x93502c,
@@ -407,7 +407,18 @@ export function landscape(k:StreetKit){
    if(i%2)k.fruit(x+2,.48,592,.86,grass)
   }
  }
- k.solid(105,347,1,1,'windmill')
+ k.solid(105,347,3.8,2.6,'windmill')
+ for(const side of [-1,1]){
+   k.box(105,4.4,347+side,3.3,.22,.24,wood)
+   k.box(105+side*1.14,4.7,347,.23,9.62,.24,wood,0,0,side*.14)
+   for(const dir of [-1,1])k.box(105,2.28,347+side,.17,5.32,.18,wood,0,0,dir*.59)
+ }
+ k.box(105,8.7,347,2.45,.32,2.6,wood)
+ k.box(105,9.4,347,1.95,1.31,2.03,red)
+ k.shape(k.mats.geo.cone(1,1,8),105,10.64,347,1.86,1.43,1.86,blue)
+ k.round(105,9,348,.35,2.3,dark,Math.PI/2)
+ k.round(105,9,349.37,.66,.52,gold,Math.PI/2)
+ k.fruit(105,9,349.74,.31,red)
  k.solid(97,374,2.8,4.7,'tractor')
  for(const x of [-37,-23]){bed(k,x,479,5);bench(k,x,483)}
  for(const x of [14,46]){bed(k,x,474,5);bench(k,x,471)}
@@ -435,10 +446,6 @@ export function landscape(k:StreetKit){
   const a=i*Math.PI/4
   k.fruit(81+4*Math.cos(a),3.85,535+4*Math.sin(a),.42,i%2?milk:red)
  }
- for(const s of [-1,1]){
-  k.box(105+s*1.38,1.69,347,.22,4.36,.24,wood,0,0,s*.39)
-  k.box(105+s*.7,5.94,347,.21,4.48,.24,wood,0,0,s*.14)
- }
  // Boardwalk
  for(const s of [-1,1]){
   for(const a of [16,32,46,62,80,98,116]){
@@ -462,19 +469,18 @@ export function landscape(k:StreetKit){
 }
 
 export class CityMotion{
- private animals:{rig:AnimalRig,x:number,z:number}[]=[]
+ private pens:MarketPen[]=[]
  private rides:{pivot:T.Group,speed:number,level:boolean}[]=[]
  private time=0
  constructor(group:T.Group,m:MaterialLibrary){
   const tractor=buildVehicleModel('small_tractor',m).root
   tractor.position.set(97,0,374);group.add(tractor)
-  const exhibit=(species:Parameters<typeof buildAnimalModel>[0],x:number,z:number)=>{
-   const rig=buildAnimalModel(species,0,m)
-   rig.root.position.set(x,.1,z);group.add(rig.root);this.animals.push({rig,x,z})
+  for(const x of [74,106]){
+   this.pens.push(new MarketPen(group,m,'dog',x,465,10,11),new MarketPen(group,m,x===74?'goat':'chicken',x,495,10,10))
   }
-  exhibit('dog',74,466);exhibit('dog',106,466)
-  exhibit('cow',74,480);exhibit('horse',84.7,480);exhibit('sheep',95.3,480);exhibit('pig',106,480)
-  exhibit('goat',74,495);exhibit('chicken',106,495);exhibit('cow',85,361);exhibit('cow',93,361)
+  for(const [i,species] of (['cow','horse','sheep','pig'] as const).entries())
+   this.pens.push(new MarketPen(group,m,species,[74,84.7,95.3,106][i],480,9.9,9))
+  this.pens.push(new MarketPen(group,m,'cow',89,361,18,10))
   const ride=(x:number,y:number,z:number,speed:number,level=false)=>{
    const pivot=new T.Group();pivot.position.set(x,y,z);group.add(pivot)
    this.rides.push({pivot,speed,level});return pivot
@@ -483,12 +489,16 @@ export class CityMotion{
    const obj=new T.Mesh(m.geo.box(w,h,d),m.getFlatMaterial(c))
    obj.position.set(x,y,z);obj.rotation.z=a;p.add(obj);return obj
   }
-  const mill=ride(105,9,348,.69), wheel=ride(94,10.4,538,.19,true), carousel=ride(81,.14,535,-.38)
+  const mill=ride(105,9,349,.48), wheel=ride(94,10.4,538,.19,true), carousel=ride(81,.14,535,-.38)
   const pole=new T.Group();group.add(pole);bar(pole,105,4.5,347,.82,9,.82,wood)
   const hoop=new T.Mesh(m.geo.torus(8,.21,5,32),m.getFlatMaterial(blue));wheel.add(hoop)
   for(let i=0;i<8;i++){
    const a=i*Math.PI/4,x=Math.cos(a),y=Math.sin(a)
-   bar(mill,x*3,y*3,0,5.83,1.13,.26,milk,a)
+   if(i%2===0){
+    bar(mill,x*3,y*3,0,6,.24,.25,wood,a)
+    bar(mill,x*3.85-y*.59,y*3.85+x*.59,0,4.16,1.04,.14,milk,a)
+    for(const r of [2,3.8,5.78])bar(mill,x*r-y*.59,y*r+x*.59,.1,.14,1.29,.1,r>5?red:wood,a)
+   }
    bar(wheel,x*4,y*4,0,8,.18,.19,wood,a)
    bar(wheel,x*8,y*8,.42,2.18,1.51,1.8,colors[i%5]).name='gondola'
    bar(carousel,x*3,1.99,y*3,.11,4,.11,gold)
@@ -502,7 +512,7 @@ export class CityMotion{
   }
   const base=new T.Mesh(m.geo.cylinder(4.4,4.4,.35,16),m.getFlatMaterial(wood));carousel.add(base)
  }
- update(dt:number,x:number,z:number,life:number,night:number){
+ update(dt:number,x:number,z:number,life:number,night:number,audio?:import('./audio').AudioEngine,minutes?:number){
   this.time+=dt
   for(const {pivot,speed,level} of this.rides){
    if(Math.hypot(x-pivot.position.x,z-pivot.position.z)>105)continue
@@ -510,15 +520,6 @@ export class CityMotion{
    else pivot.rotation.z+=dt*speed
    if(level)for(const child of pivot.children)if(child.name==='gondola')child.rotation.z=-pivot.rotation.z
   }
-  for(const [i,a] of this.animals.entries()){
-   const r=a.rig,t=this.time*.62+i*2.39
-   r.root.visible=life>0&&night<.88&&Math.hypot(x-a.x,z-a.z)<100
-   if(!r.root.visible)continue
-   r.root.position.x=a.x+1.05*Math.sin(t)
-   r.root.rotation.y=Math.cos(t)*1.35
-   r.headPivot.rotation.x=.24*Math.sin(t*2.6)
-   if(r.tailPivot)r.tailPivot.rotation.y=.44*Math.sin(7*t)
-   for(const [j,leg] of Object.values(r.legs).entries())if(leg)leg.rotation.x=(j===0||j===3?1:-1)*.23*Math.sin(t*8)*Math.abs(Math.cos(t))
-  }
+  for(const pen of this.pens)pen.update(dt,x,z,life,night,audio,minutes)
  }
 }

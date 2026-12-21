@@ -1,3 +1,4 @@
+import {climate,type Atmosphere} from './climate'
 import {ranchWater} from './water';
 import * as T from 'three'
 import {biome,road,river,width,water,BRIDGES,POI,RANCH_STOP,type Travel} from './regions'
@@ -8,9 +9,10 @@ import type {MaterialLibrary} from './materials'
 
 const distantCrown=new T.IcosahedronGeometry(1,0)
 const cube=new T.BoxGeometry(),rock=new T.DodecahedronGeometry(1),cone=new T.ConeGeometry(1,1,7),log=new T.CylinderGeometry(.83,1,1,7)
+const crown=rock.clone(),needles=cone.clone(),treeTrunk=log.clone()
 const paint=new T.MeshStandardMaterial({flatShading:true,roughness:1})
 const floor=new T.MeshStandardMaterial({vertexColors:true,flatShading:true})
-const color=new T.Color(),cityGrass=new T.Color(0xb3c96a)
+const color=new T.Color(),pineGrass=new T.Color(0x547748),cityGrass=new T.Color(0xb3c96a)
 class Batch {
  parts=new Map<T.BufferGeometry,Array<[T.Matrix4,number]>>()
  pose=new T.Object3D()
@@ -24,19 +26,19 @@ class Batch {
    const mesh=new T.InstancedMesh(g,paint,items.length)
    items.forEach(([m,c],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,color.setHex(c))})
    mesh.receiveShadow=true;mesh.castShadow=items.length<480;group.add(mesh)
-   if(g===grassBlade || g===blossom || g===tuft) mesh.userData.groundPlant=true
+   if(g===blossom || g===tuft) mesh.userData.groundPlant=true
   }
  }
 }
 const wood=0x945f3e,stone=0x928679,green=0x749e44
 function tree(b:Batch,x:number,z:number,s:number,id:string,r:number){
  const y=ground(x,z)
- b.add(log,wood,x,y+s*1.5,z,.26*s,3.3*s)
+ b.add(treeTrunk,wood,x,y+s*1.5,z,.26*s,3.3*s)
  if(id==='pine'||id==='snow'||r<.23){
-  for(let j=0;j<3;j++)b.add(cone,id==='snow'&&j?0xeaf3f4:0x315e49+j*0x071203,x,y+(2.5+j*1.26)*s,z,(1.9-j*.38)*s,3.3*s)
+  for(let j=0;j<3;j++)b.add(needles,id==='snow'&&j?0xeaf3f4:0x315e49+j*0x071203,x,y+(2.5+j*1.26)*s,z,(1.9-j*.38)*s,3.3*s)
  }else{
-  b.add(rock,r>.82?0xbe702f:0x608f41,x,y+3.9*s,z,2.1*s,2.28*s)
-  b.add(rock,r>.82?0xe79a43:0x90b64f,x+s,y+3.65*s,z+.35*s,1.52*s,1.7*s)
+  b.add(crown,r>.82?0xbe702f:0x608f41,x,y+3.9*s,z,2.1*s,2.28*s)
+  b.add(crown,r>.82?0xe79a43:0x90b64f,x+s,y+3.65*s,z+.35*s,1.52*s,1.7*s)
  }
 }
 function sign(g:T.Group,x:number,z:number,title:string){
@@ -116,7 +118,7 @@ function cityMeadow(b:Batch,x0:number,z0:number){
   }
  }
 }
-function chunk(i:number,j:number){
+function chunk(i:number,j:number,terrain:T.Material=floor){
  const g=new T.Group(),b=new Batch(),cols:Collider[]=[]
  const x0=i*64,z0=j*64
  let seed=((i+151)*731+(j+153)*1831)
@@ -128,9 +130,17 @@ function chunk(i:number,j:number){
   for(let k=0;k<p.count;k++){
    const x=x0+32+p.getX(k),z=z0+32+p.getZ(k),y=ground(x,z)
    p.setY(k,y)
+   // Match the 256-unit home terrain texture, including at streamed tile seams.
+   geo.attributes.uv.setXY(k,.5+x/256,.5-z/256)
    const id=biome(x,z).id
    const tint=({forest:0x87b15a,city:0x9bbb6d,meadow:0xa5c85b,river:0x81ad64,coast:0xecd292,snow:0xeaf6ff,pine:0x547748,canyon:0xe3a060,marsh:0x789a62,mountains:y>13?0xececeb:0xa19a7c} as Record<string,number>)[id]||0x87ad59
    color.setHex(Math.abs(z-river(x))<width(x)+4?0xd7ba7d:tint).multiplyScalar(.96+.054*sin(.3*x)*cos(.13*z))
+   if((id==='forest'||id==='pine') && Math.abs(z-180)<14){
+    color.setHex(0x87b15a).lerp(pineGrass,T.MathUtils.smoothstep(z,166,194))
+   }
+   if(id==='forest'||id==='pine'){
+    color.multiplyScalar(.93+.075*sin(.55*x+.23*z)+.05*cos(.31*x-.82*z))
+   }
    if(id==='city'){
     const patch=.5+.24*sin(.39*x+.18*z)+.16*cos(.71*z-.21*x)+.1*sin(1.37*x+z)
     color.setHex(0x779d50).lerp(cityGrass,patch)
@@ -138,7 +148,7 @@ function chunk(i:number,j:number){
    colors.push(color.r,color.g,color.b)
   }
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));geo.computeVertexNormals()
-  const mesh=new T.Mesh(geo,floor);mesh.position.set(x0+32,0,z0+32);mesh.receiveShadow=true;mesh.userData.tile=true;g.add(mesh)
+  const mesh=new T.Mesh(geo,terrain);mesh.position.set(x0+32,0,z0+32);mesh.receiveShadow=true;mesh.userData.tile=true;g.add(mesh)
  }
  // Leave tracks through the dense outer belt at the four compass points.
  if(Math.hypot(x0+32,z0+32)<175)for(let k=0;k<256;k++){
@@ -154,8 +164,8 @@ function chunk(i:number,j:number){
   }
   if(!pine){
    b.add(log,0x835337,x-.49*s,y+2.11*s,z,.14*s,1.59*s,.13*s,0,.74)
-   b.add(rock,amber?0xd78734:0x78a246,x-1.18*s,y+3.13*s,z-.36*s,1.23*s,1.25*s)
-   b.add(rock,amber?0xf3b451:0xa1c35c,x-.32*s,y+5.38*s,z+.52*s,1.09*s,1.05*s)
+   b.add(crown,amber?0xd78734:0x78a246,x-1.18*s,y+3.13*s,z-.36*s,1.23*s,1.25*s)
+   b.add(crown,amber?0xf3b451:0xa1c35c,x-.32*s,y+5.38*s,z+.52*s,1.09*s,1.05*s)
   }
   block(x,z,1.24)
  }
@@ -179,26 +189,32 @@ function chunk(i:number,j:number){
   }else if(r>(id==='meadow'?.98:id==='pine'?.48:.73)&&Math.abs(x-180)>3&&Math.abs(z-360)>3&&Math.abs(z-1100)>3){
    tree(b,x,z,.68+rnd()*.64,id,rnd());block(x,z,.38)
   }else if(id!=='snow'){
-   b.add(grassBlade,green,x,y+.23,z,.24,.66)
-   if(r<.4)b.add(blossom,id==='forest'?0xc5643b:r<.22?0xffdc52:0xffede4,x,y+.52,z,.16,.11)
+   const height=.28+.22*r
+   b.add(tuft,r<.35?0x719c3e:0x537e37,x,y-.035,z,.58,height,.58,x+z)
+   if(r<.4)b.add(blossom,id==='forest'?0xc5643b:r<.22?0xffdc52:0xffede4,x,y+height*.83,z,.094,.065)
   }
  }
  if(x0<150&&x0+64> -150&&z0<565&&z0+64>305)cityMeadow(b,x0,z0)
  b.flush(g);return {g,cols}
 }
-const grassBlade=cone.clone(), blossom=rock.clone()
+const blossom=rock.clone()
 export class Frontier {
+ readonly groundFinish:MaterialLibrary["grassBase"]
  groundPlants:T.InstancedMesh[]=[]
  group=new T.Group()
  city:City
  tiles=new Map<number,ReturnType<typeof chunk>>()
  colliders:Collider[]=[]
  pin=new T.Group()
- snow:T.Points
+ leaves:T.Points<T.BufferGeometry,T.PointsMaterial>
+ snow:T.Points<T.BufferGeometry,T.PointsMaterial>
  private tide={value:0};
  water:T.Mesh
  last=''
+ readonly foliage=paint.clone()
  constructor(mats:MaterialLibrary,private soil?:import('./soilSurface').SoilSurface){
+  this.groundFinish=mats.grassBase
+  mats.disposables.push(this.foliage)
   this.city=new City(mats);this.group.add(this.city.group,this.pin)
   const b=new Batch()
   const board=(x:number,z:number,text:string)=>{sign(this.group,x,z,text);b.add(cube,wood,x,ground(x,z)+1,z,.17,2,.17)}
@@ -256,11 +272,29 @@ export class Frontier {
   lake.position.set(134,-786,0);
   this.water.add(ocean,lake);
   this.group.add(this.water);
-  const snow=new T.BufferGeometry();snow.setAttribute('position',new T.Float32BufferAttribute(Array.from({length:1200},()=>Math.random()*44-22),3))
-  this.snow=new T.Points(snow,new T.PointsMaterial({size:.132,color:0xffffff}));this.group.add(this.snow)
+  // Shared buffers for illustrated snow and windblown leaves.
+  const art=climate.art
+  const makeField=(leaf:boolean,count:number)=>{
+    const geo=new T.BufferGeometry()
+    geo.setAttribute('position',new T.Float32BufferAttribute(Array.from({length:count*3},()=>Math.random()*32-16),3))
+    const mat=new T.PointsMaterial({size:leaf?art.leafSize:art.flakeSize,color:leaf?art.leafColor:art.snow,transparent:true,depthWrite:false})
+    mat.customProgramCacheKey=()=>leaf?'paintedLeaf':'snowStar'
+    mat.onBeforeCompile=shader=>{
+      const shape=leaf?
+        'vec2 p=gl_PointCoord-.5; p.y+=.35*p.x; if(abs(p.y)>.26*(1.-4.*p.x*p.x))discard; if(abs(p.y)<.035)diffuseColor.rgb*=.62;':
+        'vec2 p=abs(gl_PointCoord-.5); if(min(p.x,p.y)>.09 && (abs(p.x-p.y)>.08 || max(p.x,p.y)>.32))discard;'
+      shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+shape)
+    }
+    const field=new T.Points(geo,mat)
+    field.visible=false;field.frustumCulled=false
+    this.group.add(field);mats.disposables.push(mat)
+    return field
+  }
+  this.snow=makeField(false,typeof window!=='undefined'&&window.innerWidth<720?art.phoneFlakes:art.flakes)
+  this.leaves=makeField(true,art.leafCount)
   const tip=new T.Mesh(cone,new T.MeshBasicMaterial({color:0xffbe28}));tip.scale.set(.52,1,.52);tip.rotation.z=Math.PI;this.pin.add(tip)
  }
- update(dt:number,x:number,z:number,night:number,state:Travel,minutes=720){
+ update(dt:number,x:number,z:number,night:number,state:Travel,minutes=720,air?:Atmosphere){
   const i=Math.floor(x/64),j=Math.floor(z/64),n=Math.ceil(state.range/64)
   const key=[i,j,n].join(':')
   if(key!==this.last){
@@ -269,8 +303,11 @@ export class Frontier {
    for(let a=i-n;a<=i+n;a++)for(let d=j-n;d<=j+n;d++){
     const k=a*1000+d;keep.add(k)
     let tile=this.tiles.get(k)
-    if(!tile){tile=chunk(a,d);this.group.add(tile.g);this.tiles.set(k,tile)
-     for(const mesh of tile.g.children)if(mesh.userData.tile)this.soil?.attach(mesh as T.Mesh<T.PlaneGeometry>)
+    if(!tile){tile=chunk(a,d,this.groundFinish);this.group.add(tile.g);this.tiles.set(k,tile)
+     for(const mesh of tile.g.children){
+       if(mesh.userData.tile)this.soil?.attach(mesh as T.Mesh<T.PlaneGeometry>)
+       if(mesh instanceof T.InstancedMesh&&[crown,needles,treeTrunk,tuft,blossom].includes(mesh.geometry))mesh.material=this.foliage
+     }
     }
     const far=Math.hypot(a-i,d-j)>2.5
     for(const mesh of tile.g.children)if(mesh instanceof T.InstancedMesh && (mesh.geometry===rock||mesh.geometry===distantCrown)){
@@ -288,8 +325,26 @@ export class Frontier {
    if(Math.abs(z-450)<260)this.colliders.push(...this.city.colliders)
   }
   this.city.update(dt,x,z,night,state.life,minutes)
-  this.snow.visible=biome(x,z).id==='snow'
-  if(this.snow.visible){this.snow.position.set(x,ground(x,z),z);const pos=this.snow.geometry.attributes.position;for(let i=0;i<pos.count;i++){const y=pos.getY(i)-dt*2;pos.setY(i,y< -4?22:y)}pos.needsUpdate=true}
+  const localSnow=biome(x,z).id==='snow'
+  for(const field of [this.snow,this.leaves]){
+    const leaf=field===this.leaves
+    const amount=leaf?(air?.leaves??0):localSnow?1:(air?.snow??0)
+    field.visible=amount>.01
+    if(!field.visible)continue
+    field.material.opacity=amount*.92
+    field.material.color.setHex(leaf?climate.art.leafColor:climate.art.snow).multiplyScalar(1-night*.63)
+    field.position.set(x,ground(x,z),z)
+    const pos=field.geometry.attributes.position
+    for(let k=0;k<pos.count;k++){
+      const phase=(air?.time??0)*2+k
+      const speed=leaf?8:3
+      const px=pos.getX(k)+dt*((air?.x??0)*speed+Math.sin(phase))
+      const pz=pos.getZ(k)+dt*((air?.z??0)*speed+.55*Math.cos(phase))
+      const py=pos.getY(k)-dt*(leaf?.8:climate.art.fallSpeed)*(.72+(k%9)*.065)
+      pos.setXYZ(k,px-32*Math.floor((px+16)/32),py<0?(leaf?4:14)*(.6+Math.random()*.4):py,pz-32*Math.floor((pz+16)/32))
+    }
+    pos.needsUpdate=true
+  }
   this.tide.value+=dt;this.water.position.y=-.43+.024*sin(this.tide.value*1.8)
   const p=state.waypoint;this.pin.visible=!!p
   if(p)this.pin.position.set(p.x,ground(p.x,p.z)+2.5+.3*sin(performance.now()*.004),p.z)

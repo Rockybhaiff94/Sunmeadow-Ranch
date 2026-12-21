@@ -872,17 +872,18 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* TOP RIGHT: Day/Night + Rain Clock + Utility Controls */}
       <div className="fixed top-3 right-3 max-[480px]:scale-75 origin-top-right flex items-center gap-1.5">
         <div
-          data-testid="hud-clock" title={hud.isNight ? hud.moonPhaseName : undefined}
+          data-testid="hud-clock" title={[hud.nightPhaseLabel,hud.isNight?hud.moonPhaseName:''].filter(Boolean).join(' · ')}
           className="storybook-panel flex items-center gap-2.5 px-3.5 py-2 rounded-2xl"
         >
           {hud.isRaining ? <RainIcon className="w-5 h-5" /> : <SunMoonIcon isNight={hud.isNight} />}
           <div className="flex flex-col leading-none">
             <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#8a5e36]">
-              Day {hud.day} · {hud.isRaining ? 'Rain' : hud.nightPhaseLabel}
+              Day {hud.day} · {hud.atmosphere ?? hud.nightPhaseLabel}
             </span>
             <span className="font-['Fredoka'] text-[18px] font-bold tabular-nums text-[#452d1b] mt-0.5">
               {hud.timeText}
             </span>
+            {hud.outlook && <span className="mt-1 text-[10px] font-bold text-[#754f30]">Tomorrow · {hud.outlook}</span>}
           </div>
         </div>
 

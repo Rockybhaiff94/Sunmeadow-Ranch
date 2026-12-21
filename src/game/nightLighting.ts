@@ -64,6 +64,18 @@ export class NightLightPool {
     return tex;
   }
 
+  public moveEmitter(id:string,fromX:number,fromZ:number,x:number,z:number,lift:number,angle:number){
+    const e=this.emitters.get(id);
+    if(!e)return;
+    const dx=e.x-fromX,dz=e.z-fromZ;
+    e.x=x+dx*Math.cos(angle)+dz*Math.sin(angle);
+    e.z=z-dx*Math.sin(angle)+dz*Math.cos(angle);
+    e.y+=lift;
+    e.haloMesh?.position.set(e.x,e.y,e.z);
+    const pool=e.groundPoolMesh;
+    if(pool)pool.position.set(e.x,pool.position.y+lift,e.z);
+  }
+
   public registerStaticEmitter(opts: {
     id: string;
     x: number;

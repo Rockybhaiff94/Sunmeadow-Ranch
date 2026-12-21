@@ -139,7 +139,7 @@ class Bird {
     this.flight('escaping',{x:p.x+21*Math.cos(a),y:rand(12,16),z:p.z+21*Math.sin(a)});
     this.alarm=threat?1.3:0;
   }
-  update(dt:number,h:Habitat,others:Bird[],call:(species:Species,d:number)=>void){
+  update(dt:number,h:Habitat,others:Bird[],call:(species:Species,d:number,id:string)=>void){
     this.clock+=dt;this.alarm=Math.max(0,this.alarm-dt);
     this.hunger=Math.min(1,this.hunger+dt/500);this.thirst=Math.min(1,this.thirst+dt/610);
     const plan=this.plan;
@@ -161,7 +161,7 @@ class Bird {
       const startled=grain?this.phase==='feeding'&&distance(player,grain)<2.3:near<traits[this.species].alert*this.wariness;
       const changed=crop && (distance(crop,spot)>1 || !fields.plots.some(v=>v.data===crop)||!exposed(crop,sites));
       if(quiet || changed || grain && grain.time<=0)this.leave();
-      else if(dog || startled){this.leave(dog??player);call(this.species,near);}
+      else if(dog || startled){this.leave(dog??player);call(this.species,near,this.model.uuid);}
       else if(this.phase==='feeding'){
         for(const other of others){
           if(other===this || !other.model.visible)continue;
@@ -191,7 +191,7 @@ class Bird {
         this.phase='feeding';this.lastStop=spot;
         this.yaw=grain||crop?Math.atan2((grain??crop!).z-p.z,p.x-(grain??crop!).x):rand(0,6.28);
         if(plan.activity==='drink')this.yaw=Math.atan2(7.4-p.z,p.x-16.5);
-        this.nextDecision=rand(1,3);call(this.species,near);
+        this.nextDecision=rand(1,3);call(this.species,near,this.model.uuid);
         if(crop)h.notify(this.species+' in the crops! Walk close to scare it away.');
       }
     }else{
@@ -201,7 +201,7 @@ class Bird {
         this.activity=Math.random()<.29*this.wariness?'watch':plan.activity;
         if(this.activity==='watch')this.yaw+=rand(-1,1);
         else if(plan.activity==='drink')this.yaw=Math.atan2(7.4-p.z,p.x-16.5);
-        if(Math.random()<.27)call(this.species,near);
+        if(Math.random()<.27)call(this.species,near,this.model.uuid);
       }
       model.rotation.y=this.yaw;
       if(this.activity==='watch')model.rotation.y+=.45*Math.sin(this.clock*1.7);
@@ -335,8 +335,8 @@ export class RanchBirds{
       this.nextVisit=rand(115,195);
       if(!this.grain)this.visit(h);
     }
-    const call=(species:Species,d:number)=>{
-      if(!h.quiet && d<16 && this.voice<=0){h.audio.birdCall(species,d);this.voice=rand(3,6);}
+    const call=(species:Species,d:number,id:string)=>{
+      if(!h.quiet && d<16 && this.voice<=0){h.audio.birdCall(species,d,id);this.voice=rand(3,6);}
     };
     for(const v of this.visitors)v.update(dt,h,this.visitors,call);
   }

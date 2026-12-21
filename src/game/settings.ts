@@ -1,3 +1,4 @@
+import {rainOptions,type RainOptions} from './rainOptions';
 import {ranchStorage} from '../activity';
 /**
  * Persistent Game Settings, Keybindings, Quality Presets & Conflict Checking (Stage 7).
@@ -97,6 +98,8 @@ export interface ControlSettings {
 }
 
 export interface GraphicsSettings {
+  rain:RainOptions;
+  showRain:boolean;
   qualityPreset: QualityLevel;
   outlineStrength: number; // 0 .. 1
   paperGrain: boolean;
@@ -150,7 +153,7 @@ export function createDefaultKeybinds(): KeybindMap {
 
 export const QUALITY_PRESET_VALUES: Record<
   QualityLevel,
-  Omit<GraphicsSettings, 'qualityPreset'>
+  Omit<GraphicsSettings, 'qualityPreset'|'rain'|'showRain'>
 > = {
   low: {
     outlineStrength: 0.45,
@@ -219,6 +222,8 @@ export function createDefaultSettings(): GameSettings {
     },
     graphics: {
       qualityPreset: 'medium',
+      rain:rainOptions(),
+      showRain:true,
       ...QUALITY_PRESET_VALUES.medium,
     },
     audio: {
@@ -248,6 +253,8 @@ export function applyQualityPreset(
     ...settings,
     graphics: {
       ...QUALITY_PRESET_VALUES[preset],
+      rain:settings.graphics.rain,
+      showRain:settings.graphics.showRain,
       nightDarkness: settings.graphics.nightDarkness,
       qualityPreset: preset,
     },
@@ -417,6 +424,8 @@ export function sanitizeSettings(raw: unknown): GameSettings {
     },
     graphics: {
       qualityPreset: preset,
+      rain:rainOptions(g.rain),
+      showRain:typeof g.showRain==='boolean'?g.showRain:true,
       outlineStrength: clamp(Number(g.outlineStrength ?? def.graphics.outlineStrength), 0, 1),
       paperGrain: typeof g.paperGrain === 'boolean' ? g.paperGrain : def.graphics.paperGrain,
       vignette: typeof g.vignette === 'boolean' ? g.vignette : def.graphics.vignette,

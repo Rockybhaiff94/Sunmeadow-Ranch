@@ -6,18 +6,31 @@ import {ranchWater} from './water';
 // One world-space light map for all the instanced streets and façades.
 // The horizontal extent is [-160,160], north to south is [290,610].
 export function streetLighting(mat:T.MeshToonMaterial,lamps:{x:number;z:number}[],dusk:{value:number},mats:MaterialLibrary){
-  const size=640, pixels=new Uint8Array(size*size);
+  // Store irradiance and the weighted incoming direction of the bulbs.
+  // Evaluate the surface normal in the shader so rear faces stay dark.
+  const size=640, sums=new Float32Array(size*size*4);
   for(const lamp of lamps){
     const u=(lamp.x+160)*2,v=(lamp.z-290)*2;
-    for(let j=Math.max(0,Math.floor(v-25));j<Math.min(size,v+25);j++){
-      for(let i=Math.max(0,Math.floor(u-25));i<Math.min(size,u+25);i++){
-        const falloff=Math.max(0,1-Math.hypot(i+.5-u,j+.5-v)/25);
-        const p=j*size+i;
-        pixels[p]=Math.min(255,pixels[p]+Math.round(255*falloff*falloff));
+    for(let j=Math.max(0,Math.floor(v-28));j<Math.min(size,v+28);j++){
+      for(let i=Math.max(0,Math.floor(u-28));i<Math.min(size,u+28);i++){
+        const dx=(u-i-.5)/2,dz=(v-j-.5)/2;
+        const radius=Math.hypot(dx,dz),distance=Math.hypot(radius,3.8);
+        const power=(1-T.MathUtils.smoothstep(radius,6,14))*14.44/(distance*distance);
+        const p=4*(j*size+i);
+        sums[p]+=power;
+        sums[p+1]+=power*dx/distance;
+        sums[p+2]+=power*3.8/distance;
+        sums[p+3]+=power*dz/distance;
       }
     }
   }
-  const map=new T.DataTexture(pixels,size,size,T.RedFormat);
+  const pixels=new Uint8Array(sums.length);
+  for(let i=0;i<sums.length;i+=4){
+    const strength=sums[i];
+    pixels[i]=Math.round(255*(1-Math.exp(-strength)));
+    for(let j=1;j<4;j++)pixels[i+j]=Math.round(127.5*(1+sums[i+j]/Math.max(strength,.001)));
+  }
+  const map=new T.DataTexture(pixels,size,size,T.RGBAFormat);
   map.magFilter=map.minFilter=T.LinearFilter;
   map.needsUpdate=true;
   mats.disposables.push(map);
@@ -30,9 +43,13 @@ export function streetLighting(mat:T.MeshToonMaterial,lamps:{x:number;z:number}[
       cityPos=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;
     `);
     shader.fragmentShader='varying vec3 cityPos; uniform sampler2D lampMap; uniform float dusk;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
-      float glow=texture2D(lampMap,(cityPos.xz+vec2(160.,-290.))/320.).r;
-      glow*=dusk*(1.-smoothstep(1.,5.,cityPos.y));
-      outgoingLight+=glow*vec3(1.,.61,.24)*(.19+diffuseColor.rgb*1.22);
+      vec4 pool=texture2D(lampMap,(cityPos.xz+vec2(160.,-290.))/320.);
+      vec3 incoming=pool.gba*2.-1.;
+      incoming.y*=clamp(1.-cityPos.y/3.85,-1.,1.);
+      vec3 n=inverseTransformDirection(normal,viewMatrix);
+      float incidence=max(0.,dot(n,incoming));
+      float glow=dusk*pool.r*(.065+incidence)*(1.-smoothstep(3.25,4.6,cityPos.y));
+      outgoingLight+=glow*vec3(1.,.66,.32)*(.055+diffuseColor.rgb*1.14);
       #include <opaque_fragment>
     `);
   };

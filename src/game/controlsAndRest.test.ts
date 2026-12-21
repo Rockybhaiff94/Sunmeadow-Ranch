@@ -81,10 +81,10 @@ test('loft proximity, rest interruption, dusk stop and one morning rollover',()=
   const tick=(use:boolean)=>{interactE=use;game.stepSimulation(.05)};
   game.dayNight.setTotalMinutes(720);
   tick(true);tick(false);
-  assert.equal(game.dayNight.totalMinutes,721.5);
+  assert.equal(game.dayNight.totalMinutes,720.72);
   tick(true);
   assert.equal(game.resting,false);
-  game.dayNight.setTotalMinutes(1184);
+  game.dayNight.setTotalMinutes(1079.5);
   tick(true);tick(false);
   assert.equal(game.resting,false);
   assert.equal(mornings,0);
@@ -92,7 +92,7 @@ test('loft proximity, rest interruption, dusk stop and one morning rollover',()=
   assert.equal(game.dayNight.totalMinutes,1801);
   assert.equal(mornings,1);
   assert.equal(saves,1);
-  assert.equal(growth,618.5);
+  assert.ok(Math.abs(growth-(.72+1801-1079.5))<1e-6);
 });
 
 test('placed crafting station prompt and use callback agree',()=>{
@@ -122,7 +122,7 @@ test('sleep after midnight pays once, then summary returns to the room',()=>{
     activeModal:'cottage',dayNight:new DayNightCycle(),shippingBox:box,
     transition:(_:string,fn:()=>void)=>fn(),emitHud(){},applyDayNightLighting(){},
     input:{clearHeldState(){}},fields:{regrowTallGrass(){},stepAllPlots(){}},
-    weather:{},world:{digTerrain:{update(){}},regrowDailyResources(){}},
+    weather:{update(){}},player:{x:0,z:0},world:{digTerrain:{update(){}},regrowDailyResources(){}},
     trails:{invalidate(){}},structureManager:{structures:[]},animalManager:{processDailyBreeding(){}},
     assignAnimalHomeAreas(){},grantXp(){},saveGame(){saved++},
     addCoins(n:number){paid+=n},openModal(name:string){this.activeModal=name}

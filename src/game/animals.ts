@@ -1,3 +1,4 @@
+import {personality,type Mood} from './voices';
 import {mountLivestock} from './horse';
 import * as THREE from 'three';
 import { CONFIG, type Collider, type ItemId } from './config';
@@ -96,7 +97,8 @@ export interface AnimalUpdateContext {
     capacity: number;
     nestPositions?: { x: number; z: number }[];
   }[];
-  onPlaySound?: (species: AnimalId, x: number, z: number) => void;
+  onPlaySound?: (species: AnimalId, x: number, z: number, animal:Animal,mood:Mood) => void;
+  onHoof?: (animal:Animal,running:boolean)=>void;
   onDropProduct?: (itemId: ItemId, x: number, z: number, animalName: string) => void;
   onNotify?: (text: string, tone: 'info' | 'happy' | 'warn' | 'product') => void;
   onHeartBurst?: (x: number, y: number, z: number) => void;
@@ -229,6 +231,18 @@ export function buildAnimalModel(
  * Reusable Animal entity sharing one AI state machine, needs/growth/product simulation,
  * and procedural gait & idle animation blender across all 6 farm animal species.
  */
+// Seconds between outings, chance of a quick outing and preference for a herd mate.
+export const habits = {
+  cow:{pause:4.8,burst:.04,social:.58,turn:4},
+  horse:{pause:2.6,burst:.42,social:.74,turn:5},
+  sheep:{pause:2.9,burst:.19,social:.9,turn:6},
+  pig:{pause:2.4,burst:.23,social:.38,turn:7},
+  dog:{pause:1.4,burst:.62,social:.45,turn:10},
+  goat:{pause:1.8,burst:.37,social:.5,turn:8},
+  chicken:{pause:1.2,burst:.35,social:.56,turn:12},
+  duck:{pause:2,burst:.16,social:.78,turn:9}
+} satisfies Record<AnimalId,{pause:number;burst:number;social:number;turn:number}>;
+
 export class Animal {
   public readonly instanceId: string;
   public readonly species: AnimalId;
@@ -248,7 +262,7 @@ export class Animal {
 
   public aiState: AnimalAIState = 'idle';
   public idleSub: AnimalIdleSubBehavior = 'stand';
-  public stateTimer = 2.0;
+  public stateTimer = .25 + Math.random()*1.8;
   public targetX: number;
   public targetZ: number;
   public targetTroughId: string | null = null;
@@ -273,6 +287,24 @@ export class Animal {
   private animBlendBodyY = 0;
   private animBlendSit = 0;
   private soundCooldown: number;
+  private hoofTravel=0;
+  private foot=0;
+  public hoofContact(distance:number){
+    if(this.species!=='horse'||distance<=0||distance>2)return false;
+    this.hoofTravel+=distance;
+    const running=this.speed>this.spec.walkSpeed*1.25;
+    const interval=running?[.52,.54,.65,1.13][this.foot]:.57;
+    if(this.hoofTravel<interval)return false;
+    this.hoofTravel-=interval;
+    this.foot=(this.foot+1)%4;
+    return true;
+  }
+  public voiceMood():Mood{
+    if(this.aiState==='flee'||this.aiState==='herd')return 'alert';
+    if(this.speed>this.spec.walkSpeed*1.25)return 'run';
+    if(this.aiState==='go_to_water'||this.aiState==='go_to_food'||this.aiState==='graze')return 'content';
+    return 'idle';
+  }
   private pendingLodDt = 0;
   private lodFrameCounter = 0;
   public petBounceTimer = 0;
@@ -426,13 +458,21 @@ export class Animal {
     return 'sit_lie';
   }
 
-  private pickWanderTarget(): void {
+  public bedIndex=0;
+  private brisk=false;
+  private pickWanderTarget(peer?:Animal): void {
+    this.brisk=Math.random()<habits[this.species].burst;
     const r = Math.max(2.2, Math.min(8.5, this.homeArea.radius * 0.86));
     for (let tries = 0; tries < 8; tries++) {
       const a = Math.random() * Math.PI * 2;
       const d = Math.sqrt(Math.random()) * r;
-      const tx = this.homeArea.x + Math.cos(a) * d;
-      const tz = this.homeArea.z + Math.sin(a) * d;
+      let tx = this.homeArea.x + Math.cos(a) * d;
+      let tz = this.homeArea.z + Math.sin(a) * d;
+      if(peer && tries<4 && Math.random()<habits[this.species].social){
+        tx=peer.x+Math.cos(a)*(2.1+Math.random()*1.6);
+        tz=peer.z+Math.sin(a)*(2.1+Math.random()*1.6);
+        if(Math.hypot(tx-this.homeArea.x,tz-this.homeArea.z)>r)continue;
+      }
       if (!this.homeArea.polygon || isPointInPolygon(tx, tz, this.homeArea.polygon)) {
         this.targetX = tx;
         this.targetZ = tz;
@@ -446,7 +486,7 @@ export class Animal {
   public update(
     ctx: AnimalUpdateContext,
     neighbors: readonly { x: number; z: number; radius: number }[],
-    mother: { x: number; z: number } | null
+    mother: { x: number; z: number } | null, peer?: Animal
   ): void {
     // Distance-based LOD throttling so 60+ animals stay smooth at 60 FPS
     const distToPlayer = Math.hypot(this.x - ctx.playerX, this.z - ctx.playerZ);
@@ -545,8 +585,9 @@ export class Animal {
       this.soundCooldown =
         CONFIG.animals.soundCooldownMinSec +
         Math.random() * (CONFIG.animals.soundCooldownMaxSec - CONFIG.animals.soundCooldownMinSec);
-      if (Math.random() < 0.55) {
-        ctx.onPlaySound?.(this.species, this.x, this.z);
+      this.soundCooldown*=personality(this.instanceId).chatter;
+      if (Math.random() < 0.78) {
+        ctx.onPlaySound?.(this.species, this.x, this.z,this,this.voiceMood());
       }
     }
 
@@ -572,7 +613,9 @@ export class Animal {
       desiredMoveX = herd.dx;
       desiredMoveZ = herd.dz;
       targetSpeed = this.spec.walkSpeed * 1.45;
-    } else if (this.species === 'dog') {
+     } else if (this.species === 'dog' && (this.dogStaying || (!ctx.isNight &&
+      !(this.stats.thirst<(this.aiState==='go_to_water'?93:55) && this.findNearestFilledTrough(ctx.troughs,'water')) &&
+      !(this.stats.hunger<(this.aiState==='go_to_food'?92:58) && this.findNearestFilledTrough(ctx.troughs,'food'))))) {
       // Loyal farm dog: follows player unless told to stay
       if (this.dogStaying) {
         this.aiState = 'idle';
@@ -599,10 +642,17 @@ export class Animal {
     } else if (ctx.isNight && (ctx.dayFraction >= 20 / 24 || ctx.dayFraction < 6.2 / 24)) {
       // Dusk -> walk back to shelter & sleep until dawn
       if (matchingShelter) {
-        const dx = matchingShelter.doorX - this.x;
-        const dz = matchingShelter.doorZ - this.z;
+        const sx=matchingShelter.doorX-matchingShelter.x,sz=matchingShelter.doorZ-matchingShelter.z;
+        const length=Math.hypot(sx,sz)||1;
+        const side=[0,-1,1][this.bedIndex%3]*(this.isBird?1:2);
+        const row=.85+Math.floor(this.bedIndex/3)*(this.isBird?1:1.95);
+        const bx=matchingShelter.doorX+(sx*row+sz*side)/length;
+        const bz=matchingShelter.doorZ+(sz*row-sx*side)/length;
+        const inside=!this.homeArea.polygon||isPointInPolygon(bx,bz,this.homeArea.polygon);
+        const dx = inside?bx-this.x:0;
+        const dz = inside?bz-this.z:0;
         const d = Math.hypot(dx, dz);
-        if (d > 1.8) {
+        if (d > .42) {
           this.aiState = 'wander';
           desiredMoveX = dx / d;
           desiredMoveZ = dz / d;
@@ -637,8 +687,11 @@ export class Animal {
         }
       }
 
+      // Re-evaluate every frame so depleted or removed troughs cannot lock the AI.
+      const drinking=this.aiState==='go_to_water', eating=this.aiState==='go_to_food';
+      if(drinking || eating){this.aiState='idle';this.stateTimer=.6}
       // Seek water or food trough automatically when thirsty or hungry
-      if (targetSpeed === 0 && this.stats.thirst < 55) {
+      if (targetSpeed === 0 && this.stats.thirst < (drinking?93:55)) {
         const waterTrough = this.findNearestFilledTrough(ctx.troughs, 'water');
         if (waterTrough) {
           this.aiState = 'go_to_water';
@@ -652,7 +705,7 @@ export class Animal {
             targetSpeed = this.spec.walkSpeed * 1.1;
           } else {
             // Drink smoothly while lowering trough level
-            const took = waterTrough.consume(18 * dt);
+            const took = waterTrough.consume(7 * dt);
             if (took > 0) {
               this.stats.thirst = Math.min(100, this.stats.thirst + took * 2.2);
               this.idleSub = 'graze';
@@ -661,7 +714,7 @@ export class Animal {
         }
       }
 
-      if (targetSpeed === 0 && this.aiState !== 'go_to_water' && this.stats.hunger < 58) {
+      if (targetSpeed === 0 && this.aiState !== 'go_to_water' && this.stats.hunger < (eating?92:58)) {
         const foodTrough = this.findNearestFilledTrough(ctx.troughs, 'food');
         if (foodTrough) {
           this.aiState = 'go_to_food';
@@ -675,7 +728,7 @@ export class Animal {
             targetSpeed = this.spec.walkSpeed * 1.1;
           } else {
             // Eat smoothly while lowering trough level
-            const took = foodTrough.consume(16 * dt);
+            const took = foodTrough.consume(5 * dt);
             if (took > 0) {
               this.stats.hunger = Math.min(100, this.stats.hunger + took * 2.3);
               this.stats.happiness = Math.min(100, this.stats.happiness + took * 0.15);
@@ -692,27 +745,36 @@ export class Animal {
           const dz = this.targetZ - this.z;
           const d = Math.hypot(dx, dz);
           if (d < 0.55 || this.stateTimer <= 0) {
-            this.aiState = Math.random() < 0.45 ? 'graze' : 'idle';
+            this.aiState = !this.isBird && Math.random() < .62 ? 'graze' : 'idle';
             this.idleSub = this.aiState === 'graze' ? 'graze' : this.pickRandomIdleBehavior();
-            this.stateTimer = 2.6 + Math.random() * 4.5;
+            this.stateTimer = (.55+Math.random())*habits[this.species].pause;
           } else {
             desiredMoveX = dx / d;
             desiredMoveZ = dz / d;
-            targetSpeed = this.spec.walkSpeed;
+            targetSpeed = this.brisk && d>2.3 ? this.spec.runSpeed*.84 : this.spec.walkSpeed*1.15;
           }
         } else {
           if (this.stateTimer <= 0) {
-            if (Math.random() < 0.58) {
+            if (Math.random() < .86) {
               this.aiState = 'wander';
-              this.pickWanderTarget();
+              this.pickWanderTarget(peer);
               this.stateTimer = 4.5 + Math.random() * 5.0;
             } else {
-              this.aiState = Math.random() < 0.45 ? 'graze' : 'idle';
+              this.aiState = !this.isBird && Math.random() < .62 ? 'graze' : 'idle';
               this.idleSub = this.aiState === 'graze' ? 'graze' : this.pickRandomIdleBehavior();
-              this.stateTimer = 2.5 + Math.random() * 4.5;
+              this.stateTimer = (.55+Math.random())*habits[this.species].pause;
             }
           }
         }
+      }
+    }
+
+    // Turn to the actual trough while stopped, even when approached from the side.
+    if(!targetSpeed && (this.aiState==='go_to_food'||this.aiState==='go_to_water')){
+      const trough=ctx.troughs.find(t=>t.id===this.targetTroughId);
+      if(trough){
+        const angle=Math.atan2(trough.x-this.x,trough.z-this.z);
+        this.yaw+=shortestAngleDelta(this.yaw,angle)*(1-Math.exp(-dt*habits[this.species].turn));
       }
     }
 
@@ -746,12 +808,13 @@ export class Animal {
     if (this.speed > 0.05 && moveMag > 0.001) {
       const targetYaw = Math.atan2(desiredMoveX, desiredMoveZ);
       const deltaYaw = shortestAngleDelta(this.yaw, targetYaw);
-      this.yaw += deltaYaw * (1 - Math.exp(-7.5 * dt));
+      this.yaw += deltaYaw * (1 - Math.exp(-habits[this.species].turn * dt));
 
       const prevX = this.x;
       const prevZ = this.z;
-      const stepX = Math.sin(this.yaw) * this.speed * dt;
-      const stepZ = Math.cos(this.yaw) * this.speed * dt;
+      const travel=this.speed*dt*Math.max(0,Math.cos(targetYaw-this.yaw));
+      const stepX = Math.sin(this.yaw) * travel;
+      const stepZ = Math.cos(this.yaw) * travel;
 
       moveWithSliding(
         this.x,
@@ -798,6 +861,7 @@ export class Animal {
       // Drive gait phase strictly by real distance travelled (zero foot sliding!)
       const strideFactor = this.isBird ? 8.2 : this.species === 'horse' ? 3.2 : 4.6;
       this.stridePhase += distMoved * strideFactor;
+      if(this.hoofContact(distMoved))ctx.onHoof?.(this,this.speed>this.spec.walkSpeed*1.25);
     }
 
     this.rig.root.position.set(this.x, getTerrainHeight(this.x, this.z), this.z);
@@ -832,7 +896,8 @@ export class Animal {
     return best;
   }
 
-  private updateProceduralAnimation(dt: number): void {
+  public updateProceduralAnimation(dt: number, distance=0): void {
+    this.stridePhase+=distance*(this.isBird?8.2:this.species==='horse'?3.2:4.6);
     this.idleTime += dt;
     const damp = 1 - Math.exp(-8.5 * dt);
     const moveBlend = Math.min(1, this.speed / Math.max(0.5, this.spec.walkSpeed));
@@ -892,10 +957,10 @@ export class Animal {
     } else {
       this.rig.bodyPivot.rotation.z *= 1 - damp;
       if (this.aiState === 'sleep' || this.idleSub === 'sit_lie') {
-        goalSit = 1;
+        goalSit = this.species==='horse' && this.aiState==='sleep' ? .08 : 1;
         goalHeadX = this.aiState === 'sleep' ? 0.35 : 0.06;
       } else if (this.idleSub === 'graze' || this.aiState === 'graze') {
-        goalHeadX = 0.62 + Math.sin(this.idleTime * 5.2) * 0.1;
+        goalHeadX = (this.species==='pig'?.52+.14*Math.sin(this.idleTime*7):.62) + Math.sin(this.idleTime * 5.2) * 0.1;
       } else if (this.idleSub === 'peck') {
         const peckWave = Math.max(0, Math.sin(this.idleTime * 6.5));
         goalHeadX = peckWave * peckWave * 0.85;
@@ -1116,15 +1181,21 @@ export class AnimalManager {
     for (let i = 0; i < this.animals.length; i++) {
       const a = this.animals[i];
       this._neighborScratch.length = 0;
+      a.bedIndex=0;
       let mother: { x: number; z: number } | null = null;
       let motherDist = 14.0;
+      let peer:Animal|undefined,nearest=144;
 
       for (let j = 0; j < this.animals.length; j++) {
         if (i === j) continue;
         const o = this.animals[j];
+        if(j<i && a.homeArea.shelterId && a.homeArea.shelterId===o.homeArea.shelterId)a.bedIndex++;
         const dx = o.x - a.x;
         const dz = o.z - a.z;
         const dSq = dx * dx + dz * dz;
+        if(o.species===a.species && o.homeArea.shelterId===a.homeArea.shelterId && dSq<nearest){
+          peer=o;nearest=dSq;
+        }
         if (dSq < 12.25) {
           this._neighborScratch.push({ x: o.x, z: o.z, radius: o.effectiveRadius });
         }
@@ -1137,7 +1208,7 @@ export class AnimalManager {
         }
       }
 
-      a.update(ctx, this._neighborScratch, mother);
+      a.update(ctx, this._neighborScratch, mother, peer);
     }
   }
 

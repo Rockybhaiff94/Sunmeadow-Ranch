@@ -1,3 +1,4 @@
+import { Placeable, type Pose } from './placeables';
 import {creek,ranchWater} from './water';
 import { HOUSE_SCALE } from './config';
 import * as THREE from 'three';
@@ -122,6 +123,33 @@ export class RanchWorld {
   public readonly groundItemsGroup = new THREE.Group();
   public readonly cityRoadGroup = new THREE.Group();
   public readonly colliders: Collider[] = [];
+  readonly placeables = new Map<string,Placeable>();
+  readonly cottageDoor = {x:0,z:-4};
+
+  private register(item:Placeable){
+    this.placeables.set(item.instanceId,item);
+    return item;
+  }
+
+  applyPose(item:Placeable,pose:Pose,interactions:InteractableManager){
+    item.apply(pose,this.colliders,interactions,this.nightLights);
+    if(item.mesh===this.garageGroup && this.garageBuilt)this.setGarageBuilt(true,true);
+  }
+
+  restorePlacements(poses:Pose[],interactions:InteractableManager){
+    const saved=new Map(poses.filter(p=>p && typeof p.instanceId==='string').map(p=>[p.instanceId,p]));
+    for(const item of this.placeables.values()){
+      this.applyPose(item,saved.get(item.instanceId)??item.initial,interactions);
+    }
+  }
+
+  facingCottage(x:number,z:number,dx:number,dz:number){
+    const yaw=this.placeables.get('starter:starter-house')!.rotationY;
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    const u=x-this.cottageDoor.x,v=z-this.cottageDoor.z;
+    const forward=u*s+v*c;
+    return Math.abs(u*c-v*s)<.94 && forward>=-.01 && forward<.74 && dx*s+dz*c<0;
+  }
   public readonly groundItems: GroundItemEntity[] = [];
   public readonly spawnedObjects: SpawnedWorldObject[] = [];
   public readonly resourceNodes: ResourceNode[] = [];
@@ -880,7 +908,15 @@ export class RanchWorld {
     house.add(yardLamp);
 
     freezeStaticHierarchy(house);
-    this.group.add(house);
+    // Pivot on the collision footprint so the door and walls rotate together.
+    const pivot=new THREE.Group();
+    pivot.position.set(x,0,anchor-3.55*HOUSE_SCALE);
+    house.position.sub(pivot.position);
+    house.updateMatrix();
+    pivot.add(house);
+    this.group.add(pivot);
+    this.register(new Placeable('starter-house','Ranch house',pivot,6.4*HOUSE_SCALE,7.1*HOUSE_SCALE,8,this.cottageDoor))
+      .link(this.chimneyOrigin).lights.push('cottage_porch','cottage_win_left','cottage_win_right');
 
     this.colliders.push({
       kind: 'box',
@@ -901,6 +937,7 @@ export class RanchWorld {
     const well = WORLD_CATALOG.well.build(this.mats);
     well.position.set(this.wellPos.x, 0, this.wellPos.z);
     propsGroup.add(well);
+    this.register(new Placeable('starter-well','Well',well,2.5,2.5,3,this.wellPos));
     this.colliders.push({
       kind: 'circle',
       id: 'col-starter-well',
@@ -1028,6 +1065,7 @@ export class RanchWorld {
     );
     coinBadge.rotation.x = Math.PI / 2;
     propsGroup.add(ship);
+    this.register(new Placeable('shipping-box','Shipping box',ship,1.84,1.36,2,this.shippingBoxPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-shipping-box',
@@ -1048,6 +1086,7 @@ export class RanchWorld {
     }
     this.addShadowedMesh(chest, geo.box(0.18, 0.22, 0.08), this.mats.tractorYellow, 0, 0.72, 0.47, false, false);
     propsGroup.add(chest);
+    this.register(new Placeable('storage-chest','Storage chest',chest,1.7,1.2,1,this.storageChestPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-storage-chest',
@@ -1084,6 +1123,7 @@ export class RanchWorld {
     shop.add(sack1, sack2, sack3);
 
     propsGroup.add(shop);
+    this.register(new Placeable('seed-shop','Seed shop',shop,2.2,1.44,3,this.seedShopPos)).lights.push('shop_lantern');
     this.colliders.push({
       kind: 'box',
       id: 'col-seed-shop',
@@ -1098,12 +1138,14 @@ export class RanchWorld {
     scarecrow.position.set(-11.4, 0, 4.5);
     scarecrow.rotation.y = 0.45;
     propsGroup.add(scarecrow);
+    this.register(new Placeable('garden-scarecrow','Scarecrow',scarecrow,1,.65,2));
 
     // 7. Storybook Beehive & Hollow Mossy Log in the meadow
     const beehive = buildBeehiveProp(this.mats);
     beehive.position.set(14.8, 0, -13.6);
     beehive.rotation.y = -0.45;
     propsGroup.add(beehive);
+    this.register(new Placeable('beehive','Beehive',beehive,1.3,1.3,2));
     this.colliders.push({
       kind: 'circle',
       id: 'col-beehive',
@@ -1116,6 +1158,7 @@ export class RanchWorld {
     hollowLog.position.set(20.5, 0, -4.5);
     hollowLog.rotation.y = 0.35;
     propsGroup.add(hollowLog);
+    this.register(new Placeable('hollow-log','Hollow log',hollowLog,2.5,1.1,1));
     this.colliders.push({
       kind: 'box',
       id: 'col-hollow-log',
@@ -1136,6 +1179,7 @@ export class RanchWorld {
       this.addShadowedMesh(bench, geo.box(0.1, 0.46, 0.46), this.mats.woodDark, bx, 0.23, 0);
     }
     propsGroup.add(bench);
+    this.register(new Placeable('garden-bench','Garden bench',bench,1.5,.65,1));
 
     freezeStaticHierarchy(propsGroup);
     this.group.add(propsGroup);
@@ -1161,6 +1205,7 @@ export class RanchWorld {
       this.addShadowedMesh(pump, geo.cylinder(0.08, 0.09, 0.85, 6), this.mats.tractorYellow, bx, 0.48, 0.62);
     }
     vProps.add(pump);
+    this.register(new Placeable('fuel-pump','Fuel pump',pump,1.5,1.5,3,this.fuelPumpPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-fuel-pump',
@@ -1192,6 +1237,7 @@ export class RanchWorld {
     this.addShadowedMesh(dealer, geo.cylinder(0.18, 0.18, 0.14, 8), this.mats.tractorYellow, -0.28, 0.24, 0.56, false, false).rotation.x = Math.PI / 2;
     this.addShadowedMesh(dealer, geo.cylinder(0.18, 0.18, 0.14, 8), this.mats.tractorYellow, 0.28, 0.24, 0.56, false, false).rotation.x = Math.PI / 2;
     vProps.add(dealer);
+    this.register(new Placeable('vehicle-dealer','Vehicle dealer',dealer,3,2,3,this.dealerPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-vehicle-dealer',
@@ -1220,6 +1266,7 @@ export class RanchWorld {
     this.garageGroup.visible = false;
     freezeStaticHierarchy(this.garageGroup);
     this.group.add(this.garageGroup);
+    this.register(new Placeable('garage','Ranch garage',this.garageGroup,7.8,6.4,5,this.garagePos));
   }
 
   private buildStage5AnimalMarketProp(): void {
@@ -1267,6 +1314,7 @@ export class RanchWorld {
     stall.add(hayProp, eggProp);
 
     stallGroup.add(stall);
+    this.register(new Placeable('animal-market','Animal market',stall,3,2,3,this.animalMarketPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-animal-market',
@@ -1331,6 +1379,7 @@ export class RanchWorld {
 
     stall.name = 'legacy-supply';
     stationsGroup.add(stall);
+    this.register(new Placeable('building-supply','Building supply',stall,3,2,3,this.buildingSupplyPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-building-supply',
@@ -1345,6 +1394,7 @@ export class RanchWorld {
     sawmill.position.set(this.sawmillPos.x, 0, this.sawmillPos.z);
     sawmill.rotation.y = 0.3;
     stationsGroup.add(sawmill);
+    this.register(new Placeable('sawmill-bench','Sawmill workbench',sawmill,2.64,1.5,2,this.sawmillPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-sawmill-bench',
@@ -1359,6 +1409,7 @@ export class RanchWorld {
     stonecutter.position.set(this.stonecutterPos.x, 0, this.stonecutterPos.z);
     stonecutter.rotation.y = -0.25;
     stationsGroup.add(stonecutter);
+    this.register(new Placeable('stonecutter-bench','Stonecutter bench',stonecutter,2.64,1.5,2,this.stonecutterPos));
     this.colliders.push({
       kind: 'box',
       id: 'col-stonecutter-bench',
@@ -1441,9 +1492,11 @@ export class RanchWorld {
       bush.position.set(bx, getTerrainHeight(bx, bz), bz);
       bush.rotation.y = i * 0.9;
       propGroup.add(bush);
+      this.register(new Placeable('border-'+i,'Garden plant',bush,1.2,1.2,1.6));
     }
 
     // Cozy lamp posts lining the drive toward the entrance gate
+    let lampNumber=0;
     for (const [lx, lz, rot] of [
       [-3.1, 14.5, 0],
       [3.1, 24.0, Math.PI],
@@ -1453,6 +1506,8 @@ export class RanchWorld {
       lamp.position.set(lx, 0, lz);
       lamp.rotation.y = rot;
       propGroup.add(lamp);
+      const key='drive_lamp_'+(++lampNumber);
+      this.register(new Placeable(key,'Driveway lamp',lamp,.65,.65,4)).lights.push(key);
     }
 
     freezeStaticHierarchy(propGroup);
@@ -1553,8 +1608,8 @@ export class RanchWorld {
     this.colliders.push(...this.landVisuals.colliders);
   }
 
-  public setGarageBuilt(built: boolean): void {
-    if (this.garageBuilt === built) return;
+  public setGarageBuilt(built: boolean, refresh=false): void {
+    if (!refresh && this.garageBuilt === built) return;
     this.garageBuilt = built;
     this.garageGroup.visible = built;
 
@@ -1567,10 +1622,12 @@ export class RanchWorld {
     if (built) {
       const gx = this.garagePos.x;
       const gz = this.garagePos.z;
+      const rotationY=this.garageGroup.rotation.y;
+      const offset=(dx:number,dz:number)=>({rotationY,x:gx+dx*Math.cos(rotationY)+dz*Math.sin(rotationY),z:gz-dx*Math.sin(rotationY)+dz*Math.cos(rotationY)});
       this.colliders.push(
-        { kind: 'box', id: 'col-garage-back', x: gx, z: gz - 2.95, halfW: 3.7, halfD: 0.25 },
-        { kind: 'box', id: 'col-garage-left', x: gx - 3.62, z: gz, halfW: 0.25, halfD: 2.95 },
-        { kind: 'box', id: 'col-garage-right', x: gx + 3.62, z: gz, halfW: 0.25, halfD: 2.95 }
+        { kind: 'box', id: 'col-garage-back', ...offset(0,-2.95), halfW: 3.7, halfD: 0.25 },
+        { kind: 'box', id: 'col-garage-left', ...offset(-3.62,0), halfW: 0.25, halfD: 2.95 },
+        { kind: 'box', id: 'col-garage-right', ...offset(3.62,0), halfW: 0.25, halfD: 2.95 }
       );
     }
   }
@@ -1581,11 +1638,8 @@ export class RanchWorld {
 
   public isInsideGarage(x: number, z: number): boolean {
     if (!this.garageBuilt) return false;
-    return (
-      Math.abs(x - this.garagePos.x) < 3.2 &&
-      z > this.garagePos.z - 2.6 &&
-      z < this.garagePos.z + 2.7
-    );
+    const local=this.garageGroup.worldToLocal(new THREE.Vector3(x,0,z));
+    return Math.abs(local.x)<3.2 && local.z> -2.6 && local.z<2.7;
   }
 
   private buildChimneySmoke(): void {
@@ -1884,16 +1938,16 @@ export class RanchWorld {
     centerX = 0,
     centerZ = 0,
     rainBlend = 0,
-    treeSwayEnabled = true
+    treeSwayEnabled = true,air?:import('./climate').Atmosphere
   ): void {
     this.worldTime += dt;this.tide.value+=dt;
 
     if (lighting) {
-      this.skySystem.update(dt, lighting, centerX, centerZ, rainBlend);
+      this.skySystem.update(dt, lighting, centerX, centerZ, air?.cover??rainBlend,air);
     }
 
-    this.forestSystem.update(this.worldTime, treeSwayEnabled);
-    this.wildlifeSystem.update(this.worldTime, lanternGlow, rainBlend);
+    this.forestSystem.update(this.worldTime, treeSwayEnabled,air);
+    this.wildlifeSystem.update(this.worldTime, lanternGlow, rainBlend,air);
 
     this.landVisuals.update(dt, this.worldTime, centerX, centerZ);
     this.nightLights.update(this.worldTime, lanternGlow, centerX, centerZ);
