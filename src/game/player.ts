@@ -790,6 +790,8 @@ export class PlayerController {
     this.squashY = dampScalar(this.squashY, 1, 14, dt);
 
     // Apply transforms to joint hierarchy
+    this.leftHipPivot.scale.y=this.rightHipPivot.scale.y=1;
+    this.leftHipPivot.position.z=this.rightHipPivot.position.z=0;
     this.leftHipPivot.rotation.x = this.curLeftHipX;
     this.rightHipPivot.rotation.x = this.curRightHipX;
     this.leftKneePivot.rotation.x = this.curLeftKneeX;
@@ -842,6 +844,35 @@ export class PlayerController {
     this.root.rotation.y = this.yaw;
 
     return stepped;
+  }
+
+  // Keep both soles level. Each foot rises before crossing the next riser,
+  // so playing the motion backwards plants the heel before lowering it.
+  poseOnStairs(base:number,run:number,rise:number,count:number,offset:number){
+    const q=(this.z-base)/run+.5;
+    const n=Math.floor(q), t=q-n;
+    const scale=this.root.scale.y;
+    const sign=Math.cos(this.yaw)>=0?1:-1;
+    this.root.rotation.y=sign>0?0:Math.PI;
+    this.shadowDisc.scale.setScalar(.22);
+    this.hipsPivot.position.set(0,.72,0);
+    this.hipsPivot.scale.setScalar(1);
+    const low=THREE.MathUtils.clamp(n,0,count)*rise;
+    const high=THREE.MathUtils.clamp(n+1,0,count)*rise;
+    const height=low+(high-low)*THREE.MathUtils.smoothstep(t,0,.62);
+    this.root.position.set(this.x,height-offset+.012,this.z);
+    for(let i=0;i<2;i++){
+      const hip=i?this.rightHipPivot:this.leftHipPivot;
+      const knee=i?this.rightKneePivot:this.leftKneePivot;
+      const phase=THREE.MathUtils.clamp((t-(i===(n&1)?0:.21))/.79,0,1);
+      const lift=(high-low)*THREE.MathUtils.smoothstep(phase,0,.48);
+      const advance=THREE.MathUtils.smoothstep(phase,.48,1);
+      const dz=low===high?0:(advance-t)*run;
+      const dy=low+lift-height;
+      hip.rotation.x=knee.rotation.x=0;
+      hip.position.z=sign*dz/scale-.045;
+      hip.scale.y=(.68-dy/scale)/.6975;
+    }
   }
 
   /**

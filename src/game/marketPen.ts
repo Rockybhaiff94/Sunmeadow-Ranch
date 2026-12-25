@@ -5,12 +5,11 @@ import type {MaterialLibrary} from './materials';
 import type {Group} from 'three';
 
 type Visit='water'|'feed'|'roam'|'rest';
-type Resident={a:Animal,tx:number,tz:number,visit:Visit,wait:number,timeout:number,cycle:number};
+type Resident={a:Animal,tx:number,tz:number,visit:Visit,wait:number,timeout:number,callIn:number,cycle:number};
 const clamp=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
 
 // Reserve the rear strip for the trough, hay and kennel. Display animals never enter player saves.
 export class MarketPen {
-  private cooldown=1+Math.random()*4;
   private crowDay=-1;
   readonly residents:Resident[]=[];
   readonly left:number;
@@ -34,7 +33,7 @@ export class MarketPen {
       const a=manager.spawnAnimal(species,px,pz,{yaw:i*2.4,variant:i%spec.variants,forcedInstanceId:`market-${species}-${x}-${z}-${i}`});
       a.rig.root.position.y=.095;
       group.add(a.rig.root);
-      this.residents.push({a,tx:px,tz:pz,visit:'roam',wait:i*.39,timeout:0,cycle:i*3});
+      this.residents.push({a,tx:px,tz:pz,visit:'roam',wait:i*.39,timeout:0,callIn:1+i*1.7*personality(a.instanceId).chatter,cycle:i*3});
     }
   }
   update(dt:number,x:number,z:number,life:number,night:number,audio?:import('./audio').AudioEngine,minutes=720){
@@ -46,11 +45,7 @@ export class MarketPen {
       const rooster=day>=0 && day!==this.crowDay && this.species==='chicken'?
         this.residents.find(r=>r.a.variant>=3)?.a:undefined;
       if(rooster && audio.playAnimalSound('chicken',x,z,rooster.x,rooster.z,rooster,'dawn',true)){
-        this.crowDay=day;this.cooldown=6;
-      }else if((this.cooldown-=dt)<=0){
-        const {a}=this.residents[Math.floor(Math.random()*this.residents.length)];
-        this.cooldown=(4+Math.random()*6)*personality(a.instanceId).chatter;
-        if(a.aiState!=='sleep')audio.playAnimalSound(a.species,x,z,a.x,a.z,a,a.voiceMood(),true);
+        this.crowDay=day;
       }
     }
     for(const r of this.residents){
@@ -105,6 +100,11 @@ export class MarketPen {
         if(r.visit==='water'||r.visit==='feed')a.yaw+=Math.atan2(Math.sin(Math.PI-a.yaw),Math.cos(Math.PI-a.yaw))*(1-Math.exp(-dt*6));
       }
       a.speed=dt?step/dt:0;
+      if(audio && night<.78 && Math.hypot(x-a.x,z-a.z)<16 && (r.callIn-=dt)<=0){
+        r.callIn=(8+Math.random()*10)*Math.sqrt(this.residents.length)*personality(a.instanceId).chatter;
+        if(a.aiState!=='sleep')audio.playAnimalSound(a.species,x,z,a.x,a.z,a,
+          a.species==='pig'&&a.aiState==='go_to_water'?'drink':a.voiceMood(),true);
+      }
       root.position.set(a.x,.095,a.z);root.rotation.y=a.yaw;
       if(a.hoofContact(step))audio?.hoofAt(x,z,a.x,a.z,a.instanceId,a.speed>a.spec.walkSpeed*1.25);
       a.updateProceduralAnimation(dt,step);

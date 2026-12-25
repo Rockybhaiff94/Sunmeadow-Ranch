@@ -232,3 +232,88 @@ test('material piles stay attached to a relocated construction site',()=>{
   m.relocateSite(site.instanceId,10,8,0);
   assert.ok(pile.getWorldPosition(new THREE.Vector3()).sub(start).distanceTo(new THREE.Vector3(10,0,8))<.0001);
 });
+
+test('pinned road ignores HUD mouse movement, recalculates spacing and clears on cancel',()=>{
+  const m=createManager();
+  m.startPlacement('dirt_path');
+  m.lineStart={x:0,z:0};
+  m.blueprint={x:0,z:9};
+  const update=()=>m.updatePlacementCursor(45,46,context,false,true)!;
+  assert.equal(update().linePieceCount,4);
+  m.resizePath('width',1);
+  m.resizePath('depth',1);
+  assert.equal(update().pinned,true);
+  assert.deepEqual(m.lineSegments.map(seg=>[seg.x,seg.z]),[[0,0],[0,4],[0,8]]);
+  assert.equal(m.updatePlacementCursor(45,46,{...context,playerCoins:0},false)!.valid,false);
+  m.cancelPlacement();
+  assert.equal(m.blueprint,null);
+  assert.equal(m.lineStart,null);
+  m.dispose();
+});
+
+test('magnetic paving joins built and planned edges, fills fast drags and rejects duplicates',()=>{
+  const m=createManager();
+  m.spawnSite('stone_road',0,0,0,{instant:true,workerCount:0});
+  m.startPlacement('stone_road');
+  const update=(x:number,z:number)=>m.updatePlacementCursor(x,z,context,false)!;
+  update(-2.4,.2);
+  assert.ok(m.stamp());
+  assert.equal(m.stamps[0].x,-3);
+  update(-3,0);
+  assert.equal(m.stamp(),false);
+  assert.ok(m.dragTo(-3,9,context));
+  assert.deepEqual(m.stamps.map(t=>t.z),[0,3,6,9]);
+  m.setLevel(-20);
+  update(-5.3,9.2);
+  assert.ok(m.stamp());
+  m.setLevel(20);
+  assert.equal(m.stamps[4].x,-6);
+  assert.equal(m.stamps[3].level,-3);
+  assert.equal(m.stamps[4].level,5);
+  assert.equal(update(30,30).linePieceCount,5);
+  m.undoStamp();
+  assert.equal(m.level,-3);
+  assert.equal(update(30,30).linePieceCount,4);
+  m.cancelPlacement();
+  assert.equal(m.stamps.length,0);
+  m.dispose();
+});
+
+test('paving elevation survives save and load separately from building upgrades',()=>{
+  const m=createManager();
+  for(const level of [-3,0,5]){
+    m.spawnSite('stone_road',level*3,0,0,{instant:true,workerCount:0,pathLevel:level,blended:level<=0});
+  }
+  const saved=m.serialize();
+  m.deserialize(saved);
+  assert.deepEqual(m.sites.map(s=>s.pathLevel),[-3,0,5]);
+  const heights=m.sites.map(s=>s.modelGroup.position.y);
+  assert.ok(heights[0]<heights[1] && heights[1]<heights[2] && heights[2]-heights[0]<.1);
+  m.dispose();
+});
+
+test('centimetre adjustments persist with fractional elevation and clean ground edges',()=>{
+  const m=createManager();
+  m.startPlacement('dirt_path');
+  m.resizePath('width',.01);
+  m.resizePath('depth',-.1);
+  m.setLevel(.1);
+  const size=m.updatePlacementCursor(0,0,context,false)!.pathSize;
+  assert.deepEqual(size,{width:3.01,depth:2.9});
+  m.spawnSite('dirt_path',0,0,0,{instant:true,workerCount:0,pathSize:size,pathLevel:m.level});
+  m.deserialize(m.serialize());
+  assert.equal(m.sites[0].def.size.width,3.01);
+  assert.equal(m.sites[0].pathLevel,.1);
+  assert.equal(m.sites[0].modelGroup.getObjectByName('Earth in joints')?.visible,false);
+  m.dispose();
+});
+
+test('walking surfaces follow rotated paved bounds, raised level and demolition',()=>{
+  const m=createManager();
+  const site=m.spawnSite('stone_road',0,0,Math.PI/2,{instant:true,workerCount:0,pathLevel:5,pathSize:{width:2,depth:4}})!;
+  assert.ok(m.walkingHeight(1.9,0,0)>.1);
+  assert.equal(m.walkingHeight(0,1.1,0),0);
+  site.status='demolishing';
+  assert.equal(m.walkingHeight(0,0,0),0);
+  m.dispose();
+});

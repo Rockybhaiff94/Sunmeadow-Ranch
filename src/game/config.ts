@@ -524,6 +524,7 @@ export interface HudSnapshot {
   indoorView?:'overhead'|'first_person'|'third_person';
   garageOptions?:{name:string,repair:number,wheels:boolean};
   animalStore?:'pets'|'livestock';
+  crew?: {id:import('./farmHands').FarmJob,duty:import('./farmHands').Duty,status:string,selected:boolean}[];
   farmJobs: import('./farmHands').FarmJob[];
   coins: number;
   coinDelta: number;
@@ -681,6 +682,9 @@ export interface BuildPlacementHudState {
   cashCost: number;
   isMoving: boolean;
   scaling?: boolean;
+  pinned?: boolean;
+  pathLevel?: number;
+  plannedPaths?: number;
   isChainShift: boolean;
   aiming: boolean;
 }

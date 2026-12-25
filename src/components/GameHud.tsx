@@ -33,6 +33,9 @@ interface GameHudProps {
   onToggleLantern: () => void;
   onCancelStructurePlacement: () => void;
   onCancelBuildMode: () => void;
+  onBuildPinned: () => void;
+  onUndoPath: () => void;
+  onResetBlueprint: () => void;
   onApplyScale: () => void;
   onRoadFinish:(blended:boolean)=>void;
   onResizePath: (axis:"width"|"depth", step:number) => void;
@@ -61,7 +64,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleLantern,
   onCancelStructurePlacement,
   onCancelBuildMode,
-  onApplyScale,
+  onBuildPinned,onUndoPath,onResetBlueprint,onApplyScale,
   onRoadFinish,
   onResizePath,
   onCycleBuildGridMode,
@@ -243,12 +246,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div className="mt-1.5 flex items-center justify-between gap-1.5">
                     {site.playerNear ? (
                       <span className="px-1.5 py-0.5 rounded bg-[#2a542d] text-[#a7f5ab] text-[9.5px] font-extrabold">
-                        {site.workerCount === 0 ? 'Hold Click: DIY Build' : 'Hold Click: Help (+2×)'}
+                        {site.workerCount === 0 ? 'Hold click to help' : 'Hold Click: Help (+2×)'}
                       </span>
                     ) : (
                       <span className="text-[9.5px] font-bold text-[#bfa782]">
                         {site.workerCount === 0
-                          ? 'Walk near & Hold Click'
+                          ? 'Ranch crew · Day shift'
                           : `${site.workerCount} worker${site.workerCount > 1 ? 's' : ''} active`}
                       </span>
                     )}
@@ -534,12 +537,12 @@ export const GameHud: React.FC<GameHudProps> = ({
           <div
             data-testid="build-placement-banner"
             data-ui-interactive="true"
-            className="pointer-events-auto flex items-center gap-3 px-4 py-2 rounded-2xl border-2 border-[#f7c948] bg-[#2b1d12]/96 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.62)]"
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-2xl border-2 border-[#f7c948] bg-[#2b1d12]/96 text-[#fff7e7] shadow-[0_10px_26px_rgba(12,6,2,0.62)]"
           >
             <div className="flex flex-col leading-tight min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-['Fredoka'] text-sm font-bold text-[#ffe494]">
-                  {hud.buildPlacement.scaling ? 'Scaling: ' : hud.buildPlacement.isMoving ? 'Moving: ' : 'Building: '}
+                  {hud.buildPlacement.scaling ? 'Scaling: ' : hud.buildPlacement.isMoving ? 'Moving: ' : 'Blueprint: '}
                   {hud.buildPlacement.name} · <span className="text-[#acf0ae]">${hud.buildPlacement.cashCost}</span>
                 </span>
                 <span
@@ -549,7 +552,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       : 'bg-[#6b2019] text-[#ffc4bc]'
                   }`}
                 >
-                  {hud.buildPlacement.valid ? 'Ready to Place' : hud.buildPlacement.reason ?? 'Blocked'}
+                  {hud.buildPlacement.valid ? hud.buildPlacement.pinned ? 'Ready to build' : 'Ready to place' : hud.buildPlacement.reason ?? 'Blocked'}
                 </span>
                 <button
                   type="button"
@@ -594,14 +597,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {hud.buildPlacement.canResize && (['width','depth'] as const).map(axis => (
                       <div key={axis} className="flex items-center gap-1">
                         <button type="button" aria-label={'Decrease path '+axis} className="bg-[#67442a] rounded w-6 h-6 cursor-pointer" onClick={() => onResizePath(axis,-1)}>−</button>
-                        <span className="capitalize">{axis} {hud.buildPlacement?.pathSize?.[axis] ?? 3} m</span>
+                        <span className="capitalize">{axis==='depth'?'Length':axis} {hud.buildPlacement?.pathSize?.[axis] ?? 3} m</span>
                         <button type="button" aria-label={'Increase path '+axis} className="bg-[#67442a] rounded w-6 h-6 cursor-pointer" onClick={() => onResizePath(axis,1)}>+</button>
                       </div>
                     ))}
                     {hud.buildPlacement.scaling && <button className="px-3 py-1 rounded-lg bg-[#397239] text-white disabled:opacity-50 cursor-pointer" type="button" disabled={!hud.buildPlacement.valid} onClick={onApplyScale}>Apply</button>}
+                    <span>Height · {hud.buildPlacement.pathLevel===0?'Ground':(hud.buildPlacement.pathLevel??0)<0?'Blend '+Math.abs(hud.buildPlacement.pathLevel??0)+'/3':'Raised '+hud.buildPlacement.pathLevel+'/5'}</span>
                     <div role="group" aria-label="Path finish" className="flex gap-1 rounded-lg bg-[#1d130c] p-1">
                       {['Blended','Raised'].map((label,i)=>{
-                        const active=hud.buildPlacement?.blended===(i===0);
+                        const active=i===0?(hud.buildPlacement?.pathLevel??0)<0:(hud.buildPlacement?.pathLevel??0)>0;
                         return <button key={label} type="button" aria-pressed={active}
                           className={'cursor-pointer rounded-md px-2 py-1 '+(active?'bg-[#ffda87] text-[#392414]':'text-[#fff7e7]')}
                           onClick={()=>onRoadFinish(i===0)}>{label}</button>;
@@ -609,18 +613,26 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </div>
                   </div>
                 )}
-                {hud.buildPlacement.scaling ? 'R rotates · Apply to confirm · Esc cancels' : hud.buildPlacement.buildId === 'farm_plot'
+                {hud.buildPlacement.scaling ? 'Space + wheel height · R rotates · Apply to confirm · Esc exits' : hud.buildPlacement.buildId === 'farm_plot'
                   ? hud.buildPlacement.isMoving ? 'Click to move plot · R rotates · Esc cancels' : 'Click to add squares · $10 + 1 log each · R turns rows · X changes snap · Esc finishes'
-                  : hud.buildPlacement.isLineMode
-                  ? hud.buildPlacement.lineStarted
-                    ? 'Click End Point to Place Line · Right-Click / Esc Cancel'
-                    : 'Click Start Point (or Hold Shift) · Wheel/R Rotate · Right-Click Cancel'
-                  : hud.buildPlacement.aiming
-                    ? 'Position pinned · Aim with mouse · Click to place · Release Ctrl to move'
-                    : 'Click to place · ' + (hud.cameraMode === 'first_person' ? '' : 'Ctrl + mouse to aim · ') +
-                      'Wheel/R rotate · Shift repeat · Esc cancel'}
+                  : hud.buildPlacement.isMoving ? 'Click to move · R rotates · Esc cancels'
+                  : <>
+                    {hud.buildPlacement.canResize && <div>Ctrl + wheel width · Alt + wheel length · Hold right button for 1 cm</div>}
+                    {hud.buildPlacement.plannedPaths!==undefined
+                      ? 'Drag to add · Wheel zoom · Space + wheel height · Right-click undo'
+                      : hud.buildPlacement.pinned
+                      ? hud.buildPlacement.isLineMode ? 'Click to change endpoint · Reset to move start' : 'Click to reposition · R rotates'
+                      : 'Click to pin blueprint · R rotates'} · Esc exits
+                  </>}
               </div>
             </div>
+            {!!hud.buildPlacement.plannedPaths && <button type="button" className="cursor-pointer text-sm underline" onClick={onUndoPath}>Undo</button>}
+            {hud.buildPlacement.pinned && <>
+              <button type="button" className="cursor-pointer text-sm underline" onClick={onResetBlueprint}>Reset</button>
+              <button type="button" data-testid="btn-build-blueprint" disabled={!hud.buildPlacement.valid}
+                className="cursor-pointer rounded-xl bg-[#397239] px-5 py-3 font-bold text-white disabled:opacity-50"
+                onClick={onBuildPinned}>Build</button>
+            </>}
             <button
               type="button"
               tabIndex={-1}
@@ -631,7 +643,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }}
               className="px-2.5 py-1 rounded-xl bg-[#5e2920] hover:bg-[#783428] text-[#ffe9e3] text-xs font-extrabold cursor-pointer shrink-0"
             >
-              Cancel
+              Back to menu
             </button>
           </div>
         )}

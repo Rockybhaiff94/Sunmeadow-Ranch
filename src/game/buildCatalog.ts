@@ -263,7 +263,7 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
     worldCatalogId: 'dirt_path',
     name: 'Dirt Path',
     category: 'roads',
-    description: 'Packed country trail. Click start and end to lay long paths quickly.',
+    description: 'Packed country trail. Click or drag to plan a trail, then press Build.',
     size: { width: 3.0, depth: 3.0, height: 0.15 },
     colliderType: 'none',
     materials: [{ itemId: 'sand', count: 2 }],
@@ -282,7 +282,7 @@ export const BUILD_CATALOG_LIST: readonly BuildCatalogItem[] = [
   },
   {
     id: 'stone_road', worldCatalogId: 'stone_road', name: 'Flagstone Road', category: 'roads',
-    description: 'Staggered stone paving. Pick a start and end point for a lane.',
+    description: 'Staggered stone paving. Drag to plan a lane and snap edges together.',
     size: {width:3,depth:3,height:0.14}, colliderType:'none', materials:[{itemId:'stone',count:4}],
     buildTime:4, unlockLevel:1, unlockCondition:'Starter Blueprint', defaultUnlocked:true,
     refundPct:0.5, placementStyle:'road_line', lineStep:3, rotateStepDeg:90, isRoad:true,

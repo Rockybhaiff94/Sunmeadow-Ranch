@@ -328,9 +328,6 @@ export default function App() {
     gameRef.current?.toggleBuildMenu();
   }, []);
 
-  const handleCloseBuildMenu = useCallback(() => {
-    gameRef.current?.closeBuildMenu();
-  }, []);
 
   const handleSelectBuildBlueprint = useCallback((buildId: string) => {
     gameRef.current?.selectBuildBlueprint(buildId);
@@ -473,6 +470,9 @@ export default function App() {
         onToggleLantern={handleToggleLantern}
         onCancelStructurePlacement={handleCancelStructurePlacement}
         onCancelBuildMode={handleCancelBuildMode}
+        onBuildPinned={()=>gameRef.current?.buildPinnedBlueprint()}
+        onUndoPath={()=>gameRef.current?.undoPath()}
+        onResetBlueprint={()=>gameRef.current?.resetBlueprint()}
         onApplyScale={()=>gameRef.current?.applyPathScale()}
         onRoadFinish={value=>gameRef.current?.setRoadFinish(value)}
         onResizePath={(axis, step) => gameRef.current?.resizeBuildPath(axis,step)}
@@ -490,7 +490,6 @@ export default function App() {
       {hud.mode === 'playing' && hud.buildMenuOpen && hud.activeModal === null && (
         <BuildMenu
           hud={hud}
-          onClose={handleCloseBuildMenu}
           onSelectBlueprint={handleSelectBuildBlueprint}
           onSetToolMode={handleSetBuildToolMode}
           onSetWorkerTier={handleSetBuildWorkerTier}
@@ -516,6 +515,7 @@ export default function App() {
       )}
 
       <GameModals
+        onAssignHand={(id,duty)=>gameRef.current?.assignHand(id,duty)}
         onHireFarmHand={id => gameRef.current?.hireFarmHand(id)}
         hud={hud}
         onClose={handleCloseModal}

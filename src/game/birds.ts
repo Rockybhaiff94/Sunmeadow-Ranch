@@ -250,7 +250,7 @@ export class RanchBirds{
   private nextVisit=rand(55,100);
   private lastCrow=-Infinity;
   private elapsed=0;
-  private voice=0;
+  private voice=new Map<string,number>();
   grain?:Grain;
   private seeds=new T.InstancedMesh(new T.IcosahedronGeometry(.043,0),new T.MeshStandardMaterial({color:0xf7bd41}),32);
   private available(species:Species){
@@ -329,14 +329,20 @@ export class RanchBirds{
     if(!city && !perch && Math.random()<.17)this.arrange(species==='Sparrow'?'Pigeon':'Sparrow',1,ground(stop.x+2.4,stop.z),'watch',h);
   }
   update(dt:number,h:Habitat){
-    this.elapsed+=dt;this.voice-=dt;
+    this.elapsed+=dt;
     if(this.grain && (this.grain.time-=dt)<=0){this.seeds.visible=false;this.grain=undefined;}
     if(!h.quiet && (this.nextVisit-=dt)<=0){
       this.nextVisit=rand(115,195);
       if(!this.grain)this.visit(h);
     }
     const call=(species:Species,d:number,id:string)=>{
-      if(!h.quiet && d<16 && this.voice<=0){h.audio.birdCall(species,d,id);this.voice=rand(3,6);}
+      if(h.quiet || d>=16)return;
+      const due=this.voice.get(id);
+      if(due===undefined || due<this.elapsed-16)this.voice.set(id,this.elapsed+rand(.2,4));
+      else if(due<=this.elapsed){
+        h.audio.birdCall(species,d,id);
+        this.voice.set(id,this.elapsed+rand(7,16));
+      }
     };
     for(const v of this.visitors)v.update(dt,h,this.visitors,call);
   }

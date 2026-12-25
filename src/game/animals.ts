@@ -575,10 +575,10 @@ export class Animal {
       }
     }
 
-    // 3. Ambient happy animal sound when player is nearby
+    // 3. Individual calls near the player
     this.soundCooldown -= dt;
     if (
-      this.soundCooldown <= 0 &&
+      this.soundCooldown <= 0 && this.aiState !== 'go_to_water' &&
       distToPlayer < CONFIG.animals.soundMaxHearDistance &&
       this.aiState !== 'sleep'
     ) {
@@ -707,6 +707,7 @@ export class Animal {
             // Drink smoothly while lowering trough level
             const took = waterTrough.consume(7 * dt);
             if (took > 0) {
+              if(!drinking && this.species==='pig')ctx.onPlaySound?.(this.species,this.x,this.z,this,'drink');
               this.stats.thirst = Math.min(100, this.stats.thirst + took * 2.2);
               this.idleSub = 'graze';
             }

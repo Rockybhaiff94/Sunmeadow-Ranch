@@ -49,17 +49,37 @@ test('wheel selects slots, Alt zooms indoors and outdoors, old camera keys stay 
   assert.equal(input.consumeEvents().slotWheelDelta,-1);
 });
 
-test('indoor zoom follows the farmer and returns to the full room',()=>{
+test('farmhouse follows the farmer at both zoom limits',()=>{
   const room=Object.assign(Object.create(CottageRoom.prototype),{
-    camera:new THREE.OrthographicCamera(-5,5,4,-4,.1,60),view:'overhead',topPitch:Math.PI/4,topYaw:0,
+    houseCam:new THREE.PerspectiveCamera(),camera:new THREE.OrthographicCamera(-5,5,4,-4,.1,60),view:'overhead',topPitch:Math.PI/4,topYaw:Math.PI,
     actor:{root:{position:new THREE.Vector3(2,0,1)}},sky:{},sun:{},lamp:{}
   });
   room.zoomBy(-100);
-  assert.equal(room.viewCamera(0).zoom,2.5);
-  assert.ok(room.camera.position.x>0);
+  const close=room.viewCamera(0).position.clone();
+  assert.equal(room.camera.zoom,2.5);
+  assert.ok(close.x>0 && close.z<1 && close.y>1);
   room.zoomBy(100);
-  assert.equal(room.viewCamera(0).zoom,1);
-  assert.equal(Math.abs(room.camera.position.x),0);
+  assert.ok(room.viewCamera(0).position.z<close.z);
+  assert.equal(room.camera.zoom,1);
+  assert.ok(Math.abs(room.houseCam.position.x-2)<.001);
+  room.targetPitch=room.topPitch;
+  room.targetYaw=room.topYaw;
+  room.turn(0,-2,1);
+  assert.ok(Math.abs(room.topPitch-THREE.MathUtils.degToRad(40))<.001);
+  const lens=room.viewCamera(0).fov;
+  room.actor.root.position.z=-3.3;
+  const near=room.viewCamera(0);
+  assert.ok(Math.abs(near.position.z+4.25)<.001);
+  assert.equal(near.fov,lens);
+  assert.ok(room.actor.root.visible);
+  room.actor.root.position.z=-4;
+  room.viewCamera(0);
+  assert.ok(room.actor.root.visible);
+  assert.ok(near.position.distanceTo(new THREE.Vector3(2,.46,-4))>=6.7*.85-.001);
+  room.actor.root.position.z=0;
+  room.viewCamera(0);
+  assert.equal(room.actor.root.visible,true);
+  assert.equal(room.camera.zoom,1);
 });
 
 test('loft proximity, rest interruption, dusk stop and one morning rollover',()=>{
@@ -173,10 +193,10 @@ test('free mouse look and overhead right-drag indoors and outdoors',t=>{
 
 test('interior cycle rotates in 3D, respects walls and aligns overhead walking',()=>{
   const room=Object.assign(Object.create(CottageRoom.prototype),{
-    view:'overhead',yaw:0,pitch:-.21,topYaw:Math.PI,topPitch:Math.PI/4,
+    view:'overhead',yaw:0,pitch:-.21,topYaw:Math.PI,topPitch:Math.PI/4,targetYaw:Math.PI,targetPitch:Math.PI/4,
     actor:{root:new THREE.Group()},enclosure:new THREE.Group(),floors:[],
     walkCam:new THREE.PerspectiveCamera(),back:new THREE.Vector3(),
-    camera:new THREE.OrthographicCamera(),sky:{},sun:{},lamp:{}
+    houseCam:new THREE.PerspectiveCamera(),camera:new THREE.OrthographicCamera(),sky:{},sun:{},lamp:{}
   });
   room.toggleView();
   assert.equal(room.view,'first_person');
@@ -193,6 +213,9 @@ test('interior cycle rotates in 3D, respects walls and aligns overhead walking',
   assert.equal(room.view,'overhead');
   assert.equal(room.actor.root.visible,true);
   room.turn(Math.PI/2,0);
+  assert.ok(room.topYaw>Math.PI);
+  // Allow the damped camera to settle before checking its final heading.
+  for(let frame=0;frame<120;frame++)room.turn(0,0);
   assert.ok(Math.abs(room.walkCamDirection(0,1))<.001);
   assert.ok(room.viewCamera(0).position.x>0);
 });

@@ -2,7 +2,7 @@ import type {AnimalId} from './animalLogic';
 import type {Species} from './birds';
 
 export type Voice=AnimalId|Species|'rooster'|'hoof';
-export type Mood='idle'|'alert'|'content'|'run'|'dawn';
+export type Mood='idle'|'alert'|'content'|'run'|'dawn'|'drink';
 // Each syllable has onset, length, start/peak/end pitch, breath, tremolo and resonance.
 type Note=[number,number,number,number,number,number,number,number];
 const calls:Record<Voice,Note[][]>={

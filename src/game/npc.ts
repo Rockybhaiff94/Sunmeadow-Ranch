@@ -1,3 +1,5 @@
+import {RanchShift} from './farmHands';
+import type {ConstructionManager} from './construction';
 import { Commute } from './commute';
 import type { PathGrid } from './pathGrid';
 import * as THREE from 'three';
@@ -307,13 +309,15 @@ export class NpcAgent {
   public isIndoors = false;
   private commute=new Commute();
 
+  private shift?:RanchShift;
   public update(
     dt: number,
     colliders: readonly Collider[],
     playerX: number,
     playerZ: number,
     isNight = false,
-    paths?: PathGrid
+    paths?: PathGrid,
+    build?:ConstructionManager
   ): void {
     this.idleTime += dt;
     let moving = false;
@@ -327,6 +331,14 @@ export class NpcAgent {
       return;
     }
 
+    if(build && this.id==='barnaby' && !isNight && this.talkFreezeTimer<=0){
+      this.shift??=new RanchShift();
+      if(this.shift.work(dt,build,{root:this.root,leftLeg:this.leftLeg,rightLeg:this.rightLeg,rightArm:this.rightArm},colliders,0)){
+        this.x=this.root.position.x;this.z=this.root.position.z;this.yaw=this.root.rotation.y;
+        this.isIndoors=false;
+        return;
+      }
+    }
     if(paths && !paths.contains(this.x,this.z)){
       const p=paths.nearest(this.x,this.z);
       if(p){this.x=p.x;this.z=p.z;}

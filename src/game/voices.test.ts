@@ -1,3 +1,5 @@
+import {RanchCalls} from './recordedCalls';
+import {clips} from './callOffsets';
 import {renderCall,rate,phrase,personality,type Voice} from './voices';
 import {AnimalManager} from './animals';
 import {MarketPen} from './marketPen';
@@ -41,4 +43,22 @@ test('hoof impacts use distance and bunch into groups at a run',()=>{
  for(let i=1;i<=300;i++)if(horse.hoofContact(.01))impacts.push(i);
  assert.equal(impacts.length,4);
  assert.ok(impacts[3]-impacts[2]>impacts[1]-impacts[0]);
+});
+
+
+test('two cows overlap with distinct recordings while one cow cannot interrupt itself',()=>{
+ const mixer=new RanchCalls();
+ const first=mixer.reserve('cow','a','idle',0,1)!;
+ const second=mixer.reserve('cow','b','idle',0,1)!;
+ assert.notEqual(first.offset,second.offset);
+ assert.equal(mixer.reserve('cow','a','alert',.1,1),undefined);
+ assert.notEqual(mixer.reserve('cow','a','idle',3,1)!.offset,first.offset);
+});
+test('drinking, morning crow and running impacts are separate cues',()=>{
+ const mixer=new RanchCalls();
+ assert.equal(mixer.reserve('pig','p','drink',0,1)?.offset,clips.drink[0]);
+ assert.equal(mixer.reserve('rooster','r','dawn',0,1)?.offset,clips.dawn[0]);
+ assert.ok(mixer.reserve('horse','h','run',0,1));
+ assert.equal(mixer.reserve('hoof','h','run',0,1)?.offset,clips.gallop[0]);
+ assert.ok(mixer.reserve('hoof','h2','run',0,1));
 });

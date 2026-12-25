@@ -13,7 +13,6 @@ import {
   Shovel,
   Trash2,
   Wrench,
-  X,
 } from 'lucide-react';
 import { CONFIG, type BuildToolMode, type HudSnapshot } from '../game/config';
 import {
@@ -33,7 +32,6 @@ import { BuildPreviewCanvas } from './BuildPreviewCanvas';
 
 interface BuildMenuProps {
   hud: HudSnapshot;
-  onClose: () => void;
   onSelectBlueprint: (buildId: string) => void;
   onSetToolMode: (mode: BuildToolMode) => void;
   onSetWorkerTier: (tier: number) => void;
@@ -44,7 +42,6 @@ interface BuildMenuProps {
 
 export const BuildMenu: React.FC<BuildMenuProps> = ({
   hud,
-  onClose,
   onSelectBlueprint,
   onSetToolMode,
   onSetWorkerTier,
@@ -111,7 +108,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
         <label className="dock-filter"><Search size={14}/><input type="search" aria-label="Search all buildings" data-testid="build-search-input"
           placeholder="Search buildings" value={search} onChange={e => setSearch(e.target.value)}/></label>
         <span className="dock-money"><CashIcon className="w-4 h-4"/>{hud.coins.toLocaleString()}</span>
-        <button data-testid="btn-close-build-menu" aria-label="Close construction" onClick={onClose}><X size={18}/></button>
+        <span className="text-xs font-bold">Esc · Exit</span>
       </header>
       {paintOpen && <div className="dock-scroll dock-colors">
         {(['wall','roof'] as const).map(part => <React.Fragment key={part}>
@@ -160,7 +157,7 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           <div className="dock-spec" key={selectedItem.id}>
             <div className="dock-model"><BuildPreviewCanvas buildId={selectedItem.id}/></div>
             <h3>{selectedItem.name} · <span className="text-[#257046]">${price}</span></h3>
-            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? '$2 per 1 × 1 m block · Ctrl + wheel width · Add Shift for depth.' : selectedItem.description}</p>
+            <p>{selectedItem.placementStyle === 'road_line' || selectedItem.id === 'stone_circle' ? '$2 per 1 × 1 m block · Drag to plan · Wheel zooms · Ctrl / Alt / Space + wheel adjusts width, length or height.' : selectedItem.description}</p>
             <div className="dock-stock">
               {checklist.items.map(m => <span key={m.itemId} className={m.ok ? '' : 'missing'}>
                 <ItemIcon kind={m.itemId} className="w-4 h-4"/>{m.name} {m.have}/{m.need}
@@ -172,12 +169,12 @@ export const BuildMenu: React.FC<BuildMenuProps> = ({
           {plot ? <span>Instant · No crew required</span> : <div className="dock-crew">
             {CONFIG.building.workerTiers.map((t,i) => <button key={i} data-testid={'worker-tier-' + i}
               aria-pressed={hud.buildWorkerTier === i} onClick={() => onSetWorkerTier(i)}>
-              {i ? i + ' crew' : 'Solo'}<small>{hud.instantBuild || !t.fee ? 'No fee' : '$' + t.fee}</small>
+              {i ? i + ' crew' : 'Ranch'}<small>{hud.instantBuild || !t.fee ? 'No fee' : '$' + t.fee}</small>
             </button>)}
           </div>}
           <button className="dock-place" data-testid="btn-start-build" disabled={!!blocked}
             onClick={() => onSelectBlueprint(selectedItem.id)}>
-            {blocked || (plot ? 'Add farming plots' : hud.instantBuild ? 'Place instantly' : 'Start placement') + ' · $' + (price+fee)}
+            {blocked || (plot ? 'Add farming plots' : 'Plan blueprint') + ' · $' + (price+fee)}
           </button>
         </section>}
       </div>

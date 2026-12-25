@@ -28,6 +28,7 @@ export interface RanchSaveData {
   chestSlots: (ItemStack | null)[];
   shippingSlots: (ItemStack | null)[];
   plots: SerializedPlotData[];
+  farmDuties?: Partial<Record<import('./farmHands').FarmJob,import('./farmHands').Duty>>;
   farmJobs?: import('./farmHands').FarmJob[];
   trails?: number[][];
   unlockedZones: LandZoneId[];
@@ -107,6 +108,7 @@ export function deserializeSaveData(raw: string): RanchSaveData | null {
       chestSlots: Array.isArray(parsed.chestSlots) ? parsed.chestSlots : [],
       shippingSlots: Array.isArray(parsed.shippingSlots) ? parsed.shippingSlots : [],
       plots: parsed.plots,
+      farmDuties: parsed.farmDuties,
       farmJobs: Array.isArray(parsed.farmJobs) ? parsed.farmJobs : [],
       trails: Array.isArray(parsed.trails) ? parsed.trails : [],
       unlockedZones: Array.isArray(parsed.unlockedZones) ? parsed.unlockedZones : ['starter'],

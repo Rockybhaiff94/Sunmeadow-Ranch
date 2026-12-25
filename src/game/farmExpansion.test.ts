@@ -58,12 +58,13 @@ test('Farm menu places adjacent squares beyond starter land without crew fees, d
   stepPlotGrowth(p,12,false,false);
   assert.ok(!g.fields.removePlot(p.id));
   const saved=deserializeSaveData(JSON.stringify({version:8,coins:500,totalMinutes:12,inventorySlots:[],
-    plots:g.fields.serializePlots(),farmJobs:['water'],trails:[[2,3,4]]}))!;
+    plots:g.fields.serializePlots(),farmJobs:['water'],farmDuties:{water:'auto'},trails:[[2,3,4]]}))!;
   g.fields.loadPlots(saved.plots);
   assert.deepEqual(g.fields.plots[2].data,p);
   assert.equal(g.fields.plots[2].root.rotation.y,Math.PI/2);
   assert.deepEqual(saved.trails,[[2,3,4]]);
   assert.deepEqual(saved.farmJobs,['water']);
+  assert.equal(saved.farmDuties?.water,'auto');
   g.fields.loadPlots(saved.plots);
   assert.equal(g.fields.plots.length,3);
   g.inventory.addItem('wood_plank',12);
@@ -89,7 +90,12 @@ test('Town Hall charges once, workers water and collect, full storage protects h
   assert.equal(g.coins,400);
   const p=g.fields.addPlot(-4,4);
   p.cropId='strawberry'; p.state='growing'; p.water=0;
-  hand.update(0.1,false,g.fields,g.chest,[]);
+  const actions=new Set<string>();
+  for(let i=0;i<250 && p.water===0;i++){
+    hand.update(.1,false,g.fields,g.chest,[]);
+    actions.add(hand.action);
+  }
+  assert.ok(actions.has('refill')&&actions.has('water'));
   assert.equal(p.water,100);
   p.state='ready';
   assert.ok(!tendPlot('harvest',p,new SlotContainer(0)));
@@ -138,7 +144,7 @@ test('starter squares support selection, rotation, moving and safe removal acros
   g.handlePrimaryLeftClick();
   assert.equal(g.selectedBuildingId,squares[4].id);
   assert.equal(g.buildSelectedBuildingInfoHud().canDemolish,true);
-  g.cancelBuildMode();
+  g.closeBuildMenu();
   assert.equal(g.selectedBuildingId,null);
   let picks=0;
   g.pointedItem=()=>{picks++;return pickEditable(g.editableItems(),g._raycaster);};
@@ -160,7 +166,7 @@ test('starter squares support selection, rotation, moving and safe removal acros
   g.raycastPointerToGround=()=>({x:120,z:210});
   g.moveSelectedBuilding();
   assert.deepEqual([g.construction.cursorX,g.construction.cursorZ],[120,210]);
-  g.cancelBuildMode();
+  g.closeBuildMenu();
   assert.deepEqual([plot.x,plot.z,g.coins],[0,0,500]);
   assert.equal(g.buildToolMode,'none');
   g.buildToolMode='move';
@@ -217,8 +223,11 @@ test('Road preview and purchase charge two dollars per square without partial pa
   g.confirmStage6Placement();
   assert.equal(g.coins,11);
   assert.equal(g.inventory.countOf('sand'),10);
+  g.buildPinnedBlueprint();
+  assert.equal(g.coins,11);
   g.coins=12;
-  g.confirmStage6Placement();
+  g.buildPinnedBlueprint();
+  assert.equal(g.buildMenuOpen,true);
   assert.equal(g.coins,0);
 });
 
@@ -294,4 +303,47 @@ test('starter meshes pick, preview, cancel, move and reload with their original 
   world.restorePlacements(save.placements!,g.interactables);
   for(const pose of poses)assert.deepEqual(world.placeables.get(pose.instanceId)?.pose(),pose);
   assert.equal(count,world.placeables.size);
+});
+
+test('planter walks around a blocked strip and spends one stored seed after sowing',()=>{
+  const g=game(),h=new FarmHand('plant',mats);
+  h.reset(true);
+  const p=g.fields.addPlot(3,3.2);
+  p.state='plowed';p.cropId=null;
+  g.chest.addItem('seed_wheat',2);
+  const wall={kind:'box' as const,id:'wall',x:0,z:3.2,halfW:.5,halfD:2};
+  let sowing=false;
+  for(let i=0;i<300&&!p.cropId;i++){
+    const prev=h.rig.root.position.clone();
+    h.update(.05,false,g.fields,g.chest,[wall]);
+    const pos=h.rig.root.position;
+    assert.ok(Math.hypot(pos.x-prev.x,pos.z-prev.z)<.15);
+    assert.ok(Math.abs(pos.x)>.5||Math.abs(pos.z-3.2)>2);
+    if(h.action==='plant'&&!p.cropId)sowing=true;
+  }
+  assert.ok(sowing);
+  assert.equal(p.cropId,'wheat');
+  assert.equal(g.chest.countOf('seed_wheat'),1);
+});
+
+test('assigned helpers share one plot and stop consuming supplies when rested',()=>{
+  const g=game(),a=new FarmHand('harvest',mats),b=new FarmHand('water',mats);
+  const plot=g.fields.addPlot(-4,4);
+  plot.state='plowed';
+  g.chest.addItem('seed_carrot',2);
+  for(const h of [a,b]){h.reset(true);h.assign('plant')}
+  for(let i=0;i<100;i++){
+    const claimed=new Set<string>();
+    for(const h of [a,b])h.update(.05,false,g.fields,g.chest,[],undefined,undefined,undefined,[],undefined,claimed);
+    assert.ok(!(a.action==='plant'&&b.action==='plant'));
+  }
+  assert.equal(plot.cropId,'carrot');
+  assert.equal(g.chest.countOf('seed_carrot'),1);
+  a.assign('craft');g.chest.addItem('log',2);
+  const mill=a.rig.root.position.clone();
+  for(let i=0;i<110;i++)a.update(.05,false,g.fields,g.chest,[],undefined,undefined,undefined,[],mill);
+  assert.equal(g.chest.countOf('wood_plank'),3);
+  a.assign('rest');
+  for(let i=0;i<120;i++)a.update(.05,false,g.fields,g.chest,[]);
+  assert.equal(g.chest.countOf('log'),1);
 });

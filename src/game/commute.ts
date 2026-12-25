@@ -5,7 +5,7 @@ import { getTerrainHeight } from './terrain';
 import type { Object3D } from 'three';
 
 const homes: Record<string,string> = {
-  clara:'cottage', barnaby:'villa', pip:'bungalow', water:'apartments', harvest:'apartments'
+  clara:'cottage', barnaby:'villa', pip:'bungalow', plant:'apartments', water:'apartments', harvest:'apartments'
 };
 
 // The express connects the two stops. Walk the last leg along High Street

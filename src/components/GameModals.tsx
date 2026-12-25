@@ -1,4 +1,4 @@
-import { FARM_JOBS, type FarmJob } from '../game/farmHands';
+import { DUTIES,type Duty,FARM_JOBS, type FarmJob } from '../game/farmHands';
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -61,6 +61,7 @@ const choices:Partial<Record<AnimalId,string[]>>={
 interface GameModalsProps {
   hud: HudSnapshot;
   onClose: () => void;
+  onAssignHand:(id:FarmJob,duty:Duty)=>void;
   onHireFarmHand: (id: FarmJob) => void;
   organize:(cmd:BagCommand)=>string;
   equip:(slot:number)=>void;
@@ -87,7 +88,7 @@ interface GameModalsProps {
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
-  onHireFarmHand,
+  onAssignHand,onHireFarmHand,
   hud,
   onClose,
   organize,equip,
@@ -140,7 +141,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
         <button disabled={!hud.garageOptions.repair} onClick={()=>onService('repair')}>{hud.garageOptions.repair?'Repair $'+hud.garageOptions.repair:'Fully serviced'}</button>
         <button disabled={hud.garageOptions.wheels} onClick={()=>onService('wheels')}>{hud.garageOptions.wheels?'Road wheels installed':'Road wheels $120 · +18% braking'}</button>
       </div>}
-      <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">{hud.indoorView==='overhead'?'Right-drag to turn · ':'Mouse to look · '}{hud.roomHint}</span>
+      <span className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821]">{hud.indoorView==='overhead'?'Right-drag to rotate · WASD to walk · ':'Mouse to look · '}{hud.roomHint}</span>
       <button data-ui-interactive="true" title="Walk with WASD or arrows. Walk into the door to leave."
         className="storybook-panel rounded-xl px-3 py-1.5 text-xs font-bold text-[#553821] hover:brightness-110 shrink-0" onClick={onClose}>Exit · Esc</button>
     </div>
@@ -163,22 +164,26 @@ export const GameModals: React.FC<GameModalsProps> = ({
       }}
     >
       {hud.activeModal === 'farm_jobs' && (
-        <section className="storybook-panel rounded-3xl p-5 max-w-md space-y-3">
-          <p className="text-xs font-extrabold uppercase tracking-widest text-[#915329]">Bellwater Town Hall · ${hud.coins}</p>
-          <h2 className="font-storybook text-2xl font-bold">Hire farm workers</h2>
-          <p className="text-sm">Pay once. Workers tend all your planted fields during daylight while you explore.</p>
-          {FARM_JOBS.map(j => {
-            const hired = hud.farmJobs.includes(j.id);
-            return <div className="storybook-card rounded-2xl p-3" key={j.id}>
-              <button disabled={hired || hud.coins < j.fee} onClick={()=>onHireFarmHand(j.id)}
-                className="float-right rounded-xl bg-[#ae5024] text-white font-bold px-3 py-2 disabled:bg-[#75634c]">
-                {hired ? 'Hired' : 'Hire · $' + j.fee}
-              </button>
-              <strong>{j.name} · {j.job}</strong>
-              <p className="text-sm mt-1">{j.detail}</p>
-            </div>;
+        <section className="storybook-panel w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-3xl p-5 space-y-3 text-[#452917]" data-ui-interactive="true">
+          <header className="flex items-center justify-between gap-3">
+            <div><p className="text-xs font-extrabold uppercase tracking-widest text-[#915329]">Sunmeadow · {hud.farmJobs.length} hired · ${hud.coins}</p>
+            <h2 className="font-storybook text-2xl font-bold">Ranch workers</h2></div>
+            <button className="font-bold px-5 py-2 rounded-xl bg-[#754f30] text-white" onClick={onClose}>Done</button>
+          </header>
+          <p className="text-sm">Choose a job for each worker. Daylight shifts start when you return to the ranch. Supplies come from the ranch chest.</p>
+          {FARM_JOBS.map(j=>{
+            const hand=hud.crew?.find(h=>h.id===j.id);
+            return <article key={j.id} className={'rounded-2xl border-2 p-3 '+(hand?.selected?'border-[#508059] bg-[#eff6da]':'border-[#dbb988] bg-[#fff6e3]')}>
+              <div className="flex gap-2 items-center justify-between"><strong>{j.name} · {hand?DUTIES[hand.duty][0]:j.job}</strong>
+              {hand?<span className="text-xs font-bold capitalize text-[#385d40]">{hand.status}</span>:
+              <button disabled={hud.coins<j.fee} onClick={()=>onHireFarmHand(j.id)} className="rounded-xl bg-[#ae5024] text-white font-bold px-3 py-2 disabled:bg-[#75634c]">Hire · ${j.fee}</button>}</div>
+              {hand&&<div className="flex flex-wrap gap-1.5 mt-2" role="group" aria-label={j.name+' duties'}>
+                {(Object.keys(DUTIES) as Duty[]).map(d=><button key={d} title={DUTIES[d][1]} aria-pressed={d===hand.duty} onClick={()=>onAssignHand(j.id,d)}
+                  className={'rounded-lg px-2.5 py-1.5 text-xs font-bold '+(d===hand.duty?'bg-[#356548] text-white':'bg-[#efd9b5] hover:bg-[#e1bd87]')}>{DUTIES[d][0]}</button>)}
+              </div>}
+              <p className="text-sm mt-2">{hand?DUTIES[hand.duty][1]:j.detail+' Can switch jobs after hiring.'}</p>
+            </article>
           })}
-          <button className="font-bold py-2 w-full rounded-xl bg-[#754f30] text-white" onClick={onClose}>Done</button>
         </section>
       )}
       {/* 4. SEED SHOP MODAL */}

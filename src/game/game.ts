@@ -621,6 +621,19 @@ export class RanchGame {
       () => this.buildMenuOpen || this.selectedBuildingId !== null,
       () => this.cameraController.mode === 'first_person'
     );
+    this.input.pathEditing=()=>this.construction.canBlend && !this.activeModal && !this.buildMenuOpen;
+    this.input.pathWheel=(axis,delta)=>{
+      if(axis==='height'){
+        this.construction.setLevel(this.construction.level+delta);
+        this.updateStage6PlacementCursor();
+        this.emitHud();
+      }else if(this.construction.canResize)this.resizeBuildPath(axis,delta/10);
+    };
+    this.input.resizeBlueprint=(axis,step)=>{
+      if(!this.construction.canResize || this.activeModal || this.buildMenuOpen)return false;
+      this.resizeBuildPath(axis,step);
+      return true;
+    };
     this.input.isWalkingView = () => this.activeModal === 'cottage'
       ? !!this.cottage?.immersive : this.cameraController.mode !== 'overhead';
     this.input.attach(this.renderer.domElement);
@@ -1056,7 +1069,7 @@ export class RanchGame {
   // --- Farming Loop Actions ---
 
   private handlePrimaryLeftClick(): void {
-    if(this.buildMenuOpen) return;
+    if(this.buildMenuOpen || this.inspectHand(true)) return;
     const selected = this.inventory.getSelectedStack();
     const itemId = selected?.itemId ?? null;
     const facing = this.player.getFacingVector();
@@ -1897,6 +1910,30 @@ export class RanchGame {
 
   // --- Modal, Shop, Chest, Shipping & Land Purchase Public Actions ---
 
+  private selectedHand?:FarmJob;
+  private inspectHand(click:boolean){
+    if(!this.hands?.some(h=>h.hired) || this.activeModal || this.buildMenuOpen || this.isAnyBuildModeActive() || this.drivingVehicle)return false;
+    const near=this.hands.filter(h=>h.hired&&h.rig.root.visible&&Math.hypot(h.rig.root.position.x-this.player.x,h.rig.root.position.z-this.player.z)<3.2);
+    if(!near.length)return false;
+    if(this.input.pointerLocked||this.cameraController.mode==='first_person')this._rayNdc.set(0,0);
+    else this._rayNdc.set(this.input.pointerNdcX,this.input.pointerNdcY);
+    this._raycaster.setFromCamera(this._rayNdc,this.camera);
+    const hit=near.find(h=>this._raycaster.intersectObject(h.rig.root,true).some(r=>r.object.visible));
+    const dist=(h:FarmHand)=>Math.hypot(h.rig.root.position.x-this.player.x,h.rig.root.position.z-this.player.z);
+    const hand=hit??(!click?near.sort((a,b)=>dist(a)-dist(b))[0]:undefined);
+    if(!hand)return false;
+    this.selectedHand=hand.job;
+    this.openModal('farm_jobs');
+    return true;
+  }
+  public assignHand(id:FarmJob,duty:import('./farmHands').Duty){
+    const hand=this.hands.find(h=>h.job===id&&h.hired);
+    if(!hand||this.activeModal!=='farm_jobs')return;
+    hand.assign(duty);
+    this.selectedHand=id;
+    this.audio.playUiClick();this.saveGame(true);this.emitHud();
+  }
+
   public hireFarmHand(id: FarmJob): void {
     if (this.activeModal !== 'farm_jobs') return;
     const job = FARM_JOBS.find(j => j.id === id);
@@ -2032,10 +2069,11 @@ export class RanchGame {
     });
   }
   private resumeShop=false;
-  private transition(title:string,change:()=>void){
+  private transition(title:string,change:()=>void,blackout=false){
     if(this.fade)return;
     const panel=this.fade=document.createElement('div');
     panel.style.cssText='position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#19141d;color:#fff0ce;font:bold 24px Georgia';
+    if(blackout)panel.style.background='#000';
     panel.textContent=title;
     document.body.appendChild(panel);
     const duration=window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:230;
@@ -2061,7 +2099,9 @@ export class RanchGame {
   }
 
   public closeModal():void{
+    this.selectedHand=undefined;
     if(this.activeModal==='cottage'){
+      if(this.cottage?.stairCommitted)return;
       this.resting = false;
       this.transition(this.cottage?.shop?'City streets':'Sunmeadow Ranch',()=>this.finishClose());
     }else if(this.resumeRoom){
@@ -3157,9 +3197,8 @@ export class RanchGame {
 
   public toggleBuildMenu(): void {
     if (this.mode !== 'playing' || this.drivingVehicle || this.boarding) return;
-    if (this.buildMenuOpen) {
-      this.closeBuildMenu();
-    } else {
+    if (this.buildMenuOpen || this.construction.activeBuildId || this.buildToolMode!=='none')return;
+    {
       this.activeModal = null;
       this.consoleOpen = false;
       this.selectedBuildingId = null;
@@ -3171,7 +3210,7 @@ export class RanchGame {
     }
   }
 
-  public closeBuildMenu(): void {
+  private closeBuildMenu(): void {
     this.selectedBuildingId=null;
     if (!this.buildMenuOpen && !this.construction.activeBuildId && this.buildToolMode === 'none') return;
     this.buildMenuOpen = false;
@@ -3190,6 +3229,7 @@ export class RanchGame {
     this.lastBuildPlacementHud = null;
     this.selectedBuildingId = null;
     this.buildToolMode = this.buildToolMode === mode ? 'none' : mode;
+    this.buildMenuOpen=this.buildToolMode==='none';
     if (this.buildToolMode !== 'none') {
       // Minimize menu dock so player has full view of the ranch when demolishing/moving/painting
       this.buildMenuOpen = false;
@@ -3211,13 +3251,32 @@ export class RanchGame {
     this.emitHud();
   }
 
+  public undoPath(){
+    this.construction.undoStamp();
+    this.updateStage6PlacementCursor();
+    this.emitHud();
+  }
+
+  public resetBlueprint(){
+    this.construction.stamps.length=0;
+    if(!this.construction.blueprint)return;
+    this.construction.blueprint=null;
+    this.construction.lineStart=null;
+    this.updateStage6PlacementCursor();
+    this.emitHud();
+  }
+
+  public buildPinnedBlueprint(){
+    if(this.construction.blueprint && !this.activeModal && !this.buildMenuOpen)this.confirmStage6Placement(true);
+  }
+
   public applyPathScale() {
     if(this.lastBuildPlacementHud?.scaling) this.confirmStage6Placement();
   }
 
   public setRoadFinish(blended:boolean){
     if(!this.construction.canBlend)return;
-    this.construction.blended=blended;
+    this.construction.setLevel(blended?-2:3);
     this.updateStage6PlacementCursor();
     this.emitHud();
   }
@@ -3259,7 +3318,7 @@ export class RanchGame {
     this.selectedBuildingId=null;
     let changed = false;
     if (this.construction.activeBuildId !== null) {
-      if (this.construction.lineStart !== null) {
+      if (!this.construction.blueprint && this.construction.lineStart !== null) {
         // First right-click cancels current line drag, stays in placement mode
         this.construction.lineStart = null;
         this.updateStage6PlacementCursor();
@@ -3276,12 +3335,13 @@ export class RanchGame {
       changed = true;
     }
     if (changed) {
+      this.buildMenuOpen=true;
       this.audio.playUiClick();
       this.emitHud();
     }
   }
 
-  private confirmStage6Placement(): void {
+  private confirmStage6Placement(commit=false): void {
     const buildId = this.construction.activeBuildId;
     if (!buildId) return;
     const def = this.construction.placementDefinition;
@@ -3333,16 +3393,17 @@ export class RanchGame {
       const nx = this.construction.cursorX;
       const nz = this.construction.cursorZ;
       const nrot = this.construction.rotationY;
-      const {pathSize} = this.construction;
+      const {pathSize,level} = this.construction;
       const blended=this.construction.canBlend?this.construction.blended:undefined;
       const extra = this.construction.moveMaterials(def);
       const moveCost=this.construction.placementCost(def,1,0);
       this.construction.cancelPlacement();
       this.lastBuildPlacementHud = null;
       this.buildToolMode = 'none';
+      this.buildMenuOpen=true;
       const fixture=this.world.placeables.get(movingId);
       if(fixture)this.world.applyPose(fixture,{instanceId:movingId,x:nx,z:nz,rotationY:nrot},this.interactables);
-      if (fixture || this.construction.relocateSite(movingId, nx, nz, nrot, pathSize,blended)) {
+      if (fixture || this.construction.relocateSite(movingId, nx, nz, nrot, pathSize,blended,level)) {
         this.consumeMaterials(extra);
         this.trails.invalidate();
         this.addCoins(-moveCost);
@@ -3355,24 +3416,29 @@ export class RanchGame {
       return;
     }
 
-    // Road / Fence line-drawing: first click sets start point, second click builds full line!
-    const isLineCapable = !this.construction.pathSize && (def.placementStyle === 'road_line' || def.placementStyle === 'fence_line');
-    if (isLineCapable && !this.construction.lineStart) {
-      if (!this.construction.placementValid) {
-        this.audio.playUiClick();
-        this.showToast(this.construction.placementReason ?? 'Choose a valid start spot!', 'info');
-        return;
-      }
-      this.construction.lineStart = {
-        x: this.construction.cursorX,
-        z: this.construction.cursorZ,
-      };
-      this.audio.playUiClick();
+    // World clicks edit the draft. Only the HUD can commit its validated footprint.
+    const plan=this.construction;
+    if(!commit && plan.painting){
+      if(!plan.stamp())this.showToast(plan.stamps.length>=128?'Build these 128 pieces first':'Choose a clear edge or an open spot','info');
+      if(this.input.pointerLocked)this.input.exitPointerLock();
       this.updateStage6PlacementCursor();
       this.emitHud();
       return;
     }
-
+    if(!commit){
+      plan.blueprint=null;
+      this.updateStage6PlacementCursor();
+      const point={x:plan.cursorX,z:plan.cursorZ};
+      if(def.placementStyle==='road_line'||def.placementStyle==='fence_line'){
+        plan.lineStart??=point;
+      }
+      plan.blueprint=point;
+      if(this.input.pointerLocked)this.input.exitPointerLock();
+      this.updateStage6PlacementCursor();
+      this.emitHud();
+      return;
+    }
+    if(!plan.blueprint)return;
     if (!this.construction.placementValid) {
       this.audio.playUiClick();
       this.showToast(this.construction.placementReason ?? 'Cannot place here!', 'info');
@@ -3380,7 +3446,7 @@ export class RanchGame {
     }
 
     const segments = [...this.construction.lineSegments];
-    const totalReq = scaleMaterials(def.materials, segments.length);
+    const totalReq = plan.requirements(def,segments.length);
     const tier = CONFIG.building.workerTiers[this.buildWorkerTier] ?? CONFIG.building.workerTiers[1];
     const workerFee = this.instantBuild ? 0 : tier.fee;
 
@@ -3388,22 +3454,24 @@ export class RanchGame {
     this.trails.invalidate();
     this.addCoins(-this.construction.placementCost(def,segments.length,workerFee));
 
-    for (const seg of segments) {
+    for (const [index,seg] of segments.entries()) {
+      const stamp=plan.stamps[index];
       this.construction.spawnSite(seg.buildId, seg.x, seg.z, seg.rotationY, {
-        pathSize: this.construction.pathSize,
-        blended: this.construction.canBlend?this.construction.blended:undefined,
+        pathSize: stamp?{width:stamp.def.size.width,depth:stamp.def.size.depth}:plan.pathSize,
+        pathLevel:stamp?.level,
+        blended: stamp?stamp.level<0:plan.canBlend?plan.blended:undefined,
         workerCount: this.buildWorkerTier,
         instant: this.instantBuild,
       });
     }
 
     this.audio.playHammerKnock();
-    this.particles.burst(this.construction.cursorX, 0.7, this.construction.cursorZ, 14, 0xd8c39e, 2.4, 0.5);
+    this.particles.burst(segments[0].x, 0.7, segments[0].z, 14, 0xd8c39e, 2.4, 0.5);
     this.showToast(
       this.instantBuild
         ? `Built ${def.name}${segments.length > 1 ? ` x${segments.length}` : ''}!`
         : this.buildWorkerTier === 0
-          ? `Placed ${def.name} site — walk up & hold Left Click to build!`
+          ? `Ranch crew queued for ${def.name} · Daylight shifts · Hold click nearby to help`
           : `Construction started: ${def.name}${segments.length > 1 ? ` x${segments.length}` : ''}!`,
       'action'
     );
@@ -3413,14 +3481,16 @@ export class RanchGame {
     }
 
     // Hold Shift to keep placing multiple copies!
-    const keepChaining = this.input.isShiftHeld();
+    const keepChaining = !plan.painting && this.input.isShiftHeld();
     if (keepChaining) {
+      this.construction.blueprint=null;
       this.construction.lineStart = null;
       this.updateStage6PlacementCursor();
     } else {
       this.construction.cancelPlacement();
       this.lastBuildPlacementHud = null;
       this.buildToolMode = 'none';
+      this.buildMenuOpen=true;
     }
     this.saveGame(true);
     this.emitHud();
@@ -3896,6 +3966,7 @@ export class RanchGame {
       shippingSlots: this.shippingBox.cloneSlots(),
       plots: this.fields.serializePlots(),
       trails: this.trails.serialize(),
+      farmDuties:Object.fromEntries(this.hands.filter(h=>h.hired).map(h=>[h.job,h.assignment])),
       farmJobs: this.hands.filter(h=>h.hired).map(h=>h.job),
       unlockedZones: this.landManager.getUnlockedZoneIds(),
       unlockedCatalogIds: WORLD_CATALOG_IDS.filter((id) => WORLD_CATALOG[id].unlocked),
@@ -3957,7 +4028,10 @@ export class RanchGame {
     this.shippingBox.loadSlots(data.shippingSlots);
     this.fields.loadPlots(data.plots);
     this.trails.load(data.trails);
-    for (const h of this.hands) h.reset(data.farmJobs?.includes(h.job) ?? false);
+    for(const h of this.hands){
+      h.reset(data.farmJobs?.includes(h.job)??false);
+      h.assign(data.farmDuties?.[h.job]??h.job);
+    }
 
     this.landManager.loadUnlockedZones(data.unlockedZones);
     if (data.landPlots) {
@@ -6025,10 +6099,18 @@ export class RanchGame {
       animalStore:this.activeModal==='animals'?this.animalStore:undefined,
       roomHint:this.activeModal==='cottage'?(this.cottage?.shop?
         this.cottage.hint():
-        this.cottage?.atBed() ? cycle.timeText + ' · ' + formatKeyCode(this.settings.controls.keybinds.interact) +
+        this.cottage?.hint() ? this.cottage.hint() : this.cottage?.atBed() ? cycle.timeText + ' · ' + formatKeyCode(this.settings.controls.keybinds.interact) +
           (this.resting ? ' · Stop resting' : cycle.isNight ? ' · Sleep until morning' : ' · Rest (12× time)') :
-        this.cottage?.upstairs?'Loft · Walk to the bed or stairs':'Walk up the stairs or out the door'):undefined,
+        this.cottage?.upstairs?'Upstairs · Walk to the bed or stairs':'Walk up the stairs or out the door'):undefined,
       farmJobs: this.hands.filter(h=>h.hired).map(h=>h.job),
+      crew:this.activeModal==='farm_jobs'?this.hands.filter(h=>h.hired).map(h=>{
+        const status=h.action!=='idle'?h.action:
+          h.assignment==='plant'?(Object.values(CROPS).some(c=>this.chest.countOf(c.seedItemId))?'Waiting for tilled soil':'Needs seeds in ranch chest'):
+          h.assignment==='water'?'Waiting for crops below 40% water':
+          h.assignment==='harvest'?(this.fields.plots.some(p=>p.data.state==='ready')?'Check chest space or assigned plots':'Waiting for ripe crops'):
+          h.assignment==='build'?'Waiting for construction':'Checking available jobs';
+        return {id:h.job,duty:h.assignment,status,selected:h.job===this.selectedHand};
+      }):undefined,
       coins: this.coins,
       coinDelta: this.coinDelta,
       coinDeltaSeq: this.coinDeltaSeq,
@@ -6219,12 +6301,22 @@ export class RanchGame {
         return;
       }
       if(room.stairTime){
-        if(room.climb(dt))this.audio.playFootstep(false);
-        if(room.stairTime>=1)this.transition(room.upstairs?'Ground floor':'Loft',()=>{
-          room.finishStairs();
-          this.input.clearHeldState();
-          this.emitHud();
-        });
+        this.input.update(dt);
+        const move=this.input.getMovementIntent();
+        const forward=room.walkCamDirection(move.x,move.z)*move.magnitude;
+        if(room.climb(dt,forward))this.audio.playFootstep(false);
+        if(!room.stairTime)this.emitHud();
+        else if(room.stairTime>=1){
+          if(room.stairCommitted){
+            room.finishStairs();
+            this.input.clearHeldState();
+            this.emitHud();
+          }else this.transition(room.upstairs?'Downstairs':'Upstairs',()=>{
+            room.crossStairThreshold();
+            this.input.clearHeldState();
+            this.emitHud();
+          },true);
+        }
         return;
       }
       const shopId=room.shop?.id;
@@ -6253,9 +6345,10 @@ export class RanchGame {
       }
       if(room.step(dt,intent.x,intent.z,intent.magnitude,run)) this.audio.playFootstep(run);
       if(wasAtBed!==room.atBed()||previousHint!==room.hint()||wasAtCounter!==room.atCounter())this.emitHud();
-      if(intent.magnitude>.005){
+      if(intent.magnitude>.005 || (events.interactE && room.nearStairs())){
         const forward=-room.walkCamDirection(intent.x,intent.z);
         if(room.atDoor() && room.actor.z>(room.shop?2.48:1.68) && forward<-.4)this.closeModal();
+        else if(events.interactE && room.nearStairs())room.startStairs(room.upstairs?1:-1);
         else room.startStairs(forward);
       }
       return;
@@ -6272,15 +6365,13 @@ export class RanchGame {
       this.cycleBuildGridMode();
     }
     if (events.rightClickCancel) {
-      if (this.construction.activeBuildId !== null || this.buildToolMode !== 'none') {
-        this.cancelBuildMode();
-      } else {
-        this.cancelStructurePlacement();
-      }
+      if(this.construction.stamps.length)this.undoPath();
+      else if(this.construction.blueprint)this.resetBlueprint();
+      else if(this.structureManager.isPlacementActive())this.cancelStructurePlacement();
     }
     if (events.closeActiveUi) {
       if (this.construction.activeBuildId !== null || this.buildToolMode !== 'none') {
-        this.cancelBuildMode();
+        this.closeBuildMenu();
       } else if (this.structureManager.isPlacementActive()) {
         this.cancelStructurePlacement();
       } else if (this.selectedBuildingId) {
@@ -6371,9 +6462,7 @@ export class RanchGame {
     this.flashlight.visible = false;
     if (placing && events.slotWheelDelta !== 0) {
       if (this.construction.activeBuildId !== null) {
-        if (this.input.isControlHeld() && this.construction.canResize) {
-          this.construction.resizePath(this.input.isShiftHeld() ? 'depth' : 'width', -events.slotWheelDelta);
-        } else this.construction.rotatePlacement(
+        if(!this.construction.canBlend)this.construction.rotatePlacement(
           events.slotWheelDelta > 0 ? 1 : -1,
           this.input.isAltOrCtrlHeld()
         );
@@ -6758,7 +6847,8 @@ export class RanchGame {
           if(door)this.enterRoom(door);
         }
       }
-      this.player.root.position.y-=this.world.digTerrain.surface.depth(this.player.x,this.player.z);
+      this.player.root.position.y=this.construction.walkingHeight(this.player.x,this.player.z,
+        this.player.root.position.y-this.world.digTerrain.surface.depth(this.player.x,this.player.z));
       if (stepped) {
         this.audio.playFootstep(sprinting);
       }
@@ -6850,7 +6940,7 @@ export class RanchGame {
         if (events.quickRightDrop) {
           this.dropHeldItem();
         }
-        if (events.interactE) {
+        if (events.interactE && !this.inspectHand(false)) {
           const nearGate = this.structureManager.findNearestGate(this.player.x, this.player.z, 2.9);
           // Check nearby built Stage 6 interactive gate or utility building
           const nearBuiltSite = this.construction.sites.find(
@@ -6951,6 +7041,15 @@ export class RanchGame {
     );
     if (this.construction.activeBuildId !== null) {
       this.updateStage6PlacementCursor();
+      const plan=this.construction;
+      if(plan.painting && plan.stamps.length && this.input.leftMouseHeldOnWorld &&
+          this.input.pathDrag && !this.activeModal && !this.consoleOpen){
+        const hit=this.raycastPointerToGround();
+        if(hit && plan.dragTo(hit.x,hit.z,this.getPlacementContext())){
+          this.updateStage6PlacementCursor();
+          this.emitHud();
+        }
+      }
     }
 
     this.construction.update(dt, this.elapsedSimSec, this.player.x, this.player.z);
@@ -7011,7 +7110,8 @@ export class RanchGame {
     const animalColliders = this.buildAllColliders(null);
     this.trails.update(dt,this.fields,this.construction.sites,
       [...this.world.forestSystem.groundPlants,...this.frontier.groundPlants],this.world.digTerrain);
-    for (const h of this.hands) h.update(dt,light.isNight,this.fields,this.chest,animalColliders,this.trails.paths);
+    const claimed=new Set<string>();
+    for(const h of this.hands)h.update(dt,light.isNight,this.fields,this.chest,animalColliders,this.trails.paths,this.construction,this.world.wellPos,this.animalManager.animals,this.world.sawmillPos,claimed);
     const dawn=morning(this.dayNight.totalMinutes);
     if(dawn>=0 && this.lastCrowDay!==dawn){
       const rooster=this.animalManager.animals.find(a=>a.species==='chicken'&&a.variant>=3&&a.ageStage==='adult'&&
@@ -7061,7 +7161,8 @@ export class RanchGame {
     // Update charming storybook villagers (retreat indoors at night) & keep interactables synced
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      npc.update(dt, animalColliders, this.player.x, this.player.z, light.isNight,this.trails.paths);
+      npc.update(dt, animalColliders, this.player.x, this.player.z, light.isNight,this.trails.paths,this.construction);
+      if(!npc.isIndoors)npc.root.position.y=this.construction.walkingHeight(npc.x,npc.z,getTerrainHeight(npc.x,npc.z));
       this.interactables.setEnabled(`npc-${npc.id}`,!npc.isIndoors);
       this.interactables.updatePosition(`npc-${npc.id}`, npc.x, 2.15, npc.z);
     }
@@ -7071,6 +7172,7 @@ export class RanchGame {
     for (const a of this.animalManager.animals) this.trails.walk(a,a.x,a.z);
     for (const h of this.hands) if (h.rig.root.visible) {
       const {x,z} = h.rig.root.position;
+      h.rig.root.position.y=this.construction.walkingHeight(x,z,getTerrainHeight(x,z));
       this.trails.walk(h,x,z);
     }
 
@@ -7230,7 +7332,11 @@ export class RanchGame {
   private renderFrame(): void {
     if(this.activeModal==='cottage' && this.cottage){
       this.cottage.fit(this.camera.aspect);
-      this.renderer.render(this.cottage.scene,this.cottage.viewCamera(this.dayNight.getState().nightBlend));
+      this.cottage.updateWindows(this.renderer,this.scene,this.player.root);
+      const indoor=this.cottage.viewCamera(this.dayNight.getState().nightBlend);
+      if(!this.cottage.shop && indoor instanceof THREE.PerspectiveCamera)
+        this.ink.render(this.renderer,this.cottage.scene,indoor,this.settings.graphics.outlineStrength);
+      else this.renderer.render(this.cottage.scene,indoor);
       return;
     }
     if(inActivity() && performance.now()-this.shadowFrameMs>=32){
@@ -7285,7 +7391,7 @@ export class RanchGame {
   public dispose(): void {
     this.fade?.remove();
     this.fade=undefined;
-    this.cottage?.disposeSigns();
+    this.cottage?.dispose();
     this.birds.dispose();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);

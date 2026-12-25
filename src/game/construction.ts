@@ -1,3 +1,4 @@
+import {dragStep,magnet,overlaps,type Stamp} from './paving';
 import {preparePathEdges,setPathEdges} from './buildMeshes';
 import {buildPrice} from './buildPrices';
 import { getTerrainHeight } from './terrain';
@@ -45,7 +46,7 @@ type PathSize = {width:number; depth:number};
 
 function pathDefinition(base: BuildCatalogItem, size?: PathSize): BuildCatalogItem {
   if (!size || !(base.placementStyle === 'road_line' || base.id === 'stone_circle')) return base;
-  if (![size.width,size.depth].every(n => Number.isInteger(n) && n >= 1 && n <= 8)) return base;
+  if (![size.width,size.depth].every(n => Number.isFinite(n) && n >= 1 && n <= 8)) return base;
   const ratio = size.width * size.depth / (base.size.width * base.size.depth);
   return {...base, size:{...base.size,width:size.width,depth:size.depth},
     materials:base.materials.map(m => ({...m,count:Math.ceil(m.count * ratio)}))};
@@ -57,6 +58,7 @@ function scalePath(model: THREE.Group, def: BuildCatalogItem, bounce = 1) {
 }
 
 export interface SerializedBuiltSite {
+  pathLevel?: number;
   blended?: boolean;
   pathSize?: PathSize;
   instanceId: string;
@@ -95,6 +97,7 @@ interface ActiveWorker {
 }
 
 export interface BuiltSite {
+  pathLevel?: number;
   blended?: boolean;
   instanceId: string;
   buildId: string;
@@ -231,6 +234,7 @@ export class ConstructionManager {
 
   // Active placement state
   public activeBuildId: string | null = null;
+  public blueprint: {x:number,z:number}|null=null;
   private scaleAnchor: BuiltSite | null = null;
   public movingSiteId: string | null = null;
   public gridMode: BuildGridMode = 'normal';
@@ -257,6 +261,8 @@ export class ConstructionManager {
     this.wireGroup.name = 'electric-pole-wires';
     this.root.add(this.wireGroup);
     this.root.add(this.ghostContainer);
+    this.ghostContainer.userData.ignoreCameraCollision=true;
+    this.linePreviewGroup.userData.ignoreCameraCollision=true;
     this.root.add(this.linePreviewGroup);
 
     this.wireMat = mats.getFlatMaterial(0x1f2429, 0.65, 0.35);
@@ -331,6 +337,62 @@ export class ConstructionManager {
   }
 
   public blended=true;
+  public level=0;
+  readonly stamps:Stamp[]=[];
+  private candidateError:string|null=null;
+  get painting(){return this.canBlend && !this.movingSiteId}
+  setLevel(level:number){
+    this.level=Math.min(5,Math.max(-3,Math.round(level*10)/10));
+    this.blended=this.level<0;
+    const last=this.stamps.at(-1);
+    if(last)last.level=this.level;
+  }
+  undoStamp(){
+    this.stamps.pop();
+    const last=this.stamps.at(-1);
+    this.blueprint=last??null;
+    if(last){
+      this.setLevel(last.level);
+      this.rotationY=last.rotationY;
+      if(this.canResize && this.ghostMesh && this.ghostFootprint){
+        const {width,depth}=last.def.size;
+        this.pathSize={width,depth};
+        scalePath(this.ghostMesh,last.def);
+        this.ghostFootprint.geometry.dispose();
+        this.ghostFootprint.geometry=placementGuide(width,depth);
+      }
+    }
+  }
+  dragTo(x:number,z:number,ctx:PlacementContext){
+    const def=this.placementDefinition;
+    if(!this.painting || !def)return false;
+    const before=this.stamps.length;
+    while(this.stamps.length && this.stamps.length<128){
+      const tile={x,z,def,rotationY:this.rotationY,buildId:def.id,level:this.level};
+      const next=dragStep(this.stamps[this.stamps.length-1],tile);
+      if(!next)break;
+      Object.assign(tile,next);
+      if(this.stamps.some(p=>overlaps(tile,p)) || this.validateSingleSpot(def,tile.x,tile.z,tile.rotationY,ctx))break;
+      this.stamps.push(tile);
+      this.blueprint=tile;
+    }
+    return before!==this.stamps.length;
+  }
+  stamp(){
+    const def=this.placementDefinition;
+    if(!this.painting || !def || this.candidateError || this.stamps.length>=128)return false;
+    const tile={def,buildId:def.id,x:this.cursorX,z:this.cursorZ,rotationY:this.rotationY,level:this.level};
+    if(this.stamps.some(p=>overlaps(p,tile)))return false;
+    this.stamps.push(tile);
+    this.blueprint=tile;
+    return true;
+  }
+  requirements(def:BuildCatalogItem,count:number){
+    if(!this.stamps.length)return scaleMaterials(def.materials,count);
+    const totals=scaleMaterials(def.materials,1);
+    for(const m of totals)m.count=this.stamps.reduce((n,p)=>n+(p.def.materials.find(r=>r.itemId===m.itemId)?.count??0),0);
+    return totals;
+  }
   public pathSize?: PathSize;
 
   private moveDefinition?: BuildCatalogItem;
@@ -351,9 +413,18 @@ export class ConstructionManager {
 
   resizePath(axis:'width'|'depth', delta:number) {
     if (!this.canResize || !this.ghostMesh || !this.ghostFootprint) return;
-    const size = {...(this.pathSize ?? {width:3,depth:3})};
-    size[axis] = Math.max(1,Math.min(8,size[axis]+Math.sign(delta)));
-    this.lineStart = null;
+    const lastSize=this.stamps.at(-1)?.def.size;
+    const size = lastSize?{width:lastSize.width,depth:lastSize.depth}:{...(this.pathSize ?? {width:3,depth:3})};
+    size[axis] = Math.max(1,Math.min(8,Math.round((size[axis]+delta)*100)/100));
+    const last=this.stamps.at(-1);
+    if(last){
+      const next={...last,def:pathDefinition(BUILD_CATALOG[last.buildId],size)};
+      const others=this.stamps.slice(0,-1);
+      const joint=magnet(next,[...others,...this.sites.filter(p=>p.def.isRoad)]);
+      if(joint)Object.assign(next,joint);
+      if(others.some(p=>overlaps(p,next)))return;
+      Object.assign(last,next);
+    }
     this.pathSize = size;
     scalePath(this.ghostMesh, this.placementDefinition!);
     this.ghostFootprint.geometry.dispose();
@@ -361,6 +432,7 @@ export class ConstructionManager {
   }
 
   placementCost(def:BuildCatalogItem,pieces:number,crew:number){
+    if(this.stamps.length)return this.stamps.reduce((n,p)=>n+buildPrice(p.def),crew);
     if(!this.movingSiteId) return buildPrice(def)*pieces+crew;
     const original=this.sites.find(s=>s.instanceId===this.movingSiteId);
     return CONFIG.building.moveFee+(original ? Math.max(0,buildPrice(def)-buildPrice(original.def)) : 0);
@@ -387,6 +459,7 @@ export class ConstructionManager {
 
     const ghost = def.build(this.mats);
     this.blended=movingSiteId?!!this.sites.find(s=>s.instanceId===movingSiteId)?.blended:true;
+    this.level=site?.pathLevel??(this.blended?0:4);
     if(this.canBlend)preparePathEdges(ghost,this.mats,buildId);
     if (this.canResize && movingSiteId) {
       this.pathSize = {width:def.size.width,depth:def.size.depth};
@@ -421,6 +494,8 @@ export class ConstructionManager {
 
   public cancelPlacement(): void {
     if(this.scaleAnchor) this.scaleAnchor.modelGroup.visible=true;
+    this.stamps.length=0;
+    this.blueprint=null;
     this.scaleAnchor=null;
     this.pathSize = undefined;
     this.aimAnchor = null;
@@ -487,6 +562,10 @@ export class ConstructionManager {
       if (def.isRoad && (s.def.isGate || s.def.colliderType === 'circle')) continue;
       if (s.def.isRoad && (def.isGate || def.colliderType === 'circle')) continue;
 
+      if(def.isRoad && s.def.isRoad){
+        if(overlaps({x,z,rotationY,def},s))return 'Overlaps '+s.def.name;
+        continue;
+      }
       const sCos = Math.abs(Math.cos(s.rotationY));
       const sSin = Math.abs(Math.sin(s.rotationY));
       const sHalfW = (s.def.size.width * sCos + s.def.size.depth * sSin) * 0.44;
@@ -517,13 +596,17 @@ export class ConstructionManager {
     if (!def) return null;
 
     const isLineCapable =
-      !this.movingSiteId && !this.pathSize &&
+      !this.movingSiteId && (!this.pathSize || !!this.lineStart) &&
       (def.placementStyle === 'road_line' || def.placementStyle === 'fence_line');
 
-    if (this.scaleAnchor) {
+    if(this.blueprint && !this.stamps.length){
+      this.cursorX=this.blueprint.x;
+      this.cursorZ=this.blueprint.z;
+      this.aimAnchor=null;
+    } else if (this.scaleAnchor) {
       this.cursorX=this.scaleAnchor.x;
       this.cursorZ=this.scaleAnchor.z;
-    } else if (aimHeld && !isLineCapable && def.id !== 'farm_plot') {
+    } else if (aimHeld && !this.canResize && !isLineCapable && def.id !== 'farm_plot') {
       this.aimAnchor ??= { x: this.cursorX, z: this.cursorZ };
       const dx = rawX - this.aimAnchor.x, dz = rawZ - this.aimAnchor.z;
       if (Math.hypot(dx, dz) > 0.8) {
@@ -538,6 +621,11 @@ export class ConstructionManager {
       this.cursorZ = snapped.z;
     }
 
+    if(this.canBlend && !this.scaleAnchor && !this.lineStart){
+      const neighbors=[...this.stamps,...this.sites.filter(s=>s.def.isRoad && s.instanceId!==this.movingSiteId && s.status!=='demolishing')];
+      const point=magnet({def,x:rawX,z:rawZ,rotationY:this.rotationY},neighbors);
+      if(point){this.cursorX=point.x;this.cursorZ=point.z}
+    }
     // Compute segments (1 if single or line not started, N if line started)
     if (isLineCapable && this.lineStart) {
       const mode = def.placementStyle === 'road_line' ? 'road' : 'fence';
@@ -546,20 +634,41 @@ export class ConstructionManager {
         this.lineStart.z,
         this.cursorX,
         this.cursorZ,
-        def.lineStep ?? 3.0,
+        this.pathSize?.depth ?? def.lineStep ?? 3.0,
         mode,
         def.id
       );
+      if(this.lineSegments.length===1)this.lineSegments[0].rotationY=this.rotationY;
+      // Fixed-size road corners need half a tile of clearance on either side.
+      if(this.pathSize && mode==='road'){
+        const turn=this.lineSegments.findIndex(seg=>seg.buildId==='road_corner');
+        if(turn>0){
+          const corner=this.lineSegments[turn];
+          const gap=(BUILD_CATALOG.road_corner.size.width-this.pathSize.depth)/2;
+          const dx=Math.sign(corner.x-this.lineStart.x)*gap;
+          const dz=Math.sign(this.cursorZ-this.lineStart.z)*gap;
+          for(let i=turn;i<this.lineSegments.length;i++){
+            this.lineSegments[i].x+=dx;
+            if(i>turn)this.lineSegments[i].z+=dz;
+          }
+        }
+      }
     } else {
       this.lineSegments = [
         { buildId: def.id, x: this.cursorX, z: this.cursorZ, rotationY: this.rotationY },
       ];
     }
 
+    // The hover tile is never part of the bill until a click or drag stamps it.
+    const hover={x:this.cursorX,z:this.cursorZ,def,rotationY:this.rotationY};
+    this.candidateError=this.painting ? this.validateSingleSpot(def,hover.x,hover.z,hover.rotationY,ctx)
+      ?? (this.stamps.some(p=>overlaps(p,hover))?'Already planned':null) : null;
+    if(this.stamps.length)this.lineSegments=this.stamps.slice();
+
     // Validate every segment
     let reason: string | null = null;
     for (const seg of this.lineSegments) {
-      const segDef = seg.buildId === def.id ? def : BUILD_CATALOG[seg.buildId] ?? def;
+      const segDef = (seg as Stamp).def ?? (seg.buildId === def.id ? def : BUILD_CATALOG[seg.buildId] ?? def);
       const err = this.validateSingleSpot(
         segDef,
         seg.x,
@@ -576,7 +685,7 @@ export class ConstructionManager {
 
     // Check materials & coins (skip material check when moving an existing building)
     const pieceCount = this.lineSegments.length;
-    const totalReq = this.movingSiteId ? this.moveMaterials(def) : scaleMaterials(def.materials, pieceCount);
+    const totalReq = this.movingSiteId ? this.moveMaterials(def) : this.requirements(def,pieceCount);
     const checklist = computeMaterialChecklist(totalReq, ctx.availableMaterials);
     if (!reason && !checklist.canAfford) {
       const firstMissing = checklist.items.find((i) => !i.ok);
@@ -600,19 +709,20 @@ export class ConstructionManager {
       if (this.ghostFootprint) this.ghostFootprint.visible = false;
       this.rebuildLinePreviewVisual(ghostMat);
     } else {
-      this.clearLinePreview();
+      if(this.stamps.length)this.rebuildLinePreviewVisual(ghostMat);
+      else this.clearLinePreview();
       if (this.ghostMesh) {
-        this.ghostMesh.visible = true;
-        const lift=this.canBlend?setPathEdges(this.ghostMesh,this.blended):.03;
+        this.ghostMesh.visible = !this.candidateError;
+        const lift=this.canBlend?setPathEdges(this.ghostMesh,this.blended,this.level):.03;
         this.ghostMesh.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ)+lift, this.cursorZ);
         this.ghostMesh.rotation.y = this.rotationY;
         if (def.isRoad || def.isFence || def.id === 'farm_plot') followGrade(this.ghostMesh);
         for (const [mesh, original] of this.previewMaterials) {
-          mesh.material = this.placementValid && !this.movingSiteId ? original : ghostMat;
+          mesh.material = this.placementValid && !this.movingSiteId && !this.blueprint ? original : ghostMat;
         }
       }
       if (this.ghostFootprint) {
-        this.ghostFootprint.visible = true;
+        this.ghostFootprint.visible = !this.stamps.length || !this.candidateError;
         this.ghostFootprint.position.set(this.cursorX, getTerrainHeight(this.cursorX,this.cursorZ) + 0.075, this.cursorZ);
         this.ghostFootprint.rotation.z = this.rotationY;
         followGrade(this.ghostFootprint);
@@ -644,18 +754,36 @@ export class ConstructionManager {
       workerFee: this.movingSiteId ? CONFIG.building.moveFee : ctx.workerFee,
       isMoving: this.movingSiteId !== null,
       scaling: !!this.scaleAnchor,
+      pinned: !!this.blueprint,
+      pathLevel:this.canBlend?this.level:undefined,
+      plannedPaths:this.painting?this.stamps.length:undefined,
       isChainShift: shiftHeld,
       aiming: !!this.aimAnchor,
     };
   }
 
   private rebuildLinePreviewVisual(mat: THREE.Material): void {
-    const key=JSON.stringify([this.lineSegments,this.placementValid,this.blended]);
+    const key=JSON.stringify([this.pathSize,this.stamps.length?this.stamps.map(p=>[p.x,p.z,p.rotationY,p.level,p.def.size]):this.lineSegments,this.placementValid,this.blended]);
     if(key===this.previewKey)return;
     this.clearLinePreview();
     this.previewKey=key;
     for (const seg of this.lineSegments) {
-      const def = BUILD_CATALOG[seg.buildId];
+      const stamp=seg as Stamp;
+      if(stamp.def && this.ghostMesh){
+        const piece=this.ghostMesh.clone();
+        piece.visible=true;
+        const meshes:THREE.Mesh[]=[];
+        piece.traverse(o=>{if(o instanceof THREE.Mesh)meshes.push(o)});
+        let i=0;
+        for(const original of this.previewMaterials.values())meshes[i++].material=this.placementValid?original:mat;
+        scalePath(piece,stamp.def);
+        piece.position.set(seg.x,getTerrainHeight(seg.x,seg.z)+setPathEdges(piece,stamp.level<0,stamp.level),seg.z);
+        piece.rotation.y=seg.rotationY;
+        followGrade(piece);
+        this.linePreviewGroup.add(piece);
+        continue;
+      }
+      const def = pathDefinition(BUILD_CATALOG[seg.buildId],this.pathSize);
       if (!def) continue;
       if(this.canResize && this.placementValid && this.ghostMesh){
         const piece=seg.buildId===this.activeBuildId?this.ghostMesh.clone():def.build(this.mats);
@@ -719,6 +847,7 @@ export class ConstructionManager {
     rotationY: number,
     options: {
       pathSize?: PathSize;
+      pathLevel?: number;
       blended?: boolean;
       workerCount: number;
       instant?: boolean;
@@ -742,6 +871,7 @@ export class ConstructionManager {
     }
 
     const root = new THREE.Group();
+    if(def.isRoad)root.userData.ignoreCameraCollision=true;
     root.position.set(x, getTerrainHeight(x,z), z);
     root.rotation.y = rotationY;
     if (def.isRoad || def.isFence) followGrade(root);
@@ -762,7 +892,7 @@ export class ConstructionManager {
     }
     if(def.placementStyle==='road_line'||['stone_circle','road_corner','road_junction'].includes(def.id)){
       preparePathEdges(modelGroup,this.mats,buildId);
-      modelGroup.position.y=setPathEdges(modelGroup,!!options.blended);
+      modelGroup.position.y=setPathEdges(modelGroup,!!options.blended,options.pathLevel);
     }
     root.add(modelGroup);
 
@@ -790,6 +920,7 @@ export class ConstructionManager {
     const progress = isComplete ? 1 : Math.max(0, Math.min(0.99, options.initialProgress ?? 0.02));
 
     const site: BuiltSite = {
+      pathLevel:options.pathLevel,
       blended: options.blended,
       instanceId,
       buildId,
@@ -965,12 +1096,12 @@ export class ConstructionManager {
     return true;
   }
 
-  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number, pathSize?: PathSize, blended?:boolean): boolean {
+  public relocateSite(instanceId: string, newX: number, newZ: number, newRotY: number, pathSize?: PathSize, blended?:boolean,level?:number): boolean {
     const site = this.sites.find((s) => s.instanceId === instanceId);
     if (!site || site.status === 'demolishing') return false;
     if(blended!==undefined && site.def.isRoad){
-      site.blended=blended;
-      site.modelGroup.position.y=setPathEdges(site.modelGroup,blended);
+      site.pathLevel=level;site.blended=blended;
+      site.modelGroup.position.y=setPathEdges(site.modelGroup,blended,level);
     }
     if (pathSize && site.def.isRoad) {
       site.def = pathDefinition(BUILD_CATALOG[site.buildId], pathSize);
@@ -1067,7 +1198,7 @@ export class ConstructionManager {
   private completeSite(site: BuiltSite): void {
     site.status = 'complete';
     site.progress = 1;
-    site.completionBounce = 0.42;
+    site.completionBounce = site.def.isRoad ? 0 : 0.42;
     this.detachSitePropsAndWorkers(site);
     this.applyStagedVisuals(site);
     this.audio.playBuildCompleteBell();
@@ -1330,6 +1461,25 @@ export class ConstructionManager {
     return best;
   }
 
+  // Sample the same sheared deck plane used by followGrade, including custom paving height.
+  walkingHeight(x:number,z:number,ground:number){
+    let y=ground;
+    for(const site of this.sites){
+      if(!site.def.isRoad||site.status!=='complete')continue;
+      const dx=x-site.x,dz=z-site.z,{width,depth}=site.def.size;
+      if(Math.abs(dx)+Math.abs(dz)>width+depth)continue;
+      const c=Math.cos(site.rotationY),s=Math.sin(site.rotationY);
+      const u=dx*c-dz*s,v=dx*s+dz*c;
+      if(Math.abs(u)>width/2||Math.abs(v)>depth/2)continue;
+      if(site.buildId==='stone_circle' && (u/width)**2+(v/depth)**2>.25)continue;
+      const e=site.root.matrix.elements;
+      const top=site.buildId==='road_bridge'?.50:site.buildId==='road_kerb'?site.def.size.height:
+        (site.modelGroup.userData.inset??.11)+.029;
+      y=Math.max(y,site.root.position.y+e[1]*u+e[9]*v+site.modelGroup.position.y+top);
+    }
+    return y;
+  }
+
   public getColliders(): Collider[] {
     const out: Collider[] = [];
     for (const site of this.sites) {
@@ -1358,7 +1508,7 @@ export class ConstructionManager {
           id: site.instanceId,
           x: site.x,
           z: site.z,
-          radius: Math.max(0.35, Math.min(site.def.size.width, site.def.size.depth) * 0.44),
+          radius: Math.max(0.38, Math.min(site.def.size.width, site.def.size.depth) * 0.5),
         });
       } else {
         out.push({
@@ -1366,8 +1516,8 @@ export class ConstructionManager {
           id: site.instanceId,
           x: site.x,
           z: site.z,
-          halfW: site.def.size.width * 0.46,
-          halfD: site.def.size.depth * 0.46,
+          halfW: site.def.size.width * 0.5,
+          halfD: site.def.size.depth * 0.5,
           rotationY: site.rotationY,
         });
       }
@@ -1479,6 +1629,7 @@ export class ConstructionManager {
       .map((s) => ({
         instanceId: s.instanceId,
         buildId: s.buildId,
+        pathLevel:s.pathLevel,
         blended:s.blended,
         pathSize: s.def !== BUILD_CATALOG[s.buildId] ? {width:s.def.size.width,depth:s.def.size.depth} : undefined,
         x: Number(s.x.toFixed(2)),
@@ -1502,6 +1653,7 @@ export class ConstructionManager {
       this.spawnSite(item.buildId, item.x, item.z, item.rotationY, {
         instanceId: item.instanceId,
         pathSize: item.pathSize,
+        pathLevel:item.pathLevel,
         blended:item.blended,
         workerCount: item.workerCount ?? 1,
         status: item.status === 'complete' ? 'complete' : 'constructing',

@@ -403,7 +403,7 @@ export function computeLinePlacementSegments(
   baseId: string,
   maxPieces = 28
 ): LineSegmentPlacement[] {
-  const step = Math.max(1.2, pieceLength);
+  const step = Math.max(mode==='road'?1:1.2, pieceLength);
   const dx = endX - startX;
   const dz = endZ - startZ;
   const dist = Math.hypot(dx, dz);

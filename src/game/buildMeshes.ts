@@ -104,13 +104,13 @@ export function buildRoadStraight(
         : mats.getFlatMaterial(0xc8c7be, 0.86);
 
   // Stage 0: graded earth base
-  tagPart(g, geo.box(3.2, 0.06, 3.05), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
+  tagPart(g, geo.box(3, 0.06, 3), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
   // Stage 1: main surface
-  tagPart(g, geo.box(2.9, 0.09, 3.04), surfaceMat, 0, 0.06, 0, 1, 'grade', undefined, false, true);
+  tagPart(g, geo.box(2.9, 0.09, 3), surfaceMat, 0, 0.06, 0, 1, 'grade', undefined, false, true);
   // Stage 2: kerbs / edge details / road markings
   if (style === 'paved') {
-    tagPart(g, geo.box(0.22, 0.14, 3.02), borderMat, -1.52, 0.08, 0, 2, 'pop', undefined, false, true);
-    tagPart(g, geo.box(0.22, 0.14, 3.02), borderMat, 1.52, 0.08, 0, 2, 'pop', undefined, false, true);
+    tagPart(g, geo.box(0.16, 0.14, 3), borderMat, -1.42, 0.08, 0, 2, 'pop', undefined, false, true);
+    tagPart(g, geo.box(0.16, 0.14, 3), borderMat, 1.42, 0.08, 0, 2, 'pop', undefined, false, true);
     tagPart(g, geo.box(0.14, 0.02, 1.2), mats.tractorYellow, 0, 0.115, 0, 2, 'pop', undefined, false, false);
   } else if (style === 'gravel') {
     for (const px of [-1.05, 0.95, -0.35, 0.45]) {
@@ -194,6 +194,11 @@ export function preparePathEdges(g:THREE.Group,mats:MaterialLibrary,id:string){
     }
     const merged=mergeGeometries(pieces);
     pieces.forEach(p=>p.dispose());
+    const pos=merged.getAttribute('position');
+    for(let i=0;i<pos.count;i++){
+      pos.setX(i,Math.max(-1.499,Math.min(1.499,pos.getX(i))));
+      pos.setZ(i,Math.max(-1.499,Math.min(1.499,pos.getZ(i))));
+    }
     return merged;
   });
   tagPart(edges,geo,mats.getFlatMaterial(0x99734b,1),0,0,0,1,'grade',undefined,false,true);
@@ -202,10 +207,15 @@ export function preparePathEdges(g:THREE.Group,mats:MaterialLibrary,id:string){
   g.userData.inset=height-.029;
 }
 
-export function setPathEdges(g:THREE.Group,blended:boolean){
+export function setPathEdges(g:THREE.Group,blended:boolean,level?:number){
   const edges=g.getObjectByName('Earth in joints');
-  if(edges)edges.visible=blended;
-  return blended ? -(g.userData.inset??0) : 0;
+  if(edges)edges.visible=level===undefined?blended:level<0;
+  const inset=g.userData.inset??0;
+  if(level===undefined)return blended?-inset:0;
+  const step=Math.max(-3,Math.min(5,level));
+  if(edges)edges.scale.y=1+Math.max(0,-step)*.026;
+  // Ground leaves a small clearance above terrain even at the deepest blend.
+  return -inset+(step<0?step*.006:step*.015);
 }
 
 export function buildStonePath(mats: MaterialLibrary, circle: boolean): THREE.Group {
@@ -250,13 +260,13 @@ export function buildRoadCorner(mats: MaterialLibrary): THREE.Group {
   const asphalt = mats.getFlatMaterial(0x434850, 0.88);
   const kerb = mats.getFlatMaterial(0xc8c7be, 0.86);
   // Connects +Z and +X in local space
-  tagPart(g, geo.box(3.2, 0.06, 3.2), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
+  tagPart(g, geo.box(3, 0.06, 3), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
   tagPart(g, geo.box(2.9, 0.09, 2.9), asphalt, 0, 0.06, 0, 1, 'grade', undefined, false, true);
   // Outer kerbs along -X and -Z
-  tagPart(g, geo.box(0.24, 0.14, 3.15), kerb, -1.52, 0.08, 0, 2, 'pop', undefined, false, true);
-  tagPart(g, geo.box(3.15, 0.14, 0.24), kerb, 0, 0.08, -1.52, 2, 'pop', undefined, false, true);
+  tagPart(g, geo.box(0.16, 0.14, 3), kerb, -1.42, 0.08, 0, 2, 'pop', undefined, false, true);
+  tagPart(g, geo.box(3, 0.14, 0.16), kerb, 0, 0.08, -1.42, 2, 'pop', undefined, false, true);
   // Inner corner post kerb at (+X, +Z)
-  tagPart(g, geo.box(0.32, 0.14, 0.32), kerb, 1.46, 0.08, 1.46, 2, 'pop', undefined, false, true);
+  tagPart(g, geo.box(0.32, 0.14, 0.32), kerb, 1.34, 0.08, 1.34, 2, 'pop', undefined, false, true);
   // Dashed corner stripe
   tagPart(g, geo.box(0.14, 0.02, 0.9), mats.tractorYellow, 0, 0.115, 0.55, 2, 'pop', undefined, false, false);
   tagPart(g, geo.box(0.9, 0.02, 0.14), mats.tractorYellow, 0.55, 0.115, 0, 2, 'pop', undefined, false, false);
@@ -268,10 +278,10 @@ export function buildRoadJunction(mats: MaterialLibrary): THREE.Group {
   const { geo } = mats;
   const asphalt = mats.getFlatMaterial(0x434850, 0.88);
   const kerb = mats.getFlatMaterial(0xc8c7be, 0.86);
-  tagPart(g, geo.box(3.4, 0.06, 3.4), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
-  tagPart(g, geo.box(3.2, 0.09, 3.2), asphalt, 0, 0.06, 0, 1, 'grade', undefined, false, true);
-  for (const cx of [-1.52, 1.52]) {
-    for (const cz of [-1.52, 1.52]) {
+  tagPart(g, geo.box(3, 0.06, 3), mats.cliffEarth, 0, 0.03, 0, 0, 'grade', undefined, false, true);
+  tagPart(g, geo.box(3, 0.09, 3), asphalt, 0, 0.06, 0, 1, 'grade', undefined, false, true);
+  for (const cx of [-1.33, 1.33]) {
+    for (const cz of [-1.33, 1.33]) {
       tagPart(g, geo.box(0.34, 0.14, 0.34), kerb, cx, 0.08, cz, 2, 'pop', undefined, false, true);
     }
   }

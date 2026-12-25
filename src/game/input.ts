@@ -67,6 +67,7 @@ export class InputManager {
   public pointerNdcX = 0;
   public pointerNdcY = 0;
   public leftMouseHeld = false;
+  public pathDrag=false;
   public leftMouseHeldOnWorld = false;
   public leftMouseHoldDuration = 0;
   public readonly isTouchDevice: boolean;
@@ -273,6 +274,7 @@ export class InputManager {
 
 
   public clearHeldState(): void {
+    this.pathRight=undefined;
     this.keysDown.clear();
     this.stick.active = false;
     this.stick.x = 0;
@@ -550,6 +552,12 @@ export class InputManager {
 
     // Escape frees pointer lock in first-person first; otherwise closes UI or pauses
     if (code === 'Escape' && !e.repeat) {
+      if(this.isBuildMenuOpenQuery() || this.isPlacementModeQuery()){
+        e.preventDefault();
+        if(this.pointerLocked)this.exitPointerLock();
+        this.pending.closeActiveUi=true;
+        return;
+      }
       if (this.pointerLocked) {
         this.exitPointerLock();
         return;
@@ -655,6 +663,10 @@ export class InputManager {
     return Boolean(target.closest('button, a, input, select, textarea, [data-ui-interactive="true"]'));
   }
 
+  pathEditing=()=>false;
+  private pathRight?:{axis?:'width'|'depth',used:boolean};
+  pathWheel?: (axis:'width'|'depth'|'height',delta:number)=>void;
+  resizeBlueprint?: (axis:"width"|"depth",delta:number)=>boolean;
   private onMouseDown = (e: MouseEvent): void => {
     const indoors = this.insideCottage();
     if (!this.isGameplayActive() && !indoors) return;
@@ -668,6 +680,18 @@ export class InputManager {
       }
     }
 
+    // Defer the secondary click until release so precision scrolling never undoes a tile.
+    if(!indoors && e.button===2 && this.pathEditing()){
+      e.preventDefault();
+      this.pathRight={axis:e.ctrlKey?'width':e.altKey?'depth':undefined,used:false};
+      return;
+    }
+    // Consume modified path clicks before orbit, placement and right-click cancel.
+    if (!indoors && (e.button===0 || e.button===2) && (e.ctrlKey || e.altKey) &&
+        this.resizeBlueprint?.(e.ctrlKey?'width':'depth',e.button===0?1:-1)){
+      e.preventDefault();
+      return;
+    }
     if (this.mouseLook() && !this.pointerLocked && e.button === 0) this.requestPointerLock();
     if (indoors && e.button === 0 && !e.altKey) return;
     // Middle mouse button OR Alt + Left-click -> orbit camera
@@ -688,6 +712,7 @@ export class InputManager {
       }
       this.pending.leftClick = true;
       this.leftMouseHeld = true;
+      this.pathDrag=false;
       this.leftMouseHeldOnWorld = true;
       this.leftMouseHoldDuration = 0;
     } else if (e.button === 2) {
@@ -714,6 +739,7 @@ export class InputManager {
 
   private onMouseMove = (e: MouseEvent): void => {
     // A release outside the window may never dispatch mouseup here.
+    this.pathDrag=!!(e.buttons&1) && !this.isTargetUiElement(e.target);
     if (this.leftMouseHeld && !(e.buttons & 1)) this.releaseButton(0);
     if (this.stick.active && !(e.buttons & 2)) this.releaseButton(2);
     if (this.canvas) {
@@ -761,9 +787,17 @@ export class InputManager {
     this.releaseButton(2);
   };
 
-  private onMouseUp = (e: MouseEvent): void => this.releaseButton(e.button);
+  private onMouseUp = (e: MouseEvent): void => {
+    const press=this.pathRight;
+    if(e.button===2 && press && !press.used && this.pathEditing() && !this.isTargetUiElement(e.target)){
+      if(press.axis)this.resizeBlueprint?.(press.axis,-1);
+      else this.pending.rightClickCancel=true;
+    }
+    this.releaseButton(e.button);
+  };
 
   private releaseButton(button: number) {
+    if(button===2)this.pathRight=undefined;
     if (this.orbitDragActive && button === this.orbitDragButton) {
       this.orbitDragActive = false;
       this.orbitDragButton = -1;
@@ -813,8 +847,20 @@ export class InputManager {
     if (!this.isGameplayActive() && !this.insideCottage()) return;
     if (!(e.target instanceof Element && e.target.closest('[aria-label="Inventory Hotbar"]')) && this.isTargetUiElement(e.target)) return;
     e.preventDefault();
-    const zoom = e.altKey || this.isAltHeld();
+    const zoom = e.altKey ?? this.isAltHeld();
     const rawDir = Math.sign(e.deltaY || (zoom || e.shiftKey ? e.deltaX : 0));
+    if(rawDir && this.pathEditing()){
+      // Read modifiers at the wheel event, even if released before the next frame.
+      const axis=this.keysDown.has('Space')?'height':e.ctrlKey?'width':zoom?'depth':null;
+      const fine=!!this.pathRight || !!(e.buttons&2);
+      if(this.pathRight)this.pathRight.used=true;
+      if(axis){
+        this.pathWheel?.(axis,-rawDir*(fine?.1:1));
+      }else{
+        this.pending.wheelDelta+=(this.controls.invertCameraZoom?-rawDir:rawDir)*(fine?.1:1);
+      }
+      return;
+    }
     if (rawDir !== 0) {
       if (zoom) {
         this.pending.wheelDelta += this.controls.invertCameraZoom ? -rawDir : rawDir;

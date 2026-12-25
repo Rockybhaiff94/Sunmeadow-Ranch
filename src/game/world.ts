@@ -915,8 +915,10 @@ export class RanchWorld {
     house.updateMatrix();
     pivot.add(house);
     this.group.add(pivot);
+    const porchLamp:Collider={kind:'circle',id:'col-porch-lamp',x:x+2.9*HOUSE_SCALE,z:pivot.position.z+4.55*HOUSE_SCALE,radius:.35*HOUSE_SCALE};
+    this.colliders.push(porchLamp);
     this.register(new Placeable('starter-house','Ranch house',pivot,6.4*HOUSE_SCALE,7.1*HOUSE_SCALE,8,this.cottageDoor))
-      .link(this.chimneyOrigin).lights.push('cottage_porch','cottage_win_left','cottage_win_right');
+      .link(porchLamp).link(this.chimneyOrigin).lights.push('cottage_porch','cottage_win_left','cottage_win_right');
 
     this.colliders.push({
       kind: 'box',
@@ -1507,6 +1509,7 @@ export class RanchWorld {
       lamp.rotation.y = rot;
       propGroup.add(lamp);
       const key='drive_lamp_'+(++lampNumber);
+      this.colliders.push({kind:'circle',id:'col-'+key,x:lx,z:lz,radius:.38});
       this.register(new Placeable(key,'Driveway lamp',lamp,.65,.65,4)).lights.push(key);
     }
 

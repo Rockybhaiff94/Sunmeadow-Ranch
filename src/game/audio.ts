@@ -1,3 +1,4 @@
+import {RanchCalls} from './recordedCalls';
 import {climate} from './climate'
 import {renderCall, rate, phrase, personality, type Voice, type Mood} from './voices';
 const regionPitch:Record<string,number>={city:196,coast:117,marsh:284,river:630,forest:820,pine:248,meadow:1640,canyon:392,mountains:465,snow:523}
@@ -61,6 +62,7 @@ export class AudioEngine {
       if (AudioCtx) {
         try {
           this.ctx = new AudioCtx();
+          void this.calls.load(this.ctx);
           this.masterGain = this.ctx.createGain();
           this.masterGain.gain.value = this.muted ? 0 : this.masterVolume;
           this.masterGain.connect(this.ctx.destination);
@@ -94,14 +96,14 @@ export class AudioEngine {
   }
 
   private readonly samples=new Map<string,AudioBuffer>();
-  private nextVoice=0;
-  private nextHoof=0;
+  private calls=new RanchCalls();
   private sound(voice:Voice,id:string,mood:Mood,out:AudioNode,volume:number,juvenile=false){
     const ctx=this.ctx;
-    if(!ctx||this.muted||ctx.state!=='running')return;
+    if(!ctx||this.muted||ctx.state!=='running')return false;
+    const bank=this.calls.bank;
     const index=phrase(voice,mood,id);
     const key=voice+'-'+index;
-    let sample=this.samples.get(key);
+    let sample=bank??this.samples.get(key);
     if(!sample){
       const pcm=renderCall(voice,index);
       sample=ctx.createBuffer(1,pcm.length,rate);
@@ -109,12 +111,18 @@ export class AudioEngine {
       this.samples.set(key,sample);
     }
     const style=personality(id);
+    const speed=1+(style.pitch-1)*.55+(juvenile?.12:0)+(Math.random()-.5)*.05;
+    const cut=this.calls.reserve(voice,id,mood,ctx.currentTime,speed,bank?undefined:sample.duration);
+    if(!cut)return false;
     const src=ctx.createBufferSource(),gain=ctx.createGain();
     src.buffer=sample;
-    src.playbackRate.value=style.pitch*style.pace*(juvenile?1.32:1)*(.962+Math.random()*.076);
+    src.playbackRate.value=speed;
     gain.gain.value=volume;
     src.connect(gain);gain.connect(out);
-    src.start();
+    src.onended=()=>{src.disconnect();gain.disconnect()};
+    if(bank)src.start(ctx.currentTime,cut.offset,cut.duration);
+    else src.start();
+    return true;
   }
 
   public birdCall(species:import('./birds').Species,distance:number,id:string=species){
@@ -813,10 +821,9 @@ export class AudioEngine {
   }
 
   public hoofAt(lx:number,lz:number,x:number,z:number,id:string,running:boolean){
-    if(!this.ctx||this.muted||this.ctx.currentTime<this.nextHoof||Math.hypot(lx-x,lz-z)>19)return;
+    if(!this.ctx||this.muted||Math.hypot(lx-x,lz-z)>19)return;
     const spatial=this.createSpatialOut(lx,lz,x,z);
     if(!spatial)return;
-    this.nextHoof=this.ctx.currentTime+.068;
     this.sound('hoof',id,running?'run':'idle',spatial.node,(running?.32:.19)*spatial.distAtten);
   }
 
@@ -860,18 +867,15 @@ export class AudioEngine {
     return { node: out, distAtten };
   }
 
-  /** Synthesized 3D positional animal calls with random pitch variation. */
+  /** Positional animal calls with random pitch variation. */
   public playAnimalSound(species:import('./animalLogic').AnimalId,lx:number,lz:number,x:number,z:number,
       animal?:Pick<import('./animals').Animal,'instanceId'|'variant'|'ageStage'>,mood:Mood='content',ambient=false){
     if(this.muted||Math.hypot(lx-x,lz-z)>34)return false;
-    if(ambient && this.ctx && this.ctx.currentTime<this.nextVoice)return false;
     const spatial=this.createSpatialOut(lx,lz,x,z);
     if(!spatial||!this.ctx||this.ctx.state!=='running')return false;
     const voice=species==='chicken' && animal && animal.variant>=3 && animal.ageStage==='adult'?'rooster':species;
-    this.nextVoice=this.ctx.currentTime+(mood==='dawn'?2.6:.85);
-    this.sound(voice,animal?.instanceId??species,mood,spatial.node,
+    return this.sound(voice,animal?.instanceId??species,mood,spatial.node,
       (mood==='dawn'?.38:.235)*spatial.distAtten,!!animal&&animal.ageStage!=='adult');
-    return true;
   }
 
   public playShearSnip(): void {
