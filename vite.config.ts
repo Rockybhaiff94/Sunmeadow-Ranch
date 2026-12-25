@@ -27,9 +27,26 @@ function legalCleanUrls() {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  // Distribute licensed recordings only inside the compiled game.
+  const bank = 'assets/ranch-calls/voices.wav';
+  const file = path.resolve('public', bank);
+  const embed = command === 'build' && fs.existsSync(file);
   return {
     plugins: [
+      {
+        name: 'integrated-ranch-audio',
+        apply: 'build',
+        transform(code,id) {
+          if (!embed || !id.endsWith('/game/recordedCalls.ts')) return;
+          return 'const __RANCH_AUDIO__=' + JSON.stringify(fs.readFileSync(file).toString('base64')) + ';\n' + code;
+        },
+        writeBundle(options) {
+          if (embed && options.dir && path.resolve(options.dir) === path.resolve('dist')) {
+            fs.rmSync(path.join(options.dir, bank), {force:true});
+          }
+        },
+      },
       react(),
       tailwindcss(),
       legalCleanUrls(),

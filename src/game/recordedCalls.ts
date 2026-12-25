@@ -1,6 +1,8 @@
 import type {Voice,Mood} from './voices'
 import {clips} from './callOffsets'
 
+declare const __RANCH_AUDIO__:string
+
 type Clip=keyof typeof clips
 // First choice is weighted toward the current behavior.
 const calls:Record<Voice,Partial<Record<Mood,Clip[]>> & {idle:Clip[]}>={
@@ -20,9 +22,19 @@ export class RanchCalls{
  private history=new Map<string,{until:number,clip:Clip}>()
  async load(ctx:AudioContext){
    try{
-     const response=await fetch('/assets/ranch-calls/voices.wav')
-     if(!response.ok)return
-     const bank=await ctx.decodeAudioData(await response.arrayBuffer())
+     const embedded=typeof __RANCH_AUDIO__==='string' && __RANCH_AUDIO__
+     let bytes:ArrayBuffer
+     if(embedded){
+       const raw=atob(embedded)
+       const data=new Uint8Array(raw.length)
+       for(let i=0;i<raw.length;i++)data[i]=raw.charCodeAt(i)
+       bytes=data.buffer
+     }else{
+       const response=await fetch('/assets/ranch-calls/voices.wav')
+       if(!response.ok)return
+       bytes=await response.arrayBuffer()
+     }
+     const bank=await ctx.decodeAudioData(bytes)
      if(bank.duration>=clips.chirp[0]+clips.chirp[1])this.bank=bank
    }catch{ /* Source-only builds retain the original synthesized calls. */ }
  }
